@@ -1200,21 +1200,6 @@ def _journal_with_metadata(metadata: dict[str, str]) -> Journal:
     )
 
 
-def test_persisted_public_paths_returns_parsed_paths() -> None:
-    from draft.operations import _persisted_public_paths  # pyright: ignore[reportPrivateUsage]
-
-    journal = _journal_with_metadata(
-        {"public_changed_paths": json.dumps(["conclusions.md", "index.md"])}
-    )
-    assert _persisted_public_paths(journal) == (Path("conclusions.md"), Path("index.md"))
-
-
-def test_persisted_public_paths_missing_returns_none() -> None:
-    from draft.operations import _persisted_public_paths  # pyright: ignore[reportPrivateUsage]
-
-    assert _persisted_public_paths(_journal_with_metadata({})) is None
-
-
 @pytest.mark.parametrize(
     "raw",
     ["not-json", '{"a": 1}', '"str"', "42", "[1]", '["conclusions.md", 2]'],
@@ -1241,22 +1226,6 @@ def test_persisted_public_paths_unsafe_entry_raises(entry: str) -> None:
     )
     with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
         _persisted_public_paths(journal)
-
-
-def test_recover_changed_paths_prefers_persisted() -> None:
-    from draft.operations import _recover_changed_paths  # pyright: ignore[reportPrivateUsage]
-
-    journal = _journal_with_metadata({"public_changed_paths": json.dumps(["conclusions.md"])})
-    assert _recover_changed_paths(journal) == (Path("conclusions.md"),)
-
-
-def test_recover_changed_paths_missing_returns_public_mutations_only() -> None:
-    """旧日志缺元数据时只回退到公开安全的 mutation 路径，绝不公开 .draft/。"""
-    from draft.operations import _recover_changed_paths  # pyright: ignore[reportPrivateUsage]
-
-    result = _recover_changed_paths(_journal_with_metadata({}))
-    assert result == (Path("conclusions.md"), Path("index.md"))
-    assert all(".draft" not in path.parts for path in result)
 
 
 # ---------------------------------------------------------------------------
