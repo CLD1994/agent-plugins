@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -128,6 +128,8 @@ def test_query_page_candidate_incomplete_when_counts_unreliable(
     error = payload["error"]
     assert isinstance(error, dict)
     assert error["code"] == QueryCode.INCOMPLETE.value
+    # 稳定线协议（errors-and-observability）不随实现枚举的重命名而变化。
+    assert QueryCode.INCOMPLETE.value == "query.incomplete"
     assert error["details"] == ["1", "pages/broken.md"]
 
 
@@ -354,28 +356,35 @@ def test_query_recoverable_lists_only_in_window(
     root = build_query_draft(draft_factory)
     from draft.trash import trash_page
 
-    # 回收一个没有入站引用的页面（asset.png 不是页面；新建孤儿页）。
-    (root / "pages/orphan.md").write_text(
-        "# 孤儿\n\n> 状态：`待讨论`\n>\n> 父主题：[根索引](../index.md)\n\n孤立。\n",
-        encoding="utf-8",
-    )
-    (root / "index.md").write_text(
-        (root / "index.md")
-        .read_text(encoding="utf-8")
-        .replace(
+    index = root / "index.md"
+    index.write_text(
+        index.read_text(encoding="utf-8").replace(
             "- [结论汇总](conclusions.md)\n",
-            "- [孤儿](pages/orphan.md)\n- [结论汇总](conclusions.md)\n",
+            "- [可恢复](pages/current.md)\n"
+            "- [已过期](pages/past.md)\n"
+            "- [结论汇总](conclusions.md)\n",
         ),
         encoding="utf-8",
     )
-    retained = trash_page(root, Path("pages/orphan.md"), now=datetime(2026, 8, 20, tzinfo=UTC))
+    for name, title in (("current", "可恢复"), ("past", "已过期")):
+        (root / f"pages/{name}.md").write_text(
+            f"# {title}\n\n> 状态：`待讨论`\n>\n> 父主题：[根索引](../index.md)\n\n正文。\n",
+            encoding="utf-8",
+        )
+
+    current = datetime.now(UTC)
+    retained = trash_page(root, Path("pages/current.md"), now=current - timedelta(days=1))
+    expired = trash_page(root, Path("pages/past.md"), now=current - timedelta(days=8))
+    assert expired.package.is_dir()
     capsys.readouterr()
 
     code, payload = run_json(["query", "recoverable", "--root", str(root), "--json"], capsys)
 
     assert code == 0
     assert payload["result_type"] == "query.recoverable"
-    assert "as_of" in payload
+    as_of = datetime.fromisoformat(cast("str", payload["as_of"]))
+    assert expired.restore_expires_at is not None and retained.restore_expires_at is not None
+    assert expired.restore_expires_at <= as_of < retained.restore_expires_at
     items = cast("list[dict[str, object]]", payload["items"])
     assert [item["operation_id"] for item in items] == [retained.operation_id]
 
