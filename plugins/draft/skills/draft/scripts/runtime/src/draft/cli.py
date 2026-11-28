@@ -1310,4 +1310,4 @@ def _emit_error(error: DraftError, json_mode: bool) -> None:
     else:
         paths = " ".join(str(path) for path in error.paths)
         details = "；".join(error.details)
-        print(f"错误 {error.code} {paths} {details}".rstrip())
+        print(f"错误 {error.code} {paths} {details}".rstrip(), file=sys.stderr)
