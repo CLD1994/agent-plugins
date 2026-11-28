@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from pytest_mock import MockerFixture
 
 import draft.link_index_maintenance as _maintenance
-from draft.diagnostic_codes import CheckCode
+from draft.diagnostic_codes import (
+    LINK_INDEX_REBUILD_FLAG_UPDATE_FAILED,
+    LINK_INDEX_REBUILD_REQUIRED,
+    OPERATION_EXTERNAL_CHANGE,
+    OPERATION_INDEX_UPDATE_FAILED,
+    CheckCode,
+)
 from draft.errors import DraftError
 from draft.link_index import (
     IndexedFile,
@@ -15,6 +24,7 @@ from draft.link_index import (
     LinkIndexScanStats,
 )
 from draft.link_index_maintenance import (
+    INDEX_RELATIVE_PATH,
     LinkIndexAuthority,
     LinkIndexBaseline,
     LinkIndexMaintenanceResult,
@@ -32,8 +42,8 @@ from draft.models import (
     ResultWarning,
     RootState,
 )
-from draft.observations import EMPTY_OBSERVATIONS
-from draft.operations import Journal
+from draft.observations import EMPTY_OBSERVATIONS, ObservationManifest
+from draft.operations import Journal, sha256_bytes
 
 
 def _journal(
@@ -207,18 +217,6 @@ def test_next_revision_increments_huge_decimal() -> None:
     assert next_link_index_revision(LinkIndexAuthority("9" * 100, None, None)) == ("1" + "0" * 100)
 
 
-def test_link_index_baseline_is_frozen_pair() -> None:
-    authority = LinkIndexAuthority("1", LinkIndexResult.PUBLISHED, "a" * 64)
-    baseline = LinkIndexBaseline(authority=authority, index=None)
-    assert baseline.authority is authority
-    assert baseline.index is None
-
-
-# ---------------------------------------------------------------------------
-# maintenance 状态表（spec §9/§14/§15）：prepare_link_index_update 决策
-# ---------------------------------------------------------------------------
-
-
 def _scan(changed: bool) -> LinkIndexScan:
     content = LinkIndexContent(files={}, backlinks={}, directories={})
     return LinkIndexScan(
@@ -228,176 +226,95 @@ def _scan(changed: bool) -> LinkIndexScan:
     )
 
 
-def _baseline_index() -> LinkIndex:
-    return LinkIndex(revision="1", files={}, backlinks={}, directories={})
+ROOT = Path("/draft")
 
 
-def _stub_scan(monkeypatch: pytest.MonkeyPatch, *, changed: bool) -> None:
-    def scan(
-        root: Path,
-        baseline: LinkIndexBaseline | None,
-        known_documents: tuple[IndexedFile, ...] = (),
-    ) -> LinkIndexScan:
-        return _scan(changed=changed)
-
-    monkeypatch.setattr(_maintenance, "scan_link_index", scan)
-
-
-def _stub_authority_and_baseline(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    revision: str | None,
-    result: LinkIndexResult | None,
-    baseline_index: LinkIndex | None,
+@pytest.mark.parametrize(
+    ("result", "changed"),
+    [
+        (None, True),
+        (LinkIndexResult.PUBLISHED, False),
+        (LinkIndexResult.PUBLISHED, True),
+        (LinkIndexResult.REBUILD_REQUIRED, True),
+    ],
+    ids=["absent", "fresh", "stale", "rebuild"],
+)
+def test_prepare_uses_baseline_and_returns_only_changed_scan(
+    mocker: MockerFixture, result: LinkIndexResult | None, changed: bool
 ) -> None:
-    authority = LinkIndexAuthority(revision, result, None)
-    baseline = LinkIndexBaseline(authority=authority, index=baseline_index)
-
-    def read_authority(root: Path) -> LinkIndexAuthority:
-        return authority
-
-    def load_baseline(root: Path) -> LinkIndexBaseline:
-        return baseline
-
-    monkeypatch.setattr(_maintenance, "read_link_index_authority", read_authority)
-    monkeypatch.setattr(_maintenance, "load_link_index_baseline", load_baseline)
-
-
-def test_prepare_absent_returns_full_build_candidate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _stub_authority_and_baseline(monkeypatch, revision=None, result=None, baseline_index=None)
-    _stub_scan(monkeypatch, changed=True)
-
-    prepared = prepare_link_index_update(Path("/draft"))
-
-    assert prepared.observed_revision is None
-    assert prepared.scan is not None
-    assert prepared.requires_rebuild is False
-
-
-def test_prepare_fresh_returns_no_write_candidate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _stub_authority_and_baseline(
-        monkeypatch,
-        revision="5",
-        result=LinkIndexResult.PUBLISHED,
-        baseline_index=_baseline_index(),
+    known = IndexedFile(Path("pages/a.md"), sha256_bytes(b"# A\n"), ())
+    known_documents = (known,)
+    index = (
+        LinkIndex("5", {known.path: known}, {}, {}) if result is LinkIndexResult.PUBLISHED else None
     )
-    _stub_scan(monkeypatch, changed=False)
-
-    prepared = prepare_link_index_update(Path("/draft"))
-
-    assert prepared.observed_revision == "5"
-    assert prepared.scan is None
-    assert prepared.requires_rebuild is False
-
-
-def test_prepare_stale_returns_incremental_candidate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _stub_authority_and_baseline(
-        monkeypatch,
-        revision="5",
-        result=LinkIndexResult.PUBLISHED,
-        baseline_index=_baseline_index(),
+    revision = "5" if result is not None else None
+    digest = sha256_bytes(index.to_json()) if index is not None else None
+    authority = LinkIndexAuthority(revision, result, digest)
+    baseline = LinkIndexBaseline(authority, index)
+    expected_scan = LinkIndexScan(
+        content=LinkIndexContent(files={known.path: known}, backlinks={}, directories={}),
+        changed=changed,
+        stats=LinkIndexScanStats(read_files=1, read_bytes=4, parsed_files=0),
     )
-    _stub_scan(monkeypatch, changed=True)
-
-    prepared = prepare_link_index_update(Path("/draft"))
-
-    assert prepared.observed_revision == "5"
-    assert prepared.scan is not None
-    assert prepared.requires_rebuild is False
-
-
-def test_prepare_rebuild_required_returns_full_build_candidate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _stub_authority_and_baseline(
-        monkeypatch,
-        revision="5",
-        result=LinkIndexResult.REBUILD_REQUIRED,
-        baseline_index=None,
+    read = mocker.patch.object(
+        _maintenance, "read_link_index_authority", autospec=True, return_value=authority
     )
-    _stub_scan(monkeypatch, changed=True)
+    load = mocker.patch.object(
+        _maintenance, "load_link_index_baseline", autospec=True, return_value=baseline
+    )
+    scan = mocker.patch.object(
+        _maintenance, "scan_link_index", autospec=True, return_value=expected_scan
+    )
 
-    prepared = prepare_link_index_update(Path("/draft"))
+    prepared = prepare_link_index_update(ROOT, known_documents=known_documents)
 
-    assert prepared.observed_revision == "5"
-    assert prepared.scan is not None
-    assert prepared.requires_rebuild is False
+    assert prepared == PreparedLinkIndexUpdate(revision, expected_scan if changed else None, False)
+    read.assert_called_once_with(ROOT)
+    load.assert_called_once_with(ROOT)
+    scan.assert_called_once_with(ROOT, baseline, known_documents=known_documents)
 
 
+@pytest.mark.parametrize("code", [OPERATION_INDEX_UPDATE_FAILED, OPERATION_EXTERNAL_CHANGE])
 def test_prepare_scan_failure_degrades_to_rebuild_required(
-    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture, code: str
 ) -> None:
-    _stub_authority_and_baseline(
-        monkeypatch,
-        revision="5",
-        result=LinkIndexResult.PUBLISHED,
-        baseline_index=_baseline_index(),
+    index = LinkIndex("5", {}, {}, {})
+    authority = LinkIndexAuthority("5", LinkIndexResult.PUBLISHED, sha256_bytes(index.to_json()))
+    baseline = LinkIndexBaseline(authority, index)
+    mocker.patch.object(
+        _maintenance, "read_link_index_authority", autospec=True, return_value=authority
+    )
+    mocker.patch.object(
+        _maintenance, "load_link_index_baseline", autospec=True, return_value=baseline
+    )
+    scan = mocker.patch.object(
+        _maintenance, "scan_link_index", autospec=True, side_effect=DraftError(code, ROOT)
     )
 
-    def fail_scan(
-        root: Path,
-        baseline: LinkIndexBaseline | None,
-        known_documents: tuple[IndexedFile, ...] = (),
-    ) -> LinkIndexScan:
-        raise DraftError("operation.index_update_failed", root)
-
-    monkeypatch.setattr(_maintenance, "scan_link_index", fail_scan)
-
-    prepared = prepare_link_index_update(Path("/draft"))
-
-    assert prepared.observed_revision == "5"
-    assert prepared.scan is None
-    assert prepared.requires_rebuild is True
+    assert prepare_link_index_update(ROOT) == PreparedLinkIndexUpdate("5", None, True)
+    scan.assert_called_once_with(ROOT, baseline, known_documents=())
 
 
-def test_prepare_unstable_scan_degrades_to_rebuild_required(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _stub_authority_and_baseline(
-        monkeypatch,
-        revision="5",
-        result=LinkIndexResult.PUBLISHED,
-        baseline_index=_baseline_index(),
-    )
-
-    def fail_scan(
-        root: Path,
-        baseline: LinkIndexBaseline | None,
-        known_documents: tuple[IndexedFile, ...] = (),
-    ) -> LinkIndexScan:
-        raise DraftError("operation.external_change", root)
-
-    monkeypatch.setattr(_maintenance, "scan_link_index", fail_scan)
-
-    prepared = prepare_link_index_update(Path("/draft"))
-
-    assert prepared.requires_rebuild is True
-
-
-def test_prepare_journal_artifact_contradiction_propagates(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_prepare_journal_artifact_contradiction_propagates(mocker: MockerFixture) -> None:
+    path = ROOT / INDEX_RELATIVE_PATH
+    error = DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, path)
     authority = LinkIndexAuthority("5", LinkIndexResult.PUBLISHED, "a" * 64)
-
-    def read_authority(root: Path) -> LinkIndexAuthority:
-        return authority
-
-    monkeypatch.setattr(_maintenance, "read_link_index_authority", read_authority)
-
-    def fail_baseline(root: Path) -> LinkIndexBaseline:
-        raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, root)
-
-    monkeypatch.setattr(_maintenance, "load_link_index_baseline", fail_baseline)
+    read = mocker.patch.object(
+        _maintenance, "read_link_index_authority", autospec=True, return_value=authority
+    )
+    load = mocker.patch.object(
+        _maintenance, "load_link_index_baseline", autospec=True, side_effect=error
+    )
+    scan = mocker.patch.object(_maintenance, "scan_link_index", autospec=True)
 
     with pytest.raises(DraftError) as caught:
-        prepare_link_index_update(Path("/draft"))
+        prepare_link_index_update(ROOT)
+
     assert caught.value.code == CheckCode.OPERATION_INCONSISTENT_STATE.value
+    assert caught.value.paths == (path,)
+    read.assert_called_once_with(ROOT)
+    load.assert_called_once_with(ROOT)
+    scan.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -423,45 +340,64 @@ def _allocating_journal() -> Journal:
 
 
 def _commit_stubs(
-    monkeypatch: pytest.MonkeyPatch,
+    mocked: MockerFixture,
     *,
     authority: LinkIndexAuthority,
-) -> None:
-    def acquire(root: Path, operation_id: str) -> None:
-        return None
+) -> Mock:
+    trace = mocked.Mock()
 
-    def release(root: Path, operation_id: str) -> None:
-        return None
+    def allocate(
+        root: Path,
+        *,
+        kind: OperationKind,
+        operation_id: str,
+        root_state: RootState,
+        observations: ObservationManifest,
+        metadata: dict[str, str],
+    ) -> Journal:
+        return replace(
+            _allocating_journal(),
+            operation_id=operation_id,
+            kind=kind,
+            root_state=root_state,
+            observations=observations,
+            metadata=metadata,
+            directory=root / ".draft/operations" / operation_id,
+        )
 
-    def read_authority(root: Path) -> LinkIndexAuthority:
-        return authority
-
-    def preallocate(root: Path, **kwargs: object) -> Journal:
-        return _allocating_journal()
-
-    def write(journal: Journal) -> None:
-        return None
-
-    monkeypatch.setattr(_maintenance, "acquire_lock", acquire)
-    monkeypatch.setattr(_maintenance, "release_lock", release)
-    monkeypatch.setattr(_maintenance, "read_link_index_authority", read_authority)
-    monkeypatch.setattr(_maintenance, "preallocate_journal", preallocate)
-    monkeypatch.setattr(_maintenance, "write_journal", write)
-
-
-def _stub_publish_success(monkeypatch: pytest.MonkeyPatch) -> None:
     def stage(journal: Journal, index: LinkIndex) -> str:
-        return "d" * 64
+        return sha256_bytes(index.to_json())
 
-    def publish(root: Path, journal: Journal, expected_sha256: str) -> None:
-        return None
-
-    def remove_flag(root: Path) -> ResultWarning | None:
-        return None
-
-    monkeypatch.setattr(_maintenance, "stage_link_index", stage)
-    monkeypatch.setattr(_maintenance, "publish_staged_link_index", publish)
-    monkeypatch.setattr(_maintenance, "remove_rebuild_flag", remove_flag)
+    effects = {
+        "preallocate_journal": allocate,
+        "stage_link_index": stage,
+    }
+    returned = {
+        "read_link_index_authority": authority,
+        "remove_rebuild_flag": None,
+        "ensure_rebuild_flag": None,
+    }
+    for name in (
+        "acquire_lock",
+        "release_lock",
+        "read_link_index_authority",
+        "preallocate_journal",
+        "write_journal",
+        "stage_link_index",
+        "publish_staged_link_index",
+        "remove_rebuild_flag",
+        "ensure_rebuild_flag",
+        "cleanup_link_index_staging",
+    ):
+        dependency = mocked.patch.object(
+            _maintenance,
+            name,
+            autospec=True,
+            side_effect=effects.get(name),
+            return_value=returned.get(name),
+        )
+        trace.attach_mock(dependency, name)
+    return trace
 
 
 def test_commit_no_change_does_not_allocate_operation(
@@ -487,130 +423,123 @@ def test_commit_no_change_does_not_allocate_operation(
     assert not called["preallocate"]
 
 
-def test_commit_absent_publishes_first_revision(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("previous", "next_revision"), [(None, "1"), ("5", "6")])
+def test_commit_publishes_prepared_index_and_durably_advances(
+    mocker: MockerFixture, previous: str | None, next_revision: str
 ) -> None:
-    prepared = PreparedLinkIndexUpdate(
-        observed_revision=None, scan=_scan(changed=True), requires_rebuild=False
+    prepared = PreparedLinkIndexUpdate(previous, _scan(changed=True), False)
+    authority = (
+        LinkIndexAuthority(previous, LinkIndexResult.PUBLISHED, "a" * 64)
+        if previous is not None
+        else LinkIndexAuthority(None, None, None)
     )
-    _commit_stubs(monkeypatch, authority=LinkIndexAuthority(None, None, None))
-    _stub_publish_success(monkeypatch)
+    trace = _commit_stubs(mocker, authority=authority)
 
-    result = commit_link_index_update(Path("/draft"), prepared)
+    result = commit_link_index_update(ROOT, prepared, root_state=RootState.CANDIDATE)
 
     assert result.published is True
     assert result.index is not None
-    assert result.index.revision == "1"
+    assert result.index.revision == next_revision
     assert result.warnings == ()
-
-
-def test_commit_stale_publishes_numeric_next_revision(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    prepared = PreparedLinkIndexUpdate(
-        observed_revision="5", scan=_scan(changed=True), requires_rebuild=False
+    assert [call[0] for call in trace.mock_calls] == [
+        "acquire_lock",
+        "read_link_index_authority",
+        "preallocate_journal",
+        "write_journal",
+        "stage_link_index",
+        "publish_staged_link_index",
+        "write_journal",
+        "remove_rebuild_flag",
+        "write_journal",
+        "release_lock",
+    ]
+    operation_id = trace.acquire_lock.call_args.args[1]
+    trace.acquire_lock.assert_called_once_with(ROOT, operation_id)
+    trace.release_lock.assert_called_once_with(ROOT, operation_id)
+    trace.preallocate_journal.assert_called_once_with(
+        ROOT,
+        kind=OperationKind.LINK_INDEX_UPDATE,
+        root_state=RootState.CANDIDATE,
+        operation_id=operation_id,
+        observations=EMPTY_OBSERVATIONS,
+        metadata={},
     )
-    _commit_stubs(
-        monkeypatch,
-        authority=LinkIndexAuthority("5", LinkIndexResult.PUBLISHED, "a" * 64),
+    updates = [call.args[0] for call in trace.write_journal.call_args_list]
+    updating, published, completed = updates
+    assert [journal.phase for journal in updates] == [
+        OperationPhase.LINK_INDEX_UPDATING,
+        OperationPhase.LINK_INDEX_PUBLISHED,
+        OperationPhase.COMPLETED,
+    ]
+    assert all(journal.operation_id == operation_id for journal in updates)
+    digest = sha256_bytes(result.index.to_json())
+    trace.stage_link_index.assert_called_once_with(updating, result.index)
+    trace.publish_staged_link_index.assert_called_once_with(ROOT, updating, digest)
+    assert published.link_index_result is LinkIndexResult.PUBLISHED
+    assert (completed.link_index_revision, completed.link_index_sha256) == (next_revision, digest)
+
+
+def test_commit_revision_advanced_abandons_candidate(mocker: MockerFixture) -> None:
+    prepared = PreparedLinkIndexUpdate("5", _scan(changed=True), False)
+    trace = _commit_stubs(
+        mocker, authority=LinkIndexAuthority("6", LinkIndexResult.PUBLISHED, "b" * 64)
     )
-    _stub_publish_success(monkeypatch)
 
-    result = commit_link_index_update(Path("/draft"), prepared)
-
-    assert result.published is True
-    assert result.index is not None
-    assert result.index.revision == "6"
-
-
-def test_commit_revision_advanced_abandons_candidate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    prepared = PreparedLinkIndexUpdate(
-        observed_revision="5", scan=_scan(changed=True), requires_rebuild=False
-    )
-    preallocated: dict[str, bool] = {"called": False}
-    writes: list[Journal] = []
-
-    def acquire(root: Path, operation_id: str) -> None:
-        return None
-
-    def release(root: Path, operation_id: str) -> None:
-        return None
-
-    def read_authority(root: Path) -> LinkIndexAuthority:
-        return LinkIndexAuthority("6", LinkIndexResult.PUBLISHED, "b" * 64)
-
-    monkeypatch.setattr(_maintenance, "acquire_lock", acquire)
-    monkeypatch.setattr(_maintenance, "release_lock", release)
-    monkeypatch.setattr(_maintenance, "read_link_index_authority", read_authority)
-
-    def preallocate(root: Path, **kwargs: object) -> Journal:
-        preallocated["called"] = True
-        return _allocating_journal()
-
-    monkeypatch.setattr(_maintenance, "preallocate_journal", preallocate)
-    monkeypatch.setattr(_maintenance, "write_journal", writes.append)
-
-    def fail_stage(journal: Journal, index: object) -> str:
-        raise AssertionError("stage must not be called when revision advanced")
-
-    monkeypatch.setattr(_maintenance, "stage_link_index", fail_stage)
-
-    result = commit_link_index_update(Path("/draft"), prepared)
+    result = commit_link_index_update(ROOT, prepared)
 
     assert result == LinkIndexMaintenanceResult(index=None, warnings=(), published=False)
-    # 并发令牌（spec §15）：revision 已推进时不预分配、不创建新结果、不写降级。
-    assert not preallocated["called"]
-    assert writes == []
+    assert [call[0] for call in trace.mock_calls] == [
+        "acquire_lock",
+        "read_link_index_authority",
+        "release_lock",
+    ]
+    trace.read_link_index_authority.assert_called_once_with(ROOT)
+    trace.release_lock.assert_called_once_with(ROOT, trace.acquire_lock.call_args.args[1])
 
 
 def test_commit_rebuild_required_records_degradation_warning(
-    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
 ) -> None:
     prepared = PreparedLinkIndexUpdate(observed_revision="5", scan=None, requires_rebuild=True)
-    _commit_stubs(
-        monkeypatch,
-        authority=LinkIndexAuthority("5", LinkIndexResult.PUBLISHED, "a" * 64),
+    trace = _commit_stubs(
+        mocker, authority=LinkIndexAuthority("5", LinkIndexResult.PUBLISHED, "a" * 64)
     )
 
-    def no_flag(root: Path) -> ResultWarning | None:
-        return None
+    result = commit_link_index_update(ROOT, prepared)
 
-    def fail_stage(journal: Journal, index: LinkIndex) -> str:
-        raise AssertionError("stage must not be called on rebuild path")
-
-    monkeypatch.setattr(_maintenance, "ensure_rebuild_flag", no_flag)
-    monkeypatch.setattr(_maintenance, "stage_link_index", fail_stage)
-
-    result = commit_link_index_update(Path("/draft"), prepared)
-
-    # P2-1：published 只表示已发布索引制品；rebuild_required 路径 published=False。
-    assert result.published is False
-    assert result.index is None
-    assert result.warnings == (ResultWarning("link_index.rebuild_required"),)
+    assert result == LinkIndexMaintenanceResult(
+        index=None, warnings=(ResultWarning(LINK_INDEX_REBUILD_REQUIRED),), published=False
+    )
+    trace.stage_link_index.assert_not_called()
+    trace.publish_staged_link_index.assert_not_called()
+    updates = [call.args[0] for call in trace.write_journal.call_args_list]
+    assert [journal.phase for journal in updates] == [
+        OperationPhase.LINK_INDEX_UPDATING,
+        OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
+        OperationPhase.COMPLETED,
+    ]
+    assert updates[-1].link_index_result is LinkIndexResult.REBUILD_REQUIRED
+    trace.ensure_rebuild_flag.assert_called_once_with(ROOT)
+    trace.cleanup_link_index_staging.assert_called_once_with(updates[0])
 
 
 def test_commit_rebuild_required_flag_failure_warning_order(
-    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
 ) -> None:
     prepared = PreparedLinkIndexUpdate(observed_revision="5", scan=None, requires_rebuild=True)
-    _commit_stubs(
-        monkeypatch,
+    trace = _commit_stubs(
+        mocker,
         authority=LinkIndexAuthority("5", LinkIndexResult.PUBLISHED, "a" * 64),
     )
 
-    def failing_flag(root: Path) -> ResultWarning | None:
-        return ResultWarning("link_index.rebuild_flag_update_failed")
-
-    monkeypatch.setattr(_maintenance, "ensure_rebuild_flag", failing_flag)
+    trace.ensure_rebuild_flag.return_value = ResultWarning(LINK_INDEX_REBUILD_FLAG_UPDATE_FAILED)
 
     result = commit_link_index_update(Path("/draft"), prepared)
 
     assert result.published is False
     assert result.warnings == (
-        ResultWarning("link_index.rebuild_required"),
-        ResultWarning("link_index.rebuild_flag_update_failed"),
+        ResultWarning(LINK_INDEX_REBUILD_REQUIRED),
+        ResultWarning(LINK_INDEX_REBUILD_FLAG_UPDATE_FAILED),
     )
 
 
