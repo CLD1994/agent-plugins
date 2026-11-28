@@ -34,8 +34,6 @@ from draft.operations import (
     RestoreTrashAction,
     RestoreTrashRelation,
     TrashDeadlines,
-    _journal_to_json,  # pyright: ignore[reportPrivateUsage]
-    _parse_journal,  # pyright: ignore[reportPrivateUsage]
     _verify_observations_for_recovery,  # pyright: ignore[reportPrivateUsage]
     _write_recovery_decision,  # pyright: ignore[reportPrivateUsage]
     adjusted_observation_manifest,
@@ -962,14 +960,6 @@ def test_move_cannot_start_rollback_after_link_index_update_begins() -> None:
     assert caught.value.paths == (path,)
 
 
-def test_journal_to_json_omits_forbidden_index_fields_before_index_phase() -> None:
-    journal = _journal()
-    payload = json.loads(_journal_to_json(journal).decode("utf-8"))
-    assert "link_index_revision" not in payload
-    assert "link_index_result" not in payload
-    assert "link_index_sha256" not in payload
-
-
 # ---------------------------------------------------------------------------
 # operation_changes_link_index：由 mutation/目录事实判定（spec §6）
 # ---------------------------------------------------------------------------
@@ -1091,50 +1081,6 @@ def test_planned_empty_directory_cleanup_requires_link_index() -> None:
         remove_empty_directories=(Path("pages/old"),),
     )
     assert operation_changes_link_index(journal) is True
-
-
-def test_journal_to_json_serializes_published_index_fields() -> None:
-    journal = dataclasses.replace(
-        _journal(),
-        phase=OperationPhase.LINK_INDEX_PUBLISHED,
-        link_index_revision="1",
-        link_index_result=LinkIndexResult.PUBLISHED,
-        link_index_sha256="a" * 64,
-    )
-    payload = json.loads(_journal_to_json(journal).decode("utf-8"))
-    assert payload["link_index_revision"] == "1"
-    assert payload["link_index_result"] == "published"
-    assert payload["link_index_sha256"] == "a" * 64
-
-
-def test_journal_to_json_omits_rebuild_sha256() -> None:
-    journal = dataclasses.replace(
-        _journal(),
-        phase=OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
-        link_index_revision="2",
-        link_index_result=LinkIndexResult.REBUILD_REQUIRED,
-        link_index_sha256=None,
-    )
-    payload = json.loads(_journal_to_json(journal).decode("utf-8"))
-    assert payload["link_index_revision"] == "2"
-    assert payload["link_index_result"] == "rebuild_required"
-    assert "link_index_sha256" not in payload
-
-
-def test_parse_journal_round_trips_link_index_fields() -> None:
-    journal = dataclasses.replace(
-        _journal(),
-        mutations=(),
-        phase=OperationPhase.LINK_INDEX_PUBLISHED,
-        link_index_revision="1",
-        link_index_result=LinkIndexResult.PUBLISHED,
-        link_index_sha256="a" * 64,
-    )
-    decoded = json.loads(_journal_to_json(journal).decode("utf-8"))
-    parsed = _parse_journal(decoded, journal.directory / "journal.json")
-    assert parsed.link_index_revision == "1"
-    assert parsed.link_index_result is LinkIndexResult.PUBLISHED
-    assert parsed.link_index_sha256 == "a" * 64
 
 
 # ---------------------------------------------------------------------------

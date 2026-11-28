@@ -407,6 +407,8 @@ def test_journal_durability_steps_keep_last_durable_successor(
     assert caught.value.code == CheckCode.OPERATION_DURABILITY_FAILED.value
     current = read_journal(operation_journal_path(root, operation_id))
     assert current.phase is OperationPhase.ALLOCATING
+    payload = json.loads((journal.directory / "journal.json").read_bytes())
+    assert not {"link_index_revision", "link_index_result", "link_index_sha256"} & payload.keys()
     assert (journal.directory / "journal.json.pending").exists() is pending_expected
 
 
