@@ -23,20 +23,6 @@ from draft.observations import EntryKind
 from draft.paths import ResolvedPath
 from tests.support.graphs import graph_from_texts
 
-
-def test_path_internal_is_registered_with_rendering() -> None:
-    from draft.diagnostic_codes import CheckCode
-    from draft.diagnostics import KNOWN_CHECK_CODES
-
-    assert CheckCode.PATH_INTERNAL.value in KNOWN_CHECK_CODES
-
-
-# ---------------------------------------------------------------------------
-# 局部内存图构造器：从 Markdown 文本构造一致的 DraftGraph，不访问文件系统。
-# 与 test_structure.py 同一实现；两份测试各自持有该辅助函数是既有测试树的做法。
-# ---------------------------------------------------------------------------
-
-
 ROOT = Path("/draft")
 
 
@@ -82,8 +68,6 @@ def test_is_internal_territory_only_matches_root_level_draft() -> None:
 
 
 def test_map_sources_file_takes_basename_directory_takes_own_name() -> None:
-    from draft.move_operands import MoveSource, SourceKind
-
     sources = (
         MoveSource(Path("stray.md"), SourceKind.UNMANAGED_FILE, (Path("stray.md"),)),
         MoveSource(
@@ -205,9 +189,13 @@ def test_validate_results_rejects_missing_parent() -> None:
 
 def test_validate_results_rejects_moved_away_parent_without_replacement() -> None:
     graph_with_hub = graph_from_texts(
-        {Path("index.md"): _INDEX, Path("pages/topic/index.md"): _HUB}
+        {
+            Path("index.md"): _INDEX,
+            Path("pages/topic/index.md"): _HUB,
+            Path("pages/archive/index.md"): _HUB,
+        }
     )
-    # 父页是受管理页面但被同批移走且无文件落回原位 → missing_parent
+    # 移动枢纽本身的目标父页存在；失败必须来自仍试图写入旧枢纽的结果。
     with pytest.raises(DraftError) as caught:
         validate_results(
             graph_with_hub,
@@ -219,6 +207,7 @@ def test_validate_results_rejects_moved_away_parent_without_replacement() -> Non
             ),
         )
     assert caught.value.code == "structure.missing_parent"
+    assert caught.value.paths == (Path("pages/topic/s.md"),)
 
 
 # ---------------------------------------------------------------------------
@@ -238,34 +227,47 @@ class FakeMoveProbe:
         self.kinds: dict[Path, EntryKind] = {}
         self.members: dict[Path, tuple[Path, ...]] = {}
         self.symlink_values: set[str] = set()
+        self.calls: list[tuple[str, Path, str | Path | None]] = []
 
     def resolve_operand(self, root: Path, value: str) -> ResolvedPath:
+        self.calls.append(("resolve", root, value))
         if value in self.symlink_values:
             raise DraftError(CheckCode.PATH_SYMLINK_ESCAPE.value, root / value)
         relative = Path(*PurePosixPath(value).parts)
         return ResolvedPath(root=root, relative=relative, absolute=root / relative)
 
     def node_kind(self, absolute: Path) -> EntryKind:
+        self.calls.append(("classify", absolute, None))
         return self.kinds.get(absolute, EntryKind.MISSING)
 
     def enumerate_directory(self, root: Path, relative: Path) -> tuple[Path, ...]:
-        return self.members.get(relative, ())
+        self.calls.append(("enumerate", root, relative))
+        members = self.members.get(relative, ())
+        if not members:
+            raise DraftError("structure.unknown_page", relative)
+        return members
 
 
 def test_classify_move_request_order1_rejects_escape_lexically() -> None:
     graph = graph_from_texts({Path("index.md"): _INDEX})
 
+    probe = FakeMoveProbe()
+
     with pytest.raises(DraftError) as caught:
-        classify_move_request(ROOT, graph, ["../outside.md"], "pages/", probe=FakeMoveProbe())
+        classify_move_request(ROOT, graph, ["../outside.md"], "pages/", probe=probe)
     assert caught.value.code == "path.escape"
+    assert probe.calls == []
 
 
 def test_classify_move_request_order2_rejects_internal_territory_lexically() -> None:
     graph = graph_from_texts({Path("index.md"): _INDEX})
 
+    probe = FakeMoveProbe()
+
     with pytest.raises(DraftError) as caught:
-        classify_move_request(ROOT, graph, [".draft/x.md"], "pages/", probe=FakeMoveProbe())
+        classify_move_request(ROOT, graph, [".draft/x.md"], "pages/", probe=probe)
     assert caught.value.code == CheckCode.PATH_INTERNAL.value
+    assert probe.calls == []
 
 
 def test_classify_move_request_order3_rejects_symlink_operand() -> None:
@@ -276,6 +278,7 @@ def test_classify_move_request_order3_rejects_symlink_operand() -> None:
     with pytest.raises(DraftError) as caught:
         classify_move_request(ROOT, graph, ["link.md"], "pages/", probe=probe)
     assert caught.value.code == CheckCode.PATH_SYMLINK_ESCAPE.value
+    assert probe.calls == [("resolve", ROOT, "link.md")]
 
 
 def test_classify_move_request_order4_directory_source_enumerates_members() -> None:
@@ -286,8 +289,38 @@ def test_classify_move_request_order4_directory_source_enumerates_members() -> N
 
     request = classify_move_request(ROOT, graph, ["legacy"], "pages/", probe=probe)
 
-    assert request.sources[0].kind is SourceKind.DIRECTORY
-    assert request.sources[0].members == (Path("legacy/a.md"), Path("legacy/index.md"))
+    assert request.sources == (
+        MoveSource(
+            Path("legacy"), SourceKind.DIRECTORY, (Path("legacy/a.md"), Path("legacy/index.md"))
+        ),
+    )
+    assert request.target == MoveTarget(Path("pages"), TargetKind.PREFIX)
+    assert request.results == {
+        Path("legacy/a.md"): Path("pages/legacy/a.md"),
+        Path("legacy/index.md"): Path("pages/legacy/index.md"),
+    }
+    assert probe.calls == [
+        ("resolve", ROOT, "legacy"),
+        ("classify", ROOT / "legacy", None),
+        ("enumerate", ROOT, Path("legacy")),
+    ]
+
+
+def test_classify_move_request_propagates_empty_directory_error() -> None:
+    graph = graph_from_texts({Path("index.md"): _INDEX})
+    probe = FakeMoveProbe()
+    probe.kinds[ROOT / "legacy"] = EntryKind.DIRECTORY
+
+    with pytest.raises(DraftError) as caught:
+        classify_move_request(ROOT, graph, ["legacy", "later.md"], "pages/", probe=probe)
+
+    assert caught.value.code == "structure.unknown_page"
+    assert caught.value.paths == (Path("legacy"),)
+    assert probe.calls == [
+        ("resolve", ROOT, "legacy"),
+        ("classify", ROOT / "legacy", None),
+        ("enumerate", ROOT, Path("legacy")),
+    ]
 
 
 def test_classify_move_request_rejects_pages_directory_source() -> None:
@@ -299,6 +332,7 @@ def test_classify_move_request_rejects_pages_directory_source() -> None:
         classify_move_request(ROOT, graph, ["pages"], "pages/out/", probe=probe)
     assert caught.value.code == "structure.protected"
     assert caught.value.paths == (Path("pages"),)
+    assert probe.calls == [("resolve", ROOT, "pages"), ("classify", ROOT / "pages", None)]
 
 
 def test_classify_move_request_order5_managed_file_source() -> None:
