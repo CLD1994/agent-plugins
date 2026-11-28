@@ -19,7 +19,7 @@ from draft.trash import (
     trash_page,
 )
 from draft.trash_package import load_verified_package
-from tests.integration.support import DraftFactory
+from tests.integration.support import DraftFactory, snapshot_tree
 
 TRASH_INDEX = """# Topic
 
@@ -1227,9 +1227,15 @@ def test_checker_reports_corrupt_evidence_content(
     evidence = journal.directory / "cleanup-evidence.json"
     evidence.write_bytes(b"not json at all")
 
+    before = snapshot_tree(root)
     report = check_draft(root)
 
-    assert any(issue.code == CheckCode.TRASH_PACKAGE_CORRUPT.value for issue in report.errors)
+    assert any(
+        issue.code == CheckCode.TRASH_PACKAGE_CORRUPT.value
+        and issue.path == evidence.relative_to(root)
+        for issue in report.errors
+    )
+    assert snapshot_tree(root) == before
 
 
 def test_cleanup_authorization_handoff_purge_require_t_lock(
