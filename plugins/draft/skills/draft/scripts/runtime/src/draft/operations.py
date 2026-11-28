@@ -3243,6 +3243,8 @@ def _parse_journal(data: object, journal_path: Path) -> Journal:
     # 磁盘读取验证 kind 拥有该 phase：跨 kind 借用 adopt/trash 状态的
     # journal 即使结构合法也不是权威状态。链接索引字段矩阵在同一边界校验（规格 §4）。
     validate_journal_kind_phase(journal, path=journal_path)
+    # 结果元数据也是持久记录的一部分；读入时拒绝损坏，不能先清理或解锁再报错。
+    _persisted_public_paths(journal, path=journal_path)
     return journal
 
 
@@ -4656,34 +4658,28 @@ def _public_path_safe(path: Path) -> bool:
     return not (path.parts and path.parts[0] == INTERNAL_DIR)
 
 
-def _journal_corrupt(journal: Journal) -> DraftError:
-    return DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal.directory / "journal.json")
-
-
-def _persisted_public_paths(journal: Journal) -> tuple[Path, ...] | None:
-    """恢复时读取日志中持久化的公开变化路径。
-
-    元数据存在但损坏（非法 JSON、类型错误或包含绝对/``..``/``.draft/`` 内部
-    路径）时视为内部状态损坏，明确停止而不是回退猜测公开语义（规格 §13）；
-    缺失（旧格式日志）返回 None 由调用方安全回退。
-    """
+def _persisted_public_paths(
+    journal: Journal, *, path: Path | None = None
+) -> tuple[Path, ...] | None:
+    """解码持久公开路径；旧日志没有该字段时返回 None。"""
     value = journal.metadata.get(PUBLIC_CHANGED_PATHS_KEY)
     if value is None:
         return None
+    journal_path = path if path is not None else journal.directory / "journal.json"
     try:
         raw: object = json.loads(value)
     except json.JSONDecodeError as exc:
-        raise _journal_corrupt(journal) from exc
+        raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path) from exc
     if not isinstance(raw, list):
-        raise _journal_corrupt(journal)
+        _raise_journal_invalid(journal_path)
     checked: list[Path] = []
     for entry in cast("list[object]", raw):
         if not isinstance(entry, str):
-            raise _journal_corrupt(journal)
-        path = Path(entry)
-        if not _public_path_safe(path):
-            raise _journal_corrupt(journal)
-        checked.append(path)
+            _raise_journal_invalid(journal_path)
+        candidate = Path(entry)
+        if not _public_path_safe(candidate):
+            _raise_journal_invalid(journal_path)
+        checked.append(candidate)
     return tuple(checked)
 
 
