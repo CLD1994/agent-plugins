@@ -10,18 +10,18 @@ from __future__ import annotations
 import io
 import json
 import shlex
-from collections.abc import Iterator
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, cast
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
 
 from adapter.bindings import Binding
 from adapter.bridge import PluginContext
-from adapter.errors import AdapterError
+from adapter.errors import EXIT_RUNTIME, AdapterError
 from adapter.session_hook import (
     MAX_STDIN,
     HookPayload,
@@ -72,16 +72,18 @@ def test_read_hook_payload_accepts_valid_json() -> None:
 def test_read_hook_payload_rejects_invalid_utf8() -> None:
     # 未超限的无效字节：严格 UTF-8 解码失败归一为 hook.stdin_invalid
     raw = b'{"hook_event_name": "SessionStart", "session_id": "s\xff", "source": "startup"}'
-    with pytest.raises(AdapterError, match="hook.stdin_invalid") as caught:
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(io.BytesIO(raw), "codex")
-    assert caught.value.exit_code == 4
+    assert caught.value.code == "hook.stdin_invalid"
+    assert caught.value.exit_code == EXIT_RUNTIME
 
 
 def test_read_hook_payload_rejects_lone_surrogate_session() -> None:
     # JSON 转义的孤立代理可解码为 str，但不得进入后续协议或文件系统操作
     raw = json.dumps(_session_payload(session_id="\ud800")).encode("utf-8")
-    with pytest.raises(AdapterError, match="hook.stdin_invalid"):
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(io.BytesIO(raw), "codex")
+    assert caught.value.code == "hook.stdin_invalid"
 
 
 @pytest.mark.parametrize(
@@ -113,9 +115,10 @@ def test_read_hook_payload_rejects_lone_surrogate_session() -> None:
     ],
 )
 def test_read_hook_payload_type_and_field_errors(raw_object: object, expected_code: str) -> None:
-    with pytest.raises(AdapterError, match=expected_code.replace(".", r"\.")) as caught:
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(_stdin(raw_object), "codex")
-    assert caught.value.exit_code == 4
+    assert caught.value.code == expected_code
+    assert caught.value.exit_code == EXIT_RUNTIME
 
 
 def test_read_hook_payload_accepts_exactly_max_stdin_bytes() -> None:
@@ -124,15 +127,17 @@ def test_read_hook_payload_accepts_exactly_max_stdin_bytes() -> None:
 
 
 def test_read_hook_payload_rejects_one_byte_over_max_stdin() -> None:
-    with pytest.raises(AdapterError, match="hook.stdin_too_large") as caught:
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(_sized_stdin(MAX_STDIN + 1), "codex")
-    assert caught.value.exit_code == 4
+    assert caught.value.code == "hook.stdin_too_large"
+    assert caught.value.exit_code == EXIT_RUNTIME
 
 
 def test_read_hook_payload_size_check_precedes_decoding() -> None:
     # 同时超限且无效 UTF-8：大小检查先于任何解码，报 too_large 而非 stdin_invalid
-    with pytest.raises(AdapterError, match="hook.stdin_too_large"):
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(io.BytesIO(b"\xff" * (MAX_STDIN + 1)), "codex")
+    assert caught.value.code == "hook.stdin_too_large"
 
 
 class _BrokenStream:
@@ -142,13 +147,15 @@ class _BrokenStream:
 
 def test_read_hook_payload_stream_oserror_renders_stdin_unavailable() -> None:
     broken = cast("BinaryIO", _BrokenStream())
-    with pytest.raises(AdapterError, match="hook.stdin_unavailable"):
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(broken, "codex")
+    assert caught.value.code == "hook.stdin_unavailable"
 
 
 def test_read_hook_payload_codex_rejects_fork_source() -> None:
-    with pytest.raises(AdapterError, match="hook.unexpected_source"):
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(_stdin(_session_payload(source="fork")), "codex")
+    assert caught.value.code == "hook.unexpected_source"
 
 
 def test_read_hook_payload_claude_accepts_fork_source() -> None:
@@ -159,13 +166,15 @@ def test_read_hook_payload_claude_accepts_fork_source() -> None:
 @pytest.mark.parametrize("host", ["codex", "claude"])
 @pytest.mark.parametrize("source", ["bogus", "STARTUP", ""])
 def test_read_hook_payload_rejects_source_not_legal_for_host(host: str, source: str) -> None:
-    with pytest.raises(AdapterError, match="hook.unexpected_source"):
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(_stdin(_session_payload(source=source)), host)
+    assert caught.value.code == "hook.unexpected_source"
 
 
 def test_read_hook_payload_unknown_host_rejects_every_source() -> None:
-    with pytest.raises(AdapterError, match="hook.unexpected_source"):
+    with pytest.raises(AdapterError) as caught:
         read_hook_payload(_stdin(_session_payload()), "bogus")
+    assert caught.value.code == "hook.unexpected_source"
 
 
 @pytest.mark.parametrize("session", ["", "会话-☃-123", "a b\tc", "../x\\y"])
@@ -233,7 +242,7 @@ def test_render_rebind_with_hint_inserts_hint_line_after_root() -> None:
 
 
 def test_render_diagnostic_contains_exactly_one_header_and_omits_paths() -> None:
-    error = AdapterError("plugin.context_invalid", Path("/secret/data"), exit_code=4)
+    error = AdapterError("plugin.context_invalid", Path("/secret/data"), exit_code=EXIT_RUNTIME)
     text = render_diagnostic(error)
     assert text.count("Draft 插件诊断") == 1
     assert "- 错误码：plugin.context_invalid" in text
@@ -253,7 +262,7 @@ def test_render_diagnostic_shows_only_whitelisted_cleanup_details_in_order() -> 
             "/leaked/path",
             "cleanup.unlink_failed",
         ),
-        exit_code=4,
+        exit_code=EXIT_RUNTIME,
     )
     text = render_diagnostic(error)
     assert text == "\n".join(
@@ -294,11 +303,10 @@ class _HookDoubles:
     render_rebind: MagicMock
     render_diagnostic: MagicMock
     log_hook: MagicMock
-    write_stdout: MagicMock
 
 
 @pytest.fixture
-def hook_doubles(mocker: MockerFixture) -> Iterator[_HookDoubles]:
+def hook_doubles(mocker: MockerFixture) -> _HookDoubles:
     """按真实签名替换八步控制流的协作者；只有 run_session_start 自身编排保持真实。"""
     resolve = mocker.patch("adapter.session_hook.resolve_host_context", autospec=True)
     resolve.return_value = _CTX
@@ -320,8 +328,7 @@ def hook_doubles(mocker: MockerFixture) -> Iterator[_HookDoubles]:
     diagnostic.return_value = "DIAGNOSTIC"
     log = mocker.patch("adapter.session_hook.log_hook", autospec=True)
     log.return_value = None
-    write = mocker.patch("adapter.session_hook._write_stdout", autospec=True)
-    yield _HookDoubles(
+    return _HookDoubles(
         resolve_host_context=resolve,
         publish_context=publish,
         read_hook_payload=read_payload,
@@ -332,7 +339,6 @@ def hook_doubles(mocker: MockerFixture) -> Iterator[_HookDoubles]:
         render_rebind=rebind,
         render_diagnostic=diagnostic,
         log_hook=log,
-        write_stdout=write,
     )
 
 
@@ -348,13 +354,13 @@ def _run_hook(*, host: str = "codex", runtime_dir: Path | None = None) -> int:
 
 
 def test_unbound_session_renders_session_fact_and_returns_zero(
-    hook_doubles: _HookDoubles,
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code = _run_hook()
     assert code == 0
     hook_doubles.load_binding.assert_called_once_with(_CTX.data_dir, "abc123")
     hook_doubles.render_session_fact.assert_called_once_with("abc123", _CTX.entry_path)
-    hook_doubles.write_stdout.assert_called_once_with("SESSION-FACT")
+    assert capsys.readouterr() == ("SESSION-FACT\n", "")
     hook_doubles.log_hook.assert_called_once_with(
         _CTX.data_dir, "codex", source="startup", branch="session_fact"
     )
@@ -386,13 +392,17 @@ def test_context_validation_precedes_bridge_and_bridge_precedes_payload(
 
     assert _run_hook(runtime_dir=Path("/run")) == 0
     assert steps == ["context", "bridge", "payload"]
+    hook_doubles.resolve_host_context.assert_called_once_with("codex", Path("/host/entry.py"), {})
+    stream, host = hook_doubles.read_hook_payload.call_args.args
+    assert stream.getvalue() == b""
+    assert host == "codex"
     hook_doubles.publish_context.assert_called_once_with(
         _CTX.entry_path, _CTX.data_dir, Path("/run")
     )
 
 
 def test_bound_session_with_current_root_and_hint_renders_rebind(
-    hook_doubles: _HookDoubles,
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     hook_doubles.load_binding.return_value = _BOUND
     code = _run_hook()
@@ -402,7 +412,7 @@ def test_bound_session_with_current_root_and_hint_renders_rebind(
     hook_doubles.render_rebind.assert_called_once_with(
         _BOUND, "startup", _BOUND.last_page_hint, _CTX.skill_path, _CTX.entry_path
     )
-    hook_doubles.write_stdout.assert_called_once_with("REBIND")
+    assert capsys.readouterr() == ("REBIND\n", "")
     hook_doubles.log_hook.assert_called_once_with(
         _CTX.data_dir, "codex", source="startup", branch="rebind"
     )
@@ -432,7 +442,7 @@ def test_bound_session_with_stale_hint_renders_rebind_without_hint(
 
 
 def test_bound_session_with_stale_root_renders_root_missing_diagnostic(
-    hook_doubles: _HookDoubles,
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     hook_doubles.load_binding.return_value = _BOUND
     hook_doubles.root_is_current.return_value = False
@@ -452,8 +462,8 @@ def test_bound_session_with_stale_root_renders_root_missing_diagnostic(
     error = rendered[0]
     assert isinstance(error, AdapterError)
     assert error.code == "binding.root_missing"
-    assert error.exit_code == 4
-    hook_doubles.write_stdout.assert_called_once_with("DIAGNOSTIC")
+    assert error.exit_code == EXIT_RUNTIME
+    assert capsys.readouterr() == ("DIAGNOSTIC\n", "")
     hook_doubles.log_hook.assert_called_once_with(
         _CTX.data_dir,
         "codex",
@@ -464,9 +474,9 @@ def test_bound_session_with_stale_root_renders_root_missing_diagnostic(
 
 
 def test_payload_error_after_bridge_publish_renders_diagnostic_and_returns_zero(
-    hook_doubles: _HookDoubles,
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    payload_error = AdapterError("hook.stdin_invalid", exit_code=4)
+    payload_error = AdapterError("hook.stdin_invalid", exit_code=EXIT_RUNTIME)
     hook_doubles.read_hook_payload.side_effect = payload_error
     code = _run_hook()
     assert code == 0
@@ -474,16 +484,16 @@ def test_payload_error_after_bridge_publish_renders_diagnostic_and_returns_zero(
     hook_doubles.publish_context.assert_called_once_with(_CTX.entry_path, _CTX.data_dir, None)
     hook_doubles.load_binding.assert_not_called()
     hook_doubles.render_diagnostic.assert_called_once_with(payload_error)
-    hook_doubles.write_stdout.assert_called_once_with("DIAGNOSTIC")
+    assert capsys.readouterr() == ("DIAGNOSTIC\n", "")
     hook_doubles.log_hook.assert_called_once_with(
         _CTX.data_dir, "codex", branch="diagnostic", error="hook.stdin_invalid"
     )
 
 
 def test_context_failure_blocks_bridge_payload_and_binding(
-    hook_doubles: _HookDoubles,
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    context_error = AdapterError("hook.environment_missing", exit_code=4)
+    context_error = AdapterError("hook.environment_missing", exit_code=EXIT_RUNTIME)
     hook_doubles.resolve_host_context.side_effect = context_error
     code = _run_hook()
     assert code == 0
@@ -492,47 +502,55 @@ def test_context_failure_blocks_bridge_payload_and_binding(
     hook_doubles.read_hook_payload.assert_not_called()
     hook_doubles.load_binding.assert_not_called()
     hook_doubles.render_diagnostic.assert_called_once_with(context_error)
-    hook_doubles.write_stdout.assert_called_once_with("DIAGNOSTIC")
+    assert capsys.readouterr() == ("DIAGNOSTIC\n", "")
     hook_doubles.log_hook.assert_called_once_with(
         None, "codex", branch="diagnostic", error="hook.environment_missing"
     )
 
 
 def test_primary_error_with_cleanup_details_is_passed_verbatim_to_render(
-    hook_doubles: _HookDoubles,
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     bridge_error = AdapterError(
         "plugin.context_invalid",
         Path("/data"),
         details=("cleanup.unlock_failed", "cleanup.close_failed", "internal.not_whitelisted"),
-        exit_code=4,
+        exit_code=EXIT_RUNTIME,
     )
     hook_doubles.publish_context.side_effect = bridge_error
     code = _run_hook()
     assert code == 0
     # 主错误连同清理明细整体交给渲染函数；白名单过滤是渲染契约（见纯函数测试）
     hook_doubles.render_diagnostic.assert_called_once_with(bridge_error)
-    hook_doubles.write_stdout.assert_called_once_with("DIAGNOSTIC")
+    assert capsys.readouterr() == ("DIAGNOSTIC\n", "")
     hook_doubles.read_hook_payload.assert_not_called()
 
 
-def test_log_failure_appends_diagnostic_after_primary(hook_doubles: _HookDoubles) -> None:
-    log_error = AdapterError("hook.log_unavailable", _CTX.data_dir, exit_code=4)
+def test_log_failure_appends_diagnostic_after_primary(
+    hook_doubles: _HookDoubles, capsys: pytest.CaptureFixture[str]
+) -> None:
+    log_error = AdapterError("hook.log_unavailable", _CTX.data_dir, exit_code=EXIT_RUNTIME)
     hook_doubles.log_hook.return_value = log_error
-    code = _run_hook()
-    assert code == 0
+
+    assert _run_hook() == 0
+
     hook_doubles.render_diagnostic.assert_called_once_with(log_error)
-    # 主信封先输出，日志诊断后追加；主分支不被丢弃
-    assert hook_doubles.write_stdout.call_args_list == [
-        call("SESSION-FACT"),
-        call("DIAGNOSTIC"),
-    ]
+    assert capsys.readouterr() == ("SESSION-FACT\nDIAGNOSTIC\n", "")
+
+
+class _BrokenOutput(io.StringIO):
+    def write(self, text: str) -> int:
+        raise OSError("stdout closed")
 
 
 def test_output_failure_propagates_instead_of_returning_zero(
     hook_doubles: _HookDoubles,
 ) -> None:
-    # 日志失败降级为追加诊断，输出失败不得静默吞掉：向调用方传播
-    hook_doubles.write_stdout.side_effect = OSError("stdout closed")
-    with pytest.raises(OSError, match="stdout closed"):
+    # 在公开输出边界模拟写入失败，不替换 hook 自己的输出函数。
+    with redirect_stdout(_BrokenOutput()), pytest.raises(OSError, match="stdout closed"):
         _run_hook()
+
+    hook_doubles.log_hook.assert_called_once_with(
+        _CTX.data_dir, "codex", source="startup", branch="session_fact"
+    )
+    hook_doubles.render_diagnostic.assert_not_called()

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from adapter.errors import EXIT_RUNTIME, EXIT_USAGE, AdapterError, error_payload, render_error
 
 # ---------------------------------------------------------------------------
@@ -44,7 +42,7 @@ def test_exit_code_constants_are_stable() -> None:
 
 
 def test_adapter_error_exit_usage_overrides_default() -> None:
-    assert AdapterError("binding.root_unavailable", exit_code=EXIT_USAGE).exit_code == 2
+    assert AdapterError("binding.root_unavailable", exit_code=EXIT_USAGE).exit_code == EXIT_USAGE
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +55,6 @@ def test_add_detail_appends_in_order_and_keeps_tuple() -> None:
     error.add_detail("cleanup.close_failed")
     error.add_detail("cleanup.unlink_failed")
     assert error.details == ("cleanup.close_failed", "cleanup.unlink_failed")
-    assert isinstance(error.details, tuple)
 
 
 def test_add_detail_preserves_code_paths_and_exit_code() -> None:
@@ -121,15 +118,15 @@ def test_error_payload_includes_cleanup_details_in_order() -> None:
     }
 
 
-def test_error_payload_paths_use_posix_form() -> None:
-    error = AdapterError("code", Path("/a/b/c.json"))
+def test_error_payload_uses_posix_paths_in_input_order() -> None:
+    error = AdapterError("code", Path("data", "b.json"), Path("/a/c.json"))
     assert error_payload(error) == {
         "ok": False,
         "result_type": "error",
         "error": {
             "code": "code",
             "severity": "error",
-            "paths": ["/a/b/c.json"],
+            "paths": ["data/b.json", "/a/c.json"],
             "details": [],
         },
     }
@@ -221,34 +218,26 @@ def test_error_payload_handles_many_details() -> None:
     assert error_payload(error) == expected
 
 
-@pytest.mark.parametrize(
-    ("code", "paths", "details"),
-    [
-        ("", (), ()),
-        ("code", (Path("/p"),), ()),
-        ("code", (), ("d",)),
-        ("code", (Path("/p"),), ("d1", "d2")),
-    ],
-)
-def test_render_error_and_payload_agree_on_field_presence(
-    code: str, paths: tuple[Path, ...], details: tuple[str, ...]
-) -> None:
-    error = AdapterError(code, *paths, details=details)
-    text = render_error(error)
-    # 文本与 JSON 都包含 code、每个 path 与每个 detail
-    assert code in text
-    for path in paths:
-        assert path.as_posix() in text
-    for detail in details:
-        assert detail in text
-    expected: dict[str, object] = {
+def test_empty_code_does_not_remove_the_text_prefix_or_json_field() -> None:
+    error = AdapterError("")
+
+    assert render_error(error) == "错误 "
+    assert error_payload(error) == {
         "ok": False,
         "result_type": "error",
-        "error": {
-            "code": code,
-            "severity": "error",
-            "paths": [p.as_posix() for p in paths],
-            "details": list(details),
-        },
+        "error": {"code": "", "severity": "error", "paths": [], "details": []},
     }
-    assert error_payload(error) == expected
+
+
+def test_add_detail_does_not_modify_original_sequence_or_cause() -> None:
+    original = ["incomplete cleanup"]
+    cause = OSError("write interrupted")
+
+    try:
+        raise AdapterError("binding.invalid", details=original, exit_code=EXIT_USAGE) from cause
+    except AdapterError as error:
+        error.add_detail("cleanup.close_failed")
+        assert original == ["incomplete cleanup"]
+        assert error.details == ("incomplete cleanup", "cleanup.close_failed")
+        assert error.__cause__ is cause
+        assert error.exit_code == EXIT_USAGE
