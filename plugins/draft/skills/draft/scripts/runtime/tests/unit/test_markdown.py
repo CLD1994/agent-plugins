@@ -12,14 +12,15 @@ from draft.errors import DraftError
 from draft.markdown import (
     append_parent_navigation,
     extract_body_links,
+    insert_navigation_before_conclusions,
     locate_status_value_span,
     parse_page,
     remove_link_markup,
     remove_parent_navigation,
     rewrite_link_destinations,
 )
-from draft.models import MarkdownLink, SourceSpan
-from draft.vocabulary import RelationCode, StatusCode, status_code
+from draft.models import SourceSpan
+from draft.vocabulary import RelationCode, StatusCode
 
 VALID_PAGE = """# 请求身份
 
@@ -55,58 +56,34 @@ def test_parse_page_reads_only_the_top_machine_block() -> None:
     }
 
 
-def test_parse_page_rejects_unknown_machine_label() -> None:
-    text = VALID_PAGE.replace("> 依赖：", "> 状态依据：")
-
-    with pytest.raises(DraftError, match=CheckCode.PAGE_UNKNOWN_LABEL.value):
-        parse_page(Path("pages/request.md"), text)
-
-
-def test_status_value_colon_is_not_confused_with_label_colon() -> None:
-    page = parse_page(Path("pages/request.md"), VALID_PAGE)
-
-    assert page.status.code is StatusCode.CLOSED
-    assert page.status.explanation == "旧方案，仅保留历史"
-
-
 def test_rewrite_changes_only_destination_and_preserves_anchor_and_examples() -> None:
     page = parse_page(Path("pages/request.md"), VALID_PAGE)
     target = next(link for link in page.links if link.destination == "other.md")
 
     rewritten = rewrite_link_destinations(VALID_PAGE, {target.destination_span: "renamed.md"})
 
-    assert "[普通链接](renamed.md)" in rewritten
-    assert "[示例断链](missing.md)" in rewritten
-    assert rewritten.replace("renamed.md", "other.md", 1) == VALID_PAGE
+    assert rewritten == VALID_PAGE.replace("[普通链接](other.md)", "[普通链接](renamed.md)", 1)
 
 
 def make_page(status_value: str) -> str:
     return "# 标题\n\n> 状态：" + status_value + "\n>\n> 父主题：[根](../index.md)\n\n正文。\n"
 
 
-@pytest.mark.parametrize("label", ["待讨论", "当前提案", "已确认", "已取代", "已关闭"])
-def test_exact_five_status_labels(label: str) -> None:
+@pytest.mark.parametrize(
+    ("label", "code"),
+    [
+        ("待讨论", StatusCode.PENDING),
+        ("当前提案", StatusCode.PROPOSED),
+        ("已确认", StatusCode.CONFIRMED),
+        ("已取代", StatusCode.SUPERSEDED),
+        ("已关闭", StatusCode.CLOSED),
+    ],
+)
+def test_reads_each_supported_status(label: str, code: StatusCode) -> None:
     page = parse_page(Path("pages/x.md"), make_page(f"`{label}`"))
 
-    assert page.status.code is status_code(label)
+    assert page.status.code is code
     assert page.status.explanation is None
-
-
-def test_status_explanation_must_be_nonempty_after_colon() -> None:
-    with pytest.raises(DraftError, match=CheckCode.PAGE_INVALID_STATUS.value):
-        parse_page(Path("pages/x.md"), make_page("`已关闭：`"))
-
-
-def test_unknown_status_prefix_rejected() -> None:
-    with pytest.raises(DraftError, match=CheckCode.PAGE_INVALID_STATUS.value):
-        parse_page(Path("pages/x.md"), make_page("`进行中`"))
-
-
-def test_duplicate_status_rejected() -> None:
-    text = "# 标题\n\n> 状态：`待讨论`\n>\n> 状态：`已确认`\n>\n> 父主题：[根](../index.md)\n\nx\n"
-
-    with pytest.raises(DraftError, match=CheckCode.PAGE_DUPLICATE_STATUS.value):
-        parse_page(Path("pages/x.md"), text)
 
 
 def test_missing_status_rejected() -> None:
@@ -130,34 +107,7 @@ def test_machine_block_after_body_text_rejected() -> None:
         parse_page(Path("pages/x.md"), text)
 
 
-def test_relation_requires_exactly_one_link() -> None:
-    two_links = make_page("`待讨论`").replace(
-        "> 父主题：[根](../index.md)",
-        "> 依赖：[甲](a.md) 与 [乙](b.md)",
-    )
-    with pytest.raises(DraftError, match=CheckCode.PAGE_INVALID_RELATION.value):
-        parse_page(Path("pages/x.md"), two_links)
-
-    image_link = make_page("`待讨论`").replace(
-        "> 父主题：[根](../index.md)",
-        "> 依赖：![图](a.md)",
-    )
-    with pytest.raises(DraftError, match=CheckCode.PAGE_INVALID_RELATION.value):
-        parse_page(Path("pages/x.md"), image_link)
-
-    no_link = make_page("`待讨论`").replace(
-        "> 父主题：[根](../index.md)",
-        "> 依赖：另一页",
-    )
-    with pytest.raises(DraftError, match=CheckCode.PAGE_INVALID_RELATION.value):
-        parse_page(Path("pages/x.md"), no_link)
-
-
 def test_repeated_relation_lines_are_preserved() -> None:
-    text = make_page("`待讨论`").replace(
-        "正文。\n",
-        "> 依赖：[甲](a.md)\n>\n> 依赖：[乙](b.md)\n\n正文。\n",
-    )
     # 依赖 lines must live inside the top machine block, not the body.
     text = (
         "# 标题\n\n> 状态：`待讨论`\n>\n> 父主题：[根](../index.md)\n>\n"
@@ -215,9 +165,7 @@ def test_reference_usages_point_to_definition_destination_span() -> None:
 
     rewritten = rewrite_link_destinations(REF_PAGE, {definition_span: "renamed.md"})
 
-    assert "[ref]: renamed.md " in rewritten
-    assert "[完整][ref]" in rewritten
-    assert "target.md" not in rewritten
+    assert rewritten == REF_PAGE.replace("[ref]: target.md", "[ref]: renamed.md", 1)
 
 
 MIXED_PAGE = """# 标题
@@ -254,33 +202,41 @@ def test_crlf_input_preserves_crlf_after_rewrite() -> None:
 
     rewritten = rewrite_link_destinations(text, {target.destination_span: "new.md"})
 
-    assert "[正文](new.md)\r\n" in rewritten
-    assert rewritten.count("\r\n") == text.count("\r\n")
+    assert rewritten == text.replace("[正文](body.md)", "[正文](new.md)", 1)
 
 
-def test_multiple_edits_apply_from_highest_offset_without_corruption() -> None:
-    text = make_page("`待讨论`").replace("正文。", "[甲](a.md) 然后 [乙](b.md)。")
+def test_multiple_edits_different_lengths_preserve_original_offsets() -> None:
+    text = make_page("`待讨论`").replace("正文。", "[甲](a.md) 然后 [乙](long-name.md)。")
     page = parse_page(Path("pages/x.md"), text)
+    destinations = {"a.md": "renamed/first.md", "long-name.md": "b.md"}
     replacements = {
-        link.destination_span: link.destination.upper()
+        link.destination_span: destinations[link.destination]
         for link in page.links
-        if link.destination in {"a.md", "b.md"}
+        if link.destination in destinations
     }
 
     rewritten = rewrite_link_destinations(text, replacements)
 
-    assert "[甲](A.MD)" in rewritten
-    assert "[乙](B.MD)" in rewritten
+    assert rewritten == text.replace(
+        "[甲](a.md) 然后 [乙](long-name.md)", "[甲](renamed/first.md) 然后 [乙](b.md)", 1
+    )
 
 
-def test_overlapping_edits_rejected() -> None:
-    from draft.models import SourceSpan
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ({SourceSpan(0, 3): "x", SourceSpan(2, 4): "y"}, "markdown.overlapping_edits"),
+        ({SourceSpan(-1, 2): "x"}, "markdown.invalid_edit"),
+        ({SourceSpan(3, 2): "x"}, "markdown.invalid_edit"),
+        ({SourceSpan(4, 7): "x"}, "markdown.invalid_edit"),
+    ],
+    ids=["overlap", "negative", "inverted", "past-end"],
+)
+def test_rewrite_rejects_invalid_edit_ranges(edits: dict[SourceSpan, str], expected: str) -> None:
+    with pytest.raises(DraftError) as caught:
+        rewrite_link_destinations("abcdef", edits)
 
-    with pytest.raises(DraftError, match="markdown.overlapping_edits"):
-        rewrite_link_destinations(
-            "abcdef",
-            {SourceSpan(0, 3): "x", SourceSpan(2, 4): "y"},
-        )
+    assert caught.value.code == expected
 
 
 def test_remove_link_markup_replaces_whole_link_with_visible_label() -> None:
@@ -292,7 +248,7 @@ def test_remove_link_markup_replaces_whole_link_with_visible_label() -> None:
 
     stripped = remove_link_markup(text, [navigation])
 
-    assert "见 导航页 与 [第二页](pages/b.md)。" in stripped
+    assert stripped == text.replace("[导航页](pages/a.md)", "导航页", 1)
 
 
 def test_unknown_label_preserves_only_the_label_operand() -> None:
@@ -330,14 +286,20 @@ def test_invalid_status_uses_stable_reason(value: str, details: tuple[str, ...])
     assert caught.value.details == details
 
 
-def test_invalid_relation_cardinality_branch_keeps_label() -> None:
-    text = make_page("`待讨论`").replace(
-        "> 父主题：[根](../index.md)", "> 依赖：[甲](a.md) 与 [乙](b.md)"
-    )
+@pytest.mark.parametrize(
+    "value",
+    ["[甲](a.md) 与 [乙](b.md)", "![图](a.md)", "另一页"],
+    ids=["two-links", "image-only", "no-link"],
+)
+def test_invalid_relation_cardinality_branch_keeps_label(value: str) -> None:
+    text = make_page("`待讨论`").replace("> 父主题：[根](../index.md)", f"> 依赖：{value}")
+    path = Path("pages/x.md")
     with pytest.raises(DraftError) as caught:
-        parse_page(Path("pages/x.md"), text)
+        parse_page(path, text)
+
     assert caught.value.code == CheckCode.PAGE_INVALID_RELATION.value
     assert caught.value.details == (InvalidRelationReason.LINK_CARDINALITY_OR_IMAGE.value, "依赖")
+    assert caught.value.paths == (path,)
 
 
 def test_invalid_relation_extra_content_branch_keeps_label() -> None:
@@ -394,26 +356,16 @@ def test_append_parent_navigation_escapes_brackets_in_title() -> None:
 
 
 def test_remove_parent_navigation_removes_whole_list_item_line() -> None:
-    text = "- [a](a.md)\n"
-    link = MarkdownLink(
-        label="a",
-        destination="a.md",
-        destination_span=SourceSpan(4, 9),
-        whole_span=SourceSpan(2, 11),
-        line=1,
-    )
-    assert remove_parent_navigation(text, link) == ""
+    text = "正文。\n\n- [a](a.md)\n- [b](b.md)\n"
+    a, _b = extract_body_links(text)
+
+    assert remove_parent_navigation(text, a) == "正文。\n\n- [b](b.md)\n"
 
 
 def test_remove_parent_navigation_keeps_visible_label_when_not_list_item() -> None:
     text = "见 [a](a.md) 详情\n"
-    link = MarkdownLink(
-        label="a",
-        destination="a.md",
-        destination_span=SourceSpan(4, 9),
-        whole_span=SourceSpan(2, 11),
-        line=1,
-    )
+    (link,) = extract_body_links(text)
+
     assert remove_parent_navigation(text, link) == "见 a 详情\n"
 
 
@@ -431,8 +383,6 @@ def test_locate_status_value_span_missing_status_is_rejected() -> None:
 
 
 def test_insert_navigation_before_conclusions_keeps_conclusions_last() -> None:
-    from draft.markdown import insert_navigation_before_conclusions
-
     text = (
         "# 根\n\n> 状态：`已关闭`\n\n## 子主题\n\n"
         "- [甲](pages/a.md)\n- [结论汇总](conclusions.md)\n"
@@ -440,13 +390,14 @@ def test_insert_navigation_before_conclusions_keeps_conclusions_last() -> None:
     result = insert_navigation_before_conclusions(
         text, "乙", "pages/b.md", conclusions_target=Path("conclusions.md")
     )
-    assert result.index("- [乙](pages/b.md)") < result.index("- [结论汇总](conclusions.md)")
-    assert result.index("- [甲](pages/a.md)") < result.index("- [乙](pages/b.md)")
+    assert result == text.replace(
+        "- [结论汇总](conclusions.md)\n",
+        "- [乙](pages/b.md)\n- [结论汇总](conclusions.md)\n",
+        1,
+    )
 
 
 def test_insert_navigation_before_conclusions_no_conclusion_returns_unchanged() -> None:
-    from draft.markdown import insert_navigation_before_conclusions
-
     text = "# 根\n\n> 状态：`已关闭`\n\n## 子主题\n\n- [甲](pages/a.md)\n"
     result = insert_navigation_before_conclusions(
         text, "乙", "pages/b.md", conclusions_target=Path("conclusions.md")

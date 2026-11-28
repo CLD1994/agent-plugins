@@ -21,16 +21,21 @@ class FakeProbe:
 
     def __init__(self) -> None:
         self.directories: set[Path] = set()
+        self.files: set[Path] = set()
+        self.checked_exists: list[Path] = []
+        self.checked_directories: list[Path] = []
         self.managed: dict[Path, MarkerState] = {}
         self.broken: set[Path] = set()
         self.broken_symlink: set[Path] = set()
         self.inspected: list[Path] = []
 
     def is_directory(self, path: Path) -> bool:
+        self.checked_directories.append(path)
         return path in self.directories
 
     def exists(self, path: Path) -> bool:
-        return path in self.directories
+        self.checked_exists.append(path)
+        return path in self.directories or path in self.files
 
     def managed_at(self, directory: Path) -> MarkerState | None:
         self.inspected.append(directory)
@@ -46,7 +51,18 @@ def _registered() -> MarkerState:
 
 
 @pytest.fixture
-def root_probe() -> FakeProbe:
+def root_probe(monkeypatch: pytest.MonkeyPatch) -> FakeProbe:
+    # 这些场景均使用已规范化的物理目录；真实路径的规范化和符号链接由集成测试验证。
+    valid_prefixes = frozenset({"/root-a", "/env-b", "/work", "/missing-a", "/plain", "/file"})
+    real_resolve = Path.resolve
+
+    def resolve(path: Path, strict: bool = False) -> Path:
+        if path.is_absolute() and (path == Path("/") or f"/{path.parts[1]}" in valid_prefixes):
+            assert not strict
+            return path
+        return real_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
     return FakeProbe()
 
 
@@ -56,8 +72,10 @@ def root_probe() -> FakeProbe:
 
 
 def test_cli_root_takes_precedence_over_env_and_pwd(root_probe: FakeProbe) -> None:
-    root_probe.directories.update({Path("/root-a")})
-    root_probe.managed[Path("/root-a")] = _registered()
+    explicit_root = Path("/root-a")
+    state = _registered()
+    root_probe.directories.update({explicit_root, Path("/env-b"), Path("/work")})
+    root_probe.managed.update({explicit_root: state, Path("/env-b"): state, Path("/work"): state})
 
     managed = select_managed_root(
         explicit="/root-a",
@@ -66,16 +84,20 @@ def test_cli_root_takes_precedence_over_env_and_pwd(root_probe: FakeProbe) -> No
         probe=root_probe,
     )
 
-    assert managed.path == Path("/root-a")
+    assert managed.path == explicit_root
+    assert managed.marker == state
     assert managed.source is RootSource.CLI
-    assert root_probe.inspected == [Path("/root-a")]
+    assert root_probe.checked_exists == [explicit_root]
+    assert root_probe.checked_directories == [explicit_root]
+    assert root_probe.inspected == [explicit_root]
 
 
 def test_higher_priority_invalid_does_not_fall_back_to_lower(
     root_probe: FakeProbe,
 ) -> None:
     # CLI 存在但指向不存在的路径：不回退到合法的 env/pwd 根。
-    root_probe.managed[Path("/env-b")] = _registered()
+    root_probe.directories.update({Path("/env-b"), Path("/work")})
+    root_probe.managed.update({Path("/env-b"): _registered(), Path("/work"): _registered()})
     with pytest.raises(DraftError) as caught:
         select_managed_root(
             explicit="/missing-a",
@@ -84,12 +106,38 @@ def test_higher_priority_invalid_does_not_fall_back_to_lower(
             probe=root_probe,
         )
     assert caught.value.code == RootCode.NOT_FOUND.value
-    assert caught.value.details == ("cli",)
+    assert caught.value.paths == (Path("/missing-a"),)
+    assert caught.value.details == (RootSource.CLI.value,)
+    assert root_probe.checked_exists == [Path("/missing-a")]
+    assert root_probe.checked_directories == []
+    assert root_probe.inspected == []
+
+
+def test_existing_non_directory_explicit_root_is_rejected(root_probe: FakeProbe) -> None:
+    root_probe.files.add(Path("/file"))
+    root_probe.directories.add(Path("/work"))
+    root_probe.managed[Path("/work")] = _registered()
+
+    with pytest.raises(DraftError) as caught:
+        select_managed_root(
+            explicit="/file",
+            environment_value=None,
+            physical_cwd=Path("/work"),
+            probe=root_probe,
+        )
+
+    assert caught.value.code == RootCode.INVALID.value
+    assert caught.value.paths == (Path("/file"),)
+    assert root_probe.checked_exists == [Path("/file")]
+    assert root_probe.checked_directories == [Path("/file")]
+    assert root_probe.inspected == []
 
 
 def test_invalid_environment_root_does_not_fall_back_to_pwd(
     root_probe: FakeProbe,
 ) -> None:
+    root_probe.directories.add(Path("/work"))
+    root_probe.managed[Path("/work")] = _registered()
     with pytest.raises(DraftError) as caught:
         select_managed_root(
             explicit=None,
@@ -133,20 +181,6 @@ def test_environment_root_must_be_absolute(
     assert caught.value.code == RootCode.INVALID.value
 
 
-def test_nearest_damaged_draft_blocks_outer_root(root_probe: FakeProbe) -> None:
-    root_probe.broken.add(Path("/work/inner"))
-    root_probe.managed[Path("/work")] = _registered()
-
-    with pytest.raises(DraftError) as caught:
-        select_managed_root(
-            explicit=None,
-            environment_value=None,
-            physical_cwd=Path("/work/inner"),
-            probe=root_probe,
-        )
-    assert caught.value.code == CheckCode.FORMAT_INVALID.value
-
-
 def test_symlink_broken_ancestor_propagates_symlink_escape(root_probe: FakeProbe) -> None:
     """表二（round-16）：中间祖先 .draft 是 symlink -> path.symlink_escape 原样传播。
 
@@ -170,8 +204,7 @@ def test_symlink_broken_ancestor_propagates_symlink_escape(root_probe: FakeProbe
 def test_stat_failure_ancestor_propagates_format_invalid(root_probe: FakeProbe) -> None:
     """表二（round-16）：中间祖先 stat 失败 -> format.invalid 原样传播，外层合法根不被采信。
 
-    ``test_nearest_damaged_draft_blocks_outer_root`` 只断言码；本用例同时钉住
-    fail-fast（walk 不越过损坏祖先）这一已确认语义。
+    验证 walk 不越过损坏祖先，同时保留确切诊断位置。
     """
     root_probe.managed[Path("/work")] = _registered()
     root_probe.broken.add(Path("/work/inner"))
@@ -184,6 +217,7 @@ def test_stat_failure_ancestor_propagates_format_invalid(root_probe: FakeProbe) 
             probe=root_probe,
         )
     assert caught.value.code == CheckCode.FORMAT_INVALID.value
+    assert caught.value.paths == (Path("/work/inner/.draft/draft.json"),)
     assert root_probe.inspected == [Path("/work/inner/deep"), Path("/work/inner")]
 
 
@@ -213,7 +247,7 @@ def test_no_root_reports_not_found_from_pwd(root_probe: FakeProbe) -> None:
         )
     assert caught.value.code == RootCode.NOT_FOUND.value
     assert caught.value.paths == (Path("/work/inner"),)
-    assert caught.value.details == (RootSource.PWD.value,)  # type: ignore[arg-type]
+    assert caught.value.details == (RootSource.PWD.value,)
 
 
 def test_selected_directory_without_marker_reports_format_missing(
