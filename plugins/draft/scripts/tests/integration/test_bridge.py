@@ -25,7 +25,7 @@ from adapter.bridge import (
     publish_context,
     reset_context,
 )
-from adapter.errors import AdapterError, error_payload, render_error
+from adapter.errors import EXIT_RUNTIME, AdapterError, error_payload, render_error
 
 
 def make_paths(tmp_path: Path) -> tuple[Path, Path, Path]:
@@ -108,34 +108,92 @@ def test_load_round_trips_published_context(tmp_path: Path) -> None:
     assert load_context(entry, runtime_dir) == PluginContext(data_dir=data_dir.resolve())
 
 
-def test_unknown_bridge_field_is_invalid(tmp_path: Path) -> None:
+def test_load_resolves_noncanonical_data_dir_in_stored_context(tmp_path: Path) -> None:
     entry, data_dir, runtime_dir = make_paths(tmp_path)
     publish_context(entry, data_dir, runtime_dir)
     path = bridge_paths(entry, runtime_dir).json
-    path.write_text(
-        json.dumps({"schema_version": 1, "data_dir": str(data_dir), "runtime_version": "1"}),
-        encoding="utf-8",
-    )
-    with pytest.raises(AdapterError, match="plugin.context_invalid"):
-        load_context(entry, runtime_dir)
+    alias = data_dir / ".." / data_dir.name
+    write_bridge(path, {"schema_version": 1, "data_dir": str(alias)})
+    before = path.read_bytes()
+
+    assert load_context(entry, runtime_dir) == PluginContext(data_dir=data_dir)
+    assert path.read_bytes() == before
 
 
-def test_unknown_schema_version_is_invalid(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param([], id="array"),
+        pytest.param(42, id="integer"),
+        pytest.param("text", id="string"),
+        pytest.param(None, id="null"),
+        pytest.param(True, id="boolean"),
+        pytest.param(3.14, id="float"),
+    ],
+)
+def test_load_rejects_non_object_payload(tmp_path: Path, payload: object) -> None:
     entry, data_dir, runtime_dir = make_paths(tmp_path)
     publish_context(entry, data_dir, runtime_dir)
     path = bridge_paths(entry, runtime_dir).json
-    write_bridge(path, {"schema_version": 2, "data_dir": str(data_dir)})
-    with pytest.raises(AdapterError, match="plugin.context_invalid"):
-        load_context(entry, runtime_dir)
+    write_bridge(path, payload)
+
+    _assert_invalid_payload_preserved(entry, runtime_dir, path)
 
 
-def test_boolean_schema_version_is_invalid(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param({"schema_version": 1}, id="missing-data-dir"),
+        pytest.param({"data_dir": ""}, id="missing-version"),
+        pytest.param({"schema_version": 1, "data_dir": "", "extra": 1}, id="unknown-field"),
+    ],
+)
+def test_load_rejects_wrong_field_set(tmp_path: Path, fields: dict[str, object]) -> None:
     entry, data_dir, runtime_dir = make_paths(tmp_path)
     publish_context(entry, data_dir, runtime_dir)
     path = bridge_paths(entry, runtime_dir).json
-    write_bridge(path, {"schema_version": True, "data_dir": str(data_dir)})
-    with pytest.raises(AdapterError, match="plugin.context_invalid"):
+    payload = dict(fields)
+    if "data_dir" in payload:
+        payload["data_dir"] = str(data_dir)
+    write_bridge(path, payload)
+
+    _assert_invalid_payload_preserved(entry, runtime_dir, path)
+
+
+@pytest.mark.parametrize("version", [True, 0, 2, -1], ids=["boolean", "zero", "future", "negative"])
+def test_load_rejects_unsupported_schema_version(tmp_path: Path, version: object) -> None:
+    entry, data_dir, runtime_dir = make_paths(tmp_path)
+    publish_context(entry, data_dir, runtime_dir)
+    path = bridge_paths(entry, runtime_dir).json
+    write_bridge(path, {"schema_version": version, "data_dir": str(data_dir)})
+
+    _assert_invalid_payload_preserved(entry, runtime_dir, path)
+
+
+@pytest.mark.parametrize(
+    "data_dir_value",
+    [42, None, True, ["/data"], 3.14],
+    ids=["integer", "null", "boolean", "array", "float"],
+)
+def test_load_rejects_non_string_data_dir(tmp_path: Path, data_dir_value: object) -> None:
+    entry, data_dir, runtime_dir = make_paths(tmp_path)
+    publish_context(entry, data_dir, runtime_dir)
+    path = bridge_paths(entry, runtime_dir).json
+    write_bridge(path, {"schema_version": 1, "data_dir": data_dir_value})
+
+    _assert_invalid_payload_preserved(entry, runtime_dir, path)
+
+
+def _assert_invalid_payload_preserved(entry: Path, runtime_dir: Path, path: Path) -> None:
+    before = path.read_bytes()
+    with pytest.raises(AdapterError) as caught:
         load_context(entry, runtime_dir)
+    assert caught.value.code == "plugin.context_invalid"
+    assert caught.value.exit_code == EXIT_RUNTIME
+    assert caught.value.paths == (path,)
+    assert path.read_bytes() == before
+    assert not bridge_paths(entry, runtime_dir).conflict.exists()
 
 
 def test_relative_data_dir_is_invalid(tmp_path: Path) -> None:
@@ -172,15 +230,6 @@ def test_corrupt_json_is_invalid_on_load(tmp_path: Path) -> None:
     publish_context(entry, data_dir, runtime_dir)
     path = bridge_paths(entry, runtime_dir).json
     path.write_text("{ not json", encoding="utf-8")
-    with pytest.raises(AdapterError, match="plugin.context_invalid"):
-        load_context(entry, runtime_dir)
-
-
-def test_non_object_json_is_invalid(tmp_path: Path) -> None:
-    entry, data_dir, runtime_dir = make_paths(tmp_path)
-    publish_context(entry, data_dir, runtime_dir)
-    path = bridge_paths(entry, runtime_dir).json
-    path.write_text("[1, 2]", encoding="utf-8")
     with pytest.raises(AdapterError, match="plugin.context_invalid"):
         load_context(entry, runtime_dir)
 
