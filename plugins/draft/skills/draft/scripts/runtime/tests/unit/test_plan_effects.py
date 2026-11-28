@@ -11,22 +11,39 @@ from draft.plan_effects import (
 )
 
 
-def test_move_requires_from_and_to_only() -> None:
+@pytest.mark.parametrize(
+    "path,from_path,to_path",
+    [
+        pytest.param(None, None, Path("b.md"), id="missing-source"),
+        pytest.param(None, Path("a.md"), None, id="missing-destination"),
+        pytest.param(Path("a.md"), Path("a.md"), Path("b.md"), id="unexpected-single-path"),
+    ],
+)
+def test_move_rejects_incomplete_or_mixed_endpoints(
+    path: Path | None, from_path: Path | None, to_path: Path | None
+) -> None:
     with pytest.raises(ValueError):
-        PlanEffect(action=PlanAction.MOVE, path=Path("a.md"))
-    with pytest.raises(ValueError):
-        PlanEffect(action=PlanAction.MOVE, from_path=Path("a.md"), to_path=None)
-    effect = PlanEffect(action=PlanAction.MOVE, from_path=Path("a.md"), to_path=Path("b.md"))
-    assert effect.from_path == Path("a.md")
-    assert effect.to_path == Path("b.md")
+        PlanEffect(action=PlanAction.MOVE, path=path, from_path=from_path, to_path=to_path)
 
 
-def test_non_move_requires_path_only() -> None:
-    for action in (PlanAction.CREATE, PlanAction.MODIFY, PlanAction.REMOVE):
-        with pytest.raises(ValueError):
-            PlanEffect(action=action, from_path=Path("a.md"))
-        effect = PlanEffect(action=action, path=Path("a.md"))
-        assert effect.path == Path("a.md")
+@pytest.mark.parametrize("action", [PlanAction.CREATE, PlanAction.MODIFY, PlanAction.REMOVE])
+@pytest.mark.parametrize(
+    "path,from_path,to_path",
+    [
+        pytest.param(None, None, None, id="missing-path"),
+        pytest.param(Path("a.md"), Path("a.md"), None, id="unexpected-source"),
+        pytest.param(Path("a.md"), None, Path("b.md"), id="unexpected-destination"),
+    ],
+)
+def test_single_path_action_rejects_missing_path_or_move_fields(
+    action: PlanAction, path: Path | None, from_path: Path | None, to_path: Path | None
+) -> None:
+    with pytest.raises(ValueError):
+        PlanEffect(action=action, path=path, from_path=from_path, to_path=to_path)
+
+
+def test_public_changed_paths_is_empty_without_effects() -> None:
+    assert public_changed_paths(()) == ()
 
 
 def test_public_changed_paths_deduplicates_in_order() -> None:
@@ -43,23 +60,3 @@ def test_public_changed_paths_deduplicates_in_order() -> None:
         Path("pages/b.md"),
         Path("pages/c.md"),
     )
-
-
-def test_public_changed_paths_never_starts_with_dot_draft() -> None:
-    effects = (
-        PlanEffect(action=PlanAction.MODIFY, path=Path("index.md")),
-        PlanEffect(action=PlanAction.REMOVE, path=Path("pages/a.md")),
-    )
-    for path in public_changed_paths(effects):
-        assert not path.as_posix().startswith(".draft/")
-
-
-def test_move_is_a_single_effect_not_create_plus_remove() -> None:
-    """结构移动在效果层表现为一个 MOVE，而不是 CREATE 加 REMOVE。"""
-    effects = (
-        PlanEffect(
-            action=PlanAction.MOVE, from_path=Path("pages/a.md"), to_path=Path("pages/b.md")
-        ),
-    )
-    assert [effect.action for effect in effects] == [PlanAction.MOVE]
-    assert len(effects) == 1

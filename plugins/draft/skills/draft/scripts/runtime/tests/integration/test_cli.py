@@ -5,7 +5,7 @@ import os
 import shutil
 import stat
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -1314,44 +1314,27 @@ def test_move_advances_due_package_once(
 def test_restore_advances_due_package_once(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 一个已到期包（会触发推进）与一个保留窗口内的包（用于 restore）。
-    root = _trashable_cli_root(tmp_path)
-    import json as json_module
-
-    from draft.operations import TrashDeadlines
+    from draft.operations import RESTORE_WINDOW
     from draft.trash import trash_page
 
-    due = trash_page(root, Path("pages/b.md"), now=datetime(2026, 7, 21, tzinfo=UTC))
-    due_path = root / ".draft/operations" / due.operation_id / "journal.json"
-    due_data = json_module.loads(due_path.read_text(encoding="utf-8"))
-    due_data["metadata"].update(
-        TrashDeadlines.from_created_at(datetime(2026, 7, 10, tzinfo=UTC)).to_metadata()
-    )
-    due_path.write_text(json_module.dumps(due_data), encoding="utf-8")
-    # 重建 b.md 再回收一次，得到保留窗口内的第二个包。
-    (root / "pages/b.md").write_text(
-        "# B\n\n> 状态：`待讨论`\n>\n> 父主题：[根索引](../index.md)\n\nB。\n",
-        encoding="utf-8",
-    )
-    index = root / "index.md"
-    index.write_text(
-        index.read_text(encoding="utf-8").replace(
-            "- [结论汇总](conclusions.md)\n",
-            "- [B](pages/b.md)\n- [结论汇总](conclusions.md)\n",
-        ),
-        encoding="utf-8",
-    )
-    retained = trash_page(root, Path("pages/b.md"), now=datetime(2026, 8, 20, tzinfo=UTC))
+    root = _trashable_cli_root(tmp_path)
+    now = datetime.now(UTC)
+    # 两个独立包分别位于恢复窗口之外和之内，不依赖测试执行日期。
+    due = trash_page(root, Path("pages/b.md"), now=now - RESTORE_WINDOW - timedelta(days=1))
+    retained = trash_page(root, Path("pages/a.md"), now=now - timedelta(hours=1))
     capsys.readouterr()
     calls: list[str] = []
     monkeypatch.setattr("draft.trash_lifecycle._default_handoff", calls.append)
 
-    code, _payload = run_json(
+    code, payload = run_json(
         ["restore", "--root", str(root), retained.operation_id, "--json"], capsys
     )
 
-    assert len(calls) == 1
     assert code == 0
+    assert payload["result_type"] == "restore"
+    assert calls == [str(root / ".draft/operations" / due.operation_id / "attempt")]
+    assert (root / "pages/a.md").is_file()
+    assert not (root / "pages/b.md").exists()
 
 
 def test_init_and_check_do_not_preflight(
@@ -1425,8 +1408,10 @@ def test_dry_run_move_does_not_write_and_matches_formal(
     assert payload["result_type"] == "plan"
     assert payload["operation"] == "move"
     effects = cast("list[dict[str, object]]", payload["effects"])
-    actions = [(e.get("action"), e.get("path")) for e in effects]
-    assert ("modify", "index.md") in actions
+    assert effects == [
+        {"action": "modify", "path": "index.md"},
+        {"action": "move", "from": "pages/a.md", "to": "pages/renamed.md"},
+    ]
     assert "changed_paths" not in payload
     # 未执行写入：源页仍在，目标不存在。
     assert snapshot_tree(root) == before
@@ -1440,9 +1425,7 @@ def test_dry_run_move_does_not_write_and_matches_formal(
     assert code == 0
     assert formal["result_type"] == "move"
     formal_paths = set(cast("list[str]", formal["changed_paths"]))
-    assert "pages/a.md" in formal_paths
-    assert "pages/renamed.md" in formal_paths
-    assert "index.md" in formal_paths
+    assert formal_paths == {"index.md", "pages/a.md", "pages/renamed.md"}
 
 
 def test_dry_run_count_only_hides_effects_keeps_metadata(
