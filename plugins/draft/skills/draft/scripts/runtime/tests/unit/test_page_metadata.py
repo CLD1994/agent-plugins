@@ -12,38 +12,42 @@ from draft.vocabulary import StatusCode
 PAGE = "# 标题\n\n> 状态：`待讨论`\n>\n> 父主题：[根](../index.md)\n\n正文。\n"
 
 
-def test_replace_status_changes_code_and_keeps_rest() -> None:
-    result = replace_status(PAGE, StatusCode.CONFIRMED, None)
+@pytest.mark.parametrize(
+    ("initial", "code", "note", "expected_status", "expected_note"),
+    [
+        ("待讨论", StatusCode.CONFIRMED, None, "已确认", None),
+        ("待讨论", StatusCode.SUPERSEDED, "旧方案", "已取代：旧方案", "旧方案"),
+        ("已关闭：历史记录", StatusCode.PENDING, None, "待讨论：历史记录", "历史记录"),
+        ("已关闭：历史记录", StatusCode.PENDING, "", "待讨论", None),
+        ("已关闭：历史记录", StatusCode.CLOSED, None, "已关闭：历史记录", "历史记录"),
+    ],
+    ids=["change", "set-note", "keep-note", "clear-note", "idempotent"],
+)
+def test_replace_status_edits_only_the_machine_value(
+    initial: str,
+    code: StatusCode,
+    note: str | None,
+    expected_status: str,
+    expected_note: str | None,
+) -> None:
+    body = f"正文中也提到 `{initial}`。"
+    before = PAGE.replace("`待讨论`", f"`{initial}`").replace("正文。", body)
+
+    result = replace_status(before, code, note)
+
+    assert result == before.replace(f"> 状态：`{initial}`", f"> 状态：`{expected_status}`", 1)
     parsed = parse_page(Path("pages/a.md"), result)
-    assert parsed.status.code is StatusCode.CONFIRMED
-    assert parsed.status.explanation is None
-    assert "父主题：[根](../index.md)" in result
-    assert "正文。" in result
+    assert parsed.status.code is code
+    assert parsed.status.explanation == expected_note
 
 
-def test_replace_status_sets_explanation() -> None:
-    result = replace_status(PAGE, StatusCode.SUPERSEDED, "旧方案")
-    parsed = parse_page(Path("pages/a.md"), result)
-    assert parsed.status.code is StatusCode.SUPERSEDED
-    assert parsed.status.explanation == "旧方案"
+@pytest.mark.parametrize(
+    "note",
+    ["换行\n标题", "回车\r标题", "制表\t符", "不可见\u200b字符"],
+    ids=["line-feed", "carriage-return", "tab", "format-character"],
+)
+def test_replace_status_rejects_control_chars_in_explanation(note: str) -> None:
+    with pytest.raises(DraftError) as caught:
+        replace_status(PAGE, StatusCode.CONFIRMED, note)
 
-
-def test_replace_status_keeps_existing_explanation_when_none() -> None:
-    text = PAGE.replace("`待讨论`", "`已关闭：历史记录`")
-    result = replace_status(text, StatusCode.PENDING, None)
-    parsed = parse_page(Path("pages/a.md"), result)
-    assert parsed.status.code is StatusCode.PENDING
-    assert parsed.status.explanation == "历史记录"
-
-
-def test_replace_status_clear_note_removes_explanation() -> None:
-    text = PAGE.replace("`待讨论`", "`已关闭：历史记录`")
-    result = replace_status(text, StatusCode.PENDING, "")
-    parsed = parse_page(Path("pages/a.md"), result)
-    assert parsed.status.code is StatusCode.PENDING
-    assert parsed.status.explanation is None
-
-
-def test_replace_status_rejects_control_chars_in_explanation() -> None:
-    with pytest.raises(DraftError, match="status.invalid_note"):
-        replace_status(PAGE, StatusCode.CONFIRMED, "换行\n标题")
+    assert caught.value.code == "status.invalid_note"

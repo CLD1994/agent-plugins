@@ -13,14 +13,35 @@ from draft.vocabulary import (
 )
 
 
-def test_every_status_code_round_trips_through_the_markdown_label() -> None:
-    for code in StatusCode:
-        assert status_code(status_label(code)) is code
+@pytest.mark.parametrize(
+    ("code", "label"),
+    [
+        (StatusCode.PENDING, "待讨论"),
+        (StatusCode.PROPOSED, "当前提案"),
+        (StatusCode.CONFIRMED, "已确认"),
+        (StatusCode.SUPERSEDED, "已取代"),
+        (StatusCode.CLOSED, "已关闭"),
+    ],
+)
+def test_supported_status_labels_can_be_read_and_written(code: StatusCode, label: str) -> None:
+    assert status_label(code) == label
+    assert status_code(label) is code
 
 
-def test_every_relation_code_round_trips_through_the_markdown_label() -> None:
-    for code in RelationCode:
-        assert relation_code(relation_label(code)) is code
+@pytest.mark.parametrize(
+    ("code", "label"),
+    [
+        (RelationCode.PARENT, "父主题"),
+        (RelationCode.DEPENDS_ON, "依赖"),
+        (RelationCode.SUPERSEDES, "取代"),
+        (RelationCode.SUPERSEDED_BY, "被取代"),
+        (RelationCode.CHALLENGES, "质疑"),
+        (RelationCode.CHALLENGED_BY, "被质疑"),
+    ],
+)
+def test_supported_relation_labels_can_be_read_and_written(code: RelationCode, label: str) -> None:
+    assert relation_label(code) == label
+    assert relation_code(label) is code
 
 
 def test_editable_relations_are_only_active_directions() -> None:
@@ -31,17 +52,11 @@ def test_editable_relations_are_only_active_directions() -> None:
     )
 
 
-def test_removed_relation_is_not_published() -> None:
-    assert "OUTPUT" not in RelationCode.__members__
-
-
-def test_unknown_labels_raise_value_error() -> None:
+def test_unknown_status_label_is_rejected() -> None:
     with pytest.raises(ValueError):
         status_code("进行中")
+
+
+def test_removed_relation_label_is_rejected() -> None:
     with pytest.raises(ValueError):
         relation_code("产出")
-
-
-def test_editable_relation_values_match_relation_codes() -> None:
-    for editable in EditableRelationCode:
-        assert editable.value in {code.value for code in RelationCode}
