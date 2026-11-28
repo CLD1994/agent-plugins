@@ -21,7 +21,11 @@ from draft.operations import (
 from draft.trash import restore_retained_trash, trash_page
 from draft.trash_lifecycle import recover_interrupted_operations
 from draft.trash_package import VerifiedTrashPackage
-from tests.integration.support import DraftFactory, snapshot_tree
+from tests.integration.support import (
+    DraftFactory,
+    interrupt_restore_after_cleanup_evidence,
+    snapshot_tree,
+)
 
 TRASH_INDEX = """# Topic
 
@@ -2097,42 +2101,13 @@ def _committed_cleanup_scene(
     draft_factory: DraftFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Path, str, str]:
-    """真实 restore 已提交清理现场：evidence 已发布、包叶未删、锁属 R。
-
-    返回 (root, restore_id, trash_id)：R=completed、T=rolled_back、T 目录含
-    cleanup-evidence.json、权威包完整保留。evidence 由真实 producer 耐久写出。
-    """
-    import draft.trash_package as tp_module
-    from draft.trash_package import PackageAuthorization
-
+    """真实恢复在清理证据发布后中断，返回根、恢复 ID 和回收 ID。"""
     root = build_trashable_draft(draft_factory)
     pending = trash_page(root, Path("pages/obsolete.md"), now=NOW)
-    real_write_evidence = tp_module._write_cleanup_evidence  # pyright: ignore[reportPrivateUsage]
-    fired = False
-
-    def write_then_crash(
-        journal: Journal,
-        auth: PackageAuthorization,
-        leaves_bytes: dict[Path, bytes],
-        *,
-        preflight: RecoveryPreflight | None = None,
-    ) -> None:
-        nonlocal fired
-        real_write_evidence(journal, auth, leaves_bytes, preflight=preflight)
-        if not fired:
-            fired = True
-            raise SimulatedProcessExit
-
-    monkeypatch.setattr(tp_module, "_write_cleanup_evidence", write_then_crash)
-    with pytest.raises(SimulatedProcessExit):
-        restore_retained_trash(root, pending.operation_id, now=NOW)
-    monkeypatch.undo()
-
-    trash_id = pending.operation_id
-    restore_id = _read_journal(root, trash_id)["metadata"]["restore_operation_id"]
-    assert _read_journal(root, trash_id)["phase"] == "rolled_back"
-    assert (root / ".draft/operation.lock").exists()
-    return root, restore_id, trash_id
+    restore_id = interrupt_restore_after_cleanup_evidence(
+        root, pending.operation_id, now=NOW, monkeypatch=monkeypatch
+    )
+    return root, restore_id, pending.operation_id
 
 
 def _inject_evidence_consume_stat_failure(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -895,7 +895,6 @@ def test_frontmatter_diagnostic_projects_authenticated_reason_and_unknown_key_me
     assert payload["severity"] == "error"
     assert payload["path"] == "pages/a.md"
     assert payload["line"] == 3
-    assert payload["details"] == {"reason": "unknown_key"}
     assert "产出" in str(payload["message"])
     assert payload["details"] == {"reason": FrontmatterReason.UNKNOWN_KEY.value}
 
@@ -916,6 +915,28 @@ def test_frontmatter_unknown_key_without_authenticated_name_keeps_public_reason(
     assert "诊断事实无效" not in rendered
     assert payload["details"] == {"reason": FrontmatterReason.UNKNOWN_KEY.value}
     assert "[extra]" not in str(payload["message"])
+
+
+def test_frontmatter_invalid_reason_hides_the_unverified_raw_detail() -> None:
+    path = Path("pages/a.md")
+    code = CheckCode.PAGE_FRONTMATTER_INVALID.value
+    raw_value = "unverified_header_operand"
+    issue = CheckIssue(code, IssueSeverity.ERROR, path, 3, ("bad_reason", raw_value))
+
+    rendered = render_issue(issue)
+    payload = issue_payload(issue)
+
+    assert rendered.startswith(f"{path.as_posix()}:3: ")
+    assert code in rendered
+    assert raw_value not in rendered
+    assert "bad_reason" not in rendered
+    assert payload == {
+        "code": code,
+        "severity": IssueSeverity.ERROR.value,
+        "path": path.as_posix(),
+        "line": 3,
+        "message": "页面头部诊断事实无效",
+    }
 
 
 @pytest.mark.parametrize("reason", [reason.value for reason in PageStatusReason])
