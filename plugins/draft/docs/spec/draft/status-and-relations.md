@@ -119,7 +119,9 @@ frontmatter 时使用稳定顺序 `status`、`note`、`parent`、`relations`；�
 | `status_set` 的合法最终状态与说明 | 页面、根和目标状态可认证，且最终关系不变量成立 | 按下方四行 after-state 分区 | 由下方四行 after-state 分区各自决定；不刷新结论快照。 |
 | 当前状态或必要状态事实无法认证 | 不成立 | 拒绝 | 零写。 |
 | 添加 `depends_on` | 两端存在、不同、无重复且无依赖环；关系参数是主动方向 | 添加 source 的依赖关系 | 只写该主动行；不写反向行、状态或结论快照。 |
-| 添加 `supersedes` | 两端存在、不同、无取代环；主动行、反向行可认证为缺失、完整或单边 | 添加/补齐 `supersedes` 与 `superseded_by` 成对关系，并将 target 状态设为 `superseded` | 两端关系和 target 状态同一提交；不刷新结论快照。 |
+| 添加或补齐 `supersedes` | 请求会修改关系或目标状态，来源为 `confirmed`；两端存在、不同、无取代环；主动行、反向行可认证为缺失、完整或单边 | 添加/补齐 `supersedes` 与 `superseded_by` 成对关系，并将 target 状态设为 `superseded` | 两端关系和 target 状态同一提交；不刷新结论快照。 |
+| 添加或补齐 `supersedes`，来源未确认 | 已认证来源状态不为 `confirmed`，且请求不是完整关系的零写重试 | 拒绝，使用 `relation.source_not_confirmed` | 预演与执行都保持零写；旧决定状态不变。 |
+| 重复添加完整 `supersedes` | 两行均存在且目标已经 `superseded` | 幂等零写；不要求来源仍为 `confirmed` | 不改变历史关系；来源此后也可以被取代。 |
 | 添加 `challenges` | 两端存在、不同、无重复/自引用/环；反向行可认证并可纳入同一计划 | 添加成对关系 | 两端页面头部信息同一提交；不改变任一状态或结论快照。 |
 | 添加可变关系且任一端为 `conclusions.md` | 不成立 | 拒绝 | 零写。 |
 | 删除以 `conclusions.md` 为任一端点的可变关系 | 两端页面头部和被点名主动方向可认证；成对关系可以完整、单边残留或两边均缺失 | 按下列相应关系分区精确删除或幂等零写；删除最后一条 `supersedes` 时仍要求合法目标状态 | 只修改被点名关系、必要反向成员和必要目标状态；不生成或覆盖结论制品。 |
@@ -171,6 +173,7 @@ registered 根只按[Check 门禁与副作用](query-check-and-output.md#check-�
 `relation.graph_invalid` 和 `relation.status_mismatch`。端点不存在、存在但未受管理、或任一
 可变关系以 `conclusions.md` 为端点时，均使用 `relation.endpoint_invalid`；公开 reason 名称
 和逐事实映射只见中央[诊断 code 登记](query-check-and-output.md#诊断-code-登记)。
+新增或补齐取代时来源未确认使用 `relation.source_not_confirmed`。
 实际删除最后一条 `supersedes` 而缺少合法 `target_status` 使用
 `relation.target_status_required`。
 

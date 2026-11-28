@@ -229,6 +229,7 @@ Check code 表。Check 诊断阻止修改时，错误 envelope 仍遵守本页�
 | `promote.parent_mismatch` | 1 | 必有 `path`、`expected_parent`、`actual_parent` |
 | `collapse.target_not_collapsible` | 1 | 必有 `path`；`reason: root | not_hub` |
 | `collapse.hub_not_empty` | 1 | 必有 `path` |
+| `relation.source_not_confirmed` | 2 | 必有来源 `path` |
 | `relation.target_status_required` | 1 | 必有目标 `path` |
 | `trash.target_not_active` | 1 | 必有请求 `path` |
 | `trash.root_not_allowed` | 1 | 必有 `path: index.md` |
@@ -238,7 +239,7 @@ Check code 表。Check 诊断阻止修改时，错误 envelope 仍遵守本页�
 可靠时，才可建议改用 prefix target；不得给出具体路径或授权移动。
 
 这些 code 的可靠建议只可分别建议：核对或建立路径、改用受管理页面、处理目标占用、按
-`reason` 修正 move 集合、选择叶页面、先移动到共同父、选择空非根 hub、明确四个合法
+`reason` 修正 move 集合、选择叶页面、先移动到共同父、选择空非根 hub、先确认取代方、明确四个合法
 `target_status`、核对 active 页面或查询可恢复项、以及回收具体顶层子树。建议不授权移动、回收
 或替调用方选择状态。
 

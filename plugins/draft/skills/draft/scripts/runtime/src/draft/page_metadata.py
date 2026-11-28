@@ -425,23 +425,30 @@ def _supersedes_plan(
     """取代：双向 supersedes/superseded_by + 目标状态 superseded。"""
     src_doc = graph.pages[source]
     tgt_doc = graph.pages[target]
-    edits: dict[Path, tuple[str, str]] = {}
     forward = any(
         rel.code.value == RelationCode.SUPERSEDES.value
         and _resolves_to_page(graph, source, rel, target)
         for rel in src_doc.relations
     )
+    backward = any(
+        rel.code.value == RelationCode.SUPERSEDED_BY.value
+        and _resolves_to_page(graph, target, rel, source)
+        for rel in tgt_doc.relations
+    )
+    target_retired = tgt_doc.status.code is StatusCode.SUPERSEDED
+    # 完整关系的重试不重新判定历史；实际修改才需要来源已确认。
+    if src_doc.status.code is not StatusCode.CONFIRMED and not (
+        forward and backward and target_retired
+    ):
+        raise DraftError("relation.source_not_confirmed", source)
+
+    edits: dict[Path, tuple[str, str]] = {}
     if not forward:
         _reject_replacement_cycle(graph, source, target)
         edits[source] = (
             src_doc.text,
             append_machine_relation(src_doc.text, RelationCode.SUPERSEDES, target, source=source),
         )
-    backward = any(
-        rel.code.value == RelationCode.SUPERSEDED_BY.value
-        and _resolves_to_page(graph, target, rel, source)
-        for rel in tgt_doc.relations
-    )
     if not backward:
         tgt_new = append_machine_relation(
             tgt_doc.text,
@@ -452,7 +459,7 @@ def _supersedes_plan(
         edits[target] = (tgt_doc.text, tgt_new)
     # 目标状态改为 superseded（保留说明）。
     target_text = edits[target][1] if target in edits else tgt_doc.text
-    if tgt_doc.status.code is not StatusCode.SUPERSEDED:
+    if not target_retired:
         target_text = replace_status(target_text, StatusCode.SUPERSEDED, tgt_doc.status.explanation)
         edits[target] = (tgt_doc.text, target_text)
     if not edits:

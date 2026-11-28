@@ -23,7 +23,7 @@ uvx --isolated --from "<skill_root>/scripts/runtime" draft COMMAND ...
 可用入口：
 
 - `init` 建立 candidate 或 registered 根；`adopt` 将已通过完整检查的 candidate 登记。
-- `create` 创建叶页面；`status set` 修改状态；`relation add/remove` 修改正式关系。
+- `create` 创建叶页面；`status set` 修改状态；`relation add/remove` 修改正式关系。新增取代关系前先将取代方设为 `confirmed`。
 - `move`、`promote`、`collapse` 执行结构变化。
 - `check` 检查页面、关系、导航、资源和适用 runtime 事实。
 - `query page|links|backlinks|relations|status|recoverable|check` 读取已认证结果。
