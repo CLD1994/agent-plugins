@@ -1,4 +1,5 @@
 import dataclasses
+import errno
 import json
 import os
 from collections.abc import Sequence
@@ -4737,16 +4738,13 @@ def test_apply_write_overwrite_preserves_unknown_quarantined_node(
     assert (root / "pages/a.md.quarantine").read_bytes() == original  # 隔离的原始节点保留。
 
 
+@pytest.mark.parametrize("fault", [errno.EACCES, errno.EIO], ids=["access-denied", "io-error"])
 def test_recover_artifact_identity_stat_failure_preserves_scene(
     operation_draft: Path,
     monkeypatch: pytest.MonkeyPatch,
+    fault: int,
 ) -> None:
-    """_consume_named_artifact 首次身份捕获 EACCES：recover 报 external_change（H4）。
-
-    修复前 EACCES 折叠为 None，消费点当作"artifact 已不存在、幂等"，恢复可能错误完成
-    并遗留未知 artifact；修复后身份读取失败按操作边界抛 external_change，锁与 artifact
-    保留；移除故障后前向收敛。
-    """
+    """制品身份读取失败时保留原内容与锁；故障消失后可继续恢复。"""
     import draft.operations as ops_module
     from draft.operations import acquire_lock, read_lock
 
@@ -4793,7 +4791,7 @@ def test_recover_artifact_identity_stat_failure_preserves_scene(
             fspath = ops_module.os.fspath(name)
             text = fspath if isinstance(fspath, str) else fspath.decode(errors="surrogateescape")
             if text.endswith((".pending", ".quarantine")):
-                raise PermissionError(13, "Permission denied")
+                raise OSError(fault, os.strerror(fault))
         return real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(ops_module.os, "stat", deny_artifact_identity_stat)
@@ -4801,8 +4799,13 @@ def test_recover_artifact_identity_stat_failure_preserves_scene(
     with pytest.raises(DraftError) as caught:
         ops_module.recover(root)
     assert caught.value.code == "operation.external_change"
-    assert read_lock(root) == op_id  # 锁保留，未错误完成/解锁。
-    assert (root / "pages/a.md.quarantine").exists()  # 未知节点不被删除。
+    assert caught.value.paths == (root / "pages/a.md",)
+    cause = caught.value.__cause__
+    assert isinstance(cause, OSError)
+    assert cause.errno == fault
+    assert read_lock(root) == op_id
+    assert read_journal(operation_journal_path(root, op_id)).phase is OperationPhase.PREPARED
+    assert (root / "pages/a.md.quarantine").read_bytes() == old_a
 
     # 移除故障后再次 recover 前向收敛。
     monkeypatch.undo()
@@ -4810,3 +4813,5 @@ def test_recover_artifact_identity_stat_failure_preserves_scene(
     assert result.phase == OperationPhase.COMPLETED
     assert read_lock(root) is None
     assert not (root / "pages/a.md.quarantine").exists()
+    assert not (root / "pages/a.md.pending").exists()
+    assert (root / "pages/a.md").read_bytes() == new_a
