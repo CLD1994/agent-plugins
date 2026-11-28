@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import uuid as uuid_module
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -18,18 +18,13 @@ from draft.graph import (
     DraftGraph,
     MarkerSnapshot,
     MarkerState,
-    resolve_local_destination,
 )
-from draft.markdown import parse_page
 from draft.models import (
-    MarkdownLink,
     MutationKind,
     OperationKind,
     OperationPhase,
     OperationPlan,
-    PageDocument,
     RootState,
-    SourceSpan,
 )
 from draft.observations import EMPTY_OBSERVATIONS
 from draft.operations import (
@@ -40,7 +35,6 @@ from draft.operations import (
     TrashDeadlines,
     sha256_bytes,
 )
-from draft.resources import resolve_page_resources
 from draft.trash import (
     RestoreLinkState,
     RestoreRecoveryAction,
@@ -51,7 +45,8 @@ from draft.trash import (
     trash_plan,
 )
 from draft.trash_package import OUTGOING_RELATIVE, PACKAGE_VERSION
-from draft.vocabulary import ConclusionsState, RelationCode
+from draft.vocabulary import ConclusionsState
+from tests.support.graphs import graph_from_texts
 
 ROOT = Path("/draft")
 
@@ -69,79 +64,6 @@ _REGISTERED_SNAPSHOT = MarkerSnapshot(
 )
 FIXED_OPERATION_ID = "12345678123456781234567812345678"
 FIXED_UUID = uuid_module.UUID("12345678-1234-5678-1234-567812345678")
-
-
-# ---------------------------------------------------------------------------
-# 局部内存图构造器：从 Markdown 文本构造一致的 DraftGraph，不访问文件系统。
-# ---------------------------------------------------------------------------
-
-
-def _graph_from_texts(
-    texts: Mapping[Path, str],
-    *,
-    root: Path = ROOT,
-) -> DraftGraph:
-    """从 Markdown 文本构造一致的内存 DraftGraph。
-
-    镜像 graph._load 的派生逻辑（解析页面、解析链接、派生父子与关系），
-    但不访问文件系统：页面文本即为唯一来源。
-    """
-    pages: dict[Path, PageDocument] = {}
-    for path in sorted(texts):
-        pages[path] = parse_page(path, texts[path])
-
-    managed_set = set(pages)
-    inbound: dict[Path, list[tuple[Path, MarkdownLink]]] = {}
-    relation_edges: dict[RelationCode, list[tuple[Path, Path, int]]] = {
-        label: [] for label in RelationCode
-    }
-
-    for source in sorted(pages):
-        page = pages[source]
-        resolved_links: dict[SourceSpan, Path | None] = {}
-        for link in page.links:
-            try:
-                target, _anchor = resolve_local_destination(source, link.destination, root)
-            except DraftError:
-                resolved_links[link.whole_span] = None
-                continue
-            resolved_links[link.whole_span] = target
-            if target in managed_set:
-                inbound.setdefault(target, []).append((source, link))
-        for relation in page.relations:
-            target = resolved_links.get(relation.link.whole_span)
-            if target is None or target not in managed_set:
-                continue
-            relation_edges[relation.code].append((source, target, relation.link.line))
-
-    parents: dict[Path, Path] = {}
-    for source in sorted(pages):
-        declared = [r for r in pages[source].relations if r.code is RelationCode.PARENT]
-        if len(declared) != 1:
-            continue
-        matches = [
-            target for src, target, _line in relation_edges[RelationCode.PARENT] if src == source
-        ]
-        if len(matches) == 1:
-            parents[source] = matches[0]
-
-    children: dict[Path, list[Path]] = {}
-    for child, parent in parents.items():
-        children.setdefault(parent, []).append(child)
-
-    body_resources = {path: resolve_page_resources(root, pages[path]) for path in sorted(pages)}
-    return DraftGraph(
-        root=root,
-        pages={path: pages[path] for path in sorted(pages)},
-        parents={path: parents[path] for path in sorted(parents)},
-        children={parent: tuple(sorted(entries)) for parent, entries in sorted(children.items())},
-        inbound_links={
-            target: tuple(sorted(entries, key=lambda entry: (entry[0], entry[1].whole_span.start)))
-            for target, entries in sorted(inbound.items())
-        },
-        relations={label: tuple(sorted(edges)) for label, edges in relation_edges.items()},
-        body_resources=body_resources,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +325,7 @@ def _trash_plan(graph: DraftGraph, page: Path) -> tuple[OperationPlan, Path]:
 
 def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> None:
     """合法叶页回收：生成完整删除包、父导航移除、页面删除，比较完整 OperationPlan。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -476,7 +398,7 @@ def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> 
 
 def test_trash_plan_last_child_collapses_single_child_hub(mocker: MockerFixture) -> None:
     """回收最后一个子页时，单人枢纽折叠为叶页，其他页链接重定向。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _SOLO_INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -520,7 +442,7 @@ def test_trash_plan_navigation_removal_removes_canonical_parent_link(
     mocker: MockerFixture,
 ) -> None:
     """回收移除父页中的规范导航项（整行独占则去整行）。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -547,7 +469,7 @@ def test_trash_plan_navigation_removal_removes_canonical_parent_link(
 
 def test_trash_plan_deterministic_mutation_ordering(mocker: MockerFixture) -> None:
     """变更项先写后删，各自按路径字典序排序。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -574,7 +496,7 @@ def test_trash_plan_deterministic_mutation_ordering(mocker: MockerFixture) -> No
 
 
 def test_trash_plan_protected_root_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -587,7 +509,7 @@ def test_trash_plan_protected_root_raises() -> None:
 
 
 def test_trash_plan_protected_conclusions_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -600,7 +522,7 @@ def test_trash_plan_protected_conclusions_raises() -> None:
 
 
 def test_trash_plan_unknown_page_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -618,7 +540,7 @@ def test_trash_plan_unknown_page_raises() -> None:
 
 
 def test_trash_plan_has_children_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_HUB,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -638,7 +560,7 @@ def test_trash_plan_has_children_raises() -> None:
 
 def test_trash_plan_parent_non_canonical_link_blocks() -> None:
     """父页有非规范导航链接到被回收页时，该入站引用阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_EXTRA_LINK,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -654,7 +576,7 @@ def test_trash_plan_parent_non_canonical_link_blocks() -> None:
 
 def test_trash_plan_other_page_inbound_link_blocks() -> None:
     """其他页有正文链接到被回收页时，入站引用阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -671,7 +593,7 @@ def test_trash_plan_other_page_inbound_link_blocks() -> None:
 
 def test_trash_plan_dependency_relation_blocks() -> None:
     """其他页有依赖关系指向被回收页时，关系阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -688,7 +610,7 @@ def test_trash_plan_dependency_relation_blocks() -> None:
 
 def test_trash_plan_supersede_relation_blocks() -> None:
     """其他页有取代关系指向被回收页时，关系阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -705,7 +627,7 @@ def test_trash_plan_supersede_relation_blocks() -> None:
 
 def test_trash_plan_challenge_relation_blocks() -> None:
     """其他页有质疑关系指向被回收页时，关系阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -722,7 +644,7 @@ def test_trash_plan_challenge_relation_blocks() -> None:
 
 def test_trash_plan_blocker_details_are_deterministic_and_sorted() -> None:
     """多个阻碍来源按确定顺序排列，错误码稳定。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,

@@ -214,15 +214,20 @@ def test_candidate_move_succeeds_with_unrelated_parseable_error(
         },
         root_state=RootState.CANDIDATE,
     )
-    # 无关页面父级合法但未被根导航声明：PARENT_NAVIGATION_MISSING，可解析但全局不健康。
-    (root / "pages/broken.md").write_text(
+    # 孤儿页可解析，但未出现在根导航中。
+    unrelated = root / "pages/broken.md"
+    unrelated.write_text(
         "# 孤儿\n\n> 状态：`待讨论`\n>\n> 父主题：[根索引](../index.md)\n\n正文。\n",
         encoding="utf-8",
     )
+    before = unrelated.read_bytes()
+    assert CheckCode.PARENT_NAVIGATION_MISSING in {error.code for error in check_draft(root).errors}
 
     move_page(root, Path("pages/old/a.md"), Path("pages/new/a.md"))
 
     assert (root / "pages/new/a.md").is_file()
+    assert not (root / "pages/old/a.md").exists()
+    assert unrelated.read_bytes() == before
 
 
 def test_move_with_dirty_graph_fails(draft_factory: DraftFactory) -> None:

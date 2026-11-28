@@ -9,13 +9,11 @@ import pytest
 
 from draft.diagnostic_codes import OPERATION_PLAN_INVALID
 from draft.errors import DraftError
-from draft.graph import DraftGraph, MarkerSnapshot, MarkerState, resolve_local_destination
-from draft.markdown import parse_page
+from draft.graph import DraftGraph, MarkerSnapshot, MarkerState
 from draft.models import (
     MarkdownLink,
     MutationKind,
     OperationKind,
-    PageDocument,
     RootState,
     SourceSpan,
 )
@@ -26,10 +24,10 @@ from draft.resources import (
     ProbeState,
     ResourceReference,
     resolve_body_resource,
-    resolve_page_resources,
 )
 from draft.structure import plan_move, plan_move_request
-from draft.vocabulary import ConclusionsState, RelationCode
+from draft.vocabulary import ConclusionsState
+from tests.support.graphs import graph_from_texts
 
 ROOT = Path("/draft")
 
@@ -97,65 +95,6 @@ _INDEX = """# 根
 """
 
 
-def _graph_from_texts(texts: Mapping[Path, str], *, root: Path = ROOT) -> DraftGraph:
-    pages: dict[Path, PageDocument] = {}
-    for path in sorted(texts):
-        pages[path] = parse_page(path, texts[path])
-
-    managed_set = set(pages)
-    inbound: dict[Path, list[tuple[Path, MarkdownLink]]] = {}
-    relation_edges: dict[RelationCode, list[tuple[Path, Path, int]]] = {
-        label: [] for label in RelationCode
-    }
-
-    for source in sorted(pages):
-        page = pages[source]
-        resolved_links: dict[SourceSpan, Path | None] = {}
-        for link in page.links:
-            try:
-                target, _anchor = resolve_local_destination(source, link.destination, root)
-            except DraftError:
-                resolved_links[link.whole_span] = None
-                continue
-            resolved_links[link.whole_span] = target
-            if target in managed_set:
-                inbound.setdefault(target, []).append((source, link))
-        for relation in page.relations:
-            target = resolved_links.get(relation.link.whole_span)
-            if target is None or target not in managed_set:
-                continue
-            relation_edges[relation.code].append((source, target, relation.link.line))
-
-    parents: dict[Path, Path] = {}
-    for source in sorted(pages):
-        declared = [r for r in pages[source].relations if r.code is RelationCode.PARENT]
-        if len(declared) != 1:
-            continue
-        matches = [
-            target for src, target, _line in relation_edges[RelationCode.PARENT] if src == source
-        ]
-        if len(matches) == 1:
-            parents[source] = matches[0]
-
-    children: dict[Path, list[Path]] = {}
-    for child, parent in parents.items():
-        children.setdefault(parent, []).append(child)
-
-    body_resources = {path: resolve_page_resources(root, pages[path]) for path in sorted(pages)}
-    return DraftGraph(
-        root=root,
-        pages={path: pages[path] for path in sorted(pages)},
-        parents={path: parents[path] for path in sorted(parents)},
-        children={parent: tuple(sorted(entries)) for parent, entries in sorted(children.items())},
-        inbound_links={
-            target: tuple(sorted(entries, key=lambda entry: (entry[0], entry[1].whole_span.start)))
-            for target, entries in sorted(inbound.items())
-        },
-        relations={label: tuple(sorted(edges)) for label, edges in relation_edges.items()},
-        body_resources=body_resources,
-    )
-
-
 def test_plan_unmanaged_rebases_outbound_relative_links() -> None:
     from draft.structure import _plan_unmanaged
 
@@ -219,7 +158,7 @@ def test_plan_move_request_rejects_rendered_text_that_lost_extractability(
     """故障注入替身经公开入口触发：改写结果不可提取 → operation.plan_invalid（round-1 L11）。"""
     from draft import structure
 
-    graph = _graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
+    graph = graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
     source = Path("00-background.md")
     text, ref = _reference(source, "", "other.md")
     closure = MoveClosure(unmanaged={source: UnmanagedFile(text, (ref,))}, blocking=())
@@ -255,7 +194,7 @@ def test_plan_move_request_unmanaged_move_rewrites_managed_linkers() -> None:
         "> 父主题：[根索引](../index.md)\n\n"
         "参考 [旧稿](../00-bg.md)。\n"
     )
-    graph = _graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): page_a})
+    graph = graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): page_a})
     source = Path("00-bg.md")
     text, ref = _reference(source, "", "other.md")
     closure = MoveClosure(unmanaged={source: UnmanagedFile(text, (ref,))}, blocking=())
@@ -330,7 +269,7 @@ _MOVE_DIR_TOPIC_A = """# 甲
 
 def test_plan_move_request_delegates_single_managed_file_to_plan_move() -> None:
     """文件目标 + 单受管理文件来源：与直接调用 plan_move 逐字段一致。"""
-    graph = _graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
+    graph = graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
     marker = _REGISTERED_SNAPSHOT
     observations = _structure_observations(graph)
     request = MoveRequest(
@@ -357,7 +296,7 @@ def test_plan_move_request_delegates_single_managed_file_to_plan_move() -> None:
 
 def test_plan_move_request_prefix_unmanaged_file_produces_write_delete() -> None:
     """未受管理文件 + 前缀目标：WRITE+DELETE 形态，状态与观察原样传递。"""
-    graph = _graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
+    graph = graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
     source = Path("stray.md")
     text, ref = _reference(source, "", "other.md")
     closure = MoveClosure(unmanaged={source: UnmanagedFile(text, (ref,))}, blocking=())
@@ -383,7 +322,7 @@ def test_plan_move_request_prefix_unmanaged_file_produces_write_delete() -> None
 
 def test_plan_move_request_directory_source_reparents_members_under_prefix() -> None:
     """受管理目录来源：成员逐成员显式映射并改父，渲染指向新物理父页。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _MOVE_DIR_INDEX,
             Path("pages/archive/index.md"): _MOVE_DIR_ARCHIVE,
@@ -448,7 +387,7 @@ _MOVE_BATCH_OUT = """# 归档
 
 def test_plan_move_request_mixed_batch_bfs_expansion_collides_with_unmanaged() -> None:
     """混合批：受管理文件来源 BFS 展开目标与未受管理结果相同 → structure.conflict 点名双方。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _MOVE_BATCH_INDEX,
             Path("pages/out/index.md"): _MOVE_BATCH_OUT,
@@ -488,7 +427,7 @@ def test_plan_move_request_mixed_batch_bfs_expansion_collides_with_unmanaged() -
 
 def test_plan_move_request_rejects_prefix_outside_pages() -> None:
     """结果校验穿透：非法前缀目标由 validate_results 拒绝。"""
-    graph = _graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
+    graph = graph_from_texts({Path("index.md"): _INDEX, Path("pages/a.md"): _LEAF_A})
     request = MoveRequest(
         sources=(MoveSource(Path("pages/a.md"), SourceKind.MANAGED_PAGE, (Path("pages/a.md"),)),),
         target=MoveTarget(Path("notes"), TargetKind.PREFIX),
