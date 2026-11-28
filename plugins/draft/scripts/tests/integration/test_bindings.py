@@ -55,13 +55,16 @@ def test_bind_accepts_unregistered_directory_and_writes_exact_schema(
 ) -> None:
     data_dir = (tmp_path / "data").resolve()
     data_dir.mkdir()
-    root = tmp_path / "ordinary"
+    root = tmp_path / "普通目录"
     root.mkdir()
 
     result = bind(data_dir, Binding("../会话/\\opaque", root, None))
 
     assert result.root == root.resolve()
-    payload = json.loads(binding_path(data_dir, result.session_id).read_text("utf-8"))
+    raw = binding_path(data_dir, result.session_id).read_bytes()
+    assert "会话".encode() in raw
+    assert "普通目录".encode() in raw
+    payload = json.loads(raw.decode("utf-8"))
     assert payload == {
         "session_id": "../会话/\\opaque",
         "root": str(root.resolve()),

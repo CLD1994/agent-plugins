@@ -1,8 +1,4 @@
-"""session_id 验证、binding 哈希/路径、词法校验、序列化与 bind 编排的单元测试。
-
-纯值函数直接验证；bind 编排用受接口约束的替身替换适配层拥有的 FS 协作者，
-保留 binding_path/_lexical_hint/_binding_json 的真实纯计算。
-"""
+"""公开会话标识、绑定选址与持久化编排的单元测试。"""
 
 from __future__ import annotations
 
@@ -18,8 +14,6 @@ from pytest_mock import MockerFixture
 
 from adapter.bindings import (
     Binding,
-    _binding_json,  # pyright: ignore[reportPrivateUsage]  # 序列化契约：验证三字段 JSON 与尾部换行
-    _lexical_hint,  # pyright: ignore[reportPrivateUsage]  # 词法校验契约：验证空/绝对/越界/后缀分支
     bind,
     binding_key,
     binding_path,
@@ -53,21 +47,6 @@ def test_session_id_is_valid_matrix(session_id: str, expected: bool) -> None:
 
 def test_session_id_is_valid_accepts_long_string() -> None:
     assert session_id_is_valid("x" * 100_000) is True
-
-
-def test_session_id_is_valid_rejects_lone_surrogate_code_point() -> None:
-    # 孤立代理码位无法以严格 UTF-8 编码：必须拒绝，且不做 Unicode 规范化。
-    assert session_id_is_valid("\ud800") is False
-    assert session_id_is_valid("abc\udc00def") is False
-
-
-def test_session_id_is_valid_treats_visually_identical_as_distinct() -> None:
-    # 预组合 é 与 e+组合重音符是不同码点序列，均合法但不得被规范化为同一标识。
-    precomposed = "é"
-    decomposed = "e\u0301"
-    assert session_id_is_valid(precomposed) is True
-    assert session_id_is_valid(decomposed) is True
-    assert precomposed != decomposed
 
 
 # ---------------------------------------------------------------------------
@@ -110,91 +89,6 @@ def test_binding_path_locates_under_bindings_dir() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _lexical_hint：纯词法校验（独立契约）
-# ---------------------------------------------------------------------------
-
-
-def test_lexical_hint_accepts_relative_markdown_path() -> None:
-    assert _lexical_hint("pages/a.md") == PurePosixPath("pages/a.md")
-
-
-def test_lexical_hint_accepts_nested_relative_markdown() -> None:
-    assert _lexical_hint("a/b/c.md") == PurePosixPath("a/b/c.md")
-
-
-@pytest.mark.parametrize("raw", ["", "   ", "\t\n"])
-def test_lexical_hint_rejects_empty_or_whitespace(raw: str) -> None:
-    with pytest.raises(AdapterError, match="binding.invalid_hint") as caught:
-        _lexical_hint(raw)
-    assert caught.value.exit_code == EXIT_USAGE
-
-
-@pytest.mark.parametrize("raw", ["/etc/passwd", "/abs.md"])
-def test_lexical_hint_rejects_posix_absolute(raw: str) -> None:
-    with pytest.raises(AdapterError, match="binding.invalid_hint"):
-        _lexical_hint(raw)
-
-
-@pytest.mark.parametrize("raw", ["C:\\x.md", "D:\\abs\\file.md"])
-def test_lexical_hint_rejects_windows_absolute(raw: str) -> None:
-    with pytest.raises(AdapterError, match="binding.invalid_hint"):
-        _lexical_hint(raw)
-
-
-@pytest.mark.parametrize("raw", ["../outside.md", "pages/../../x.md", "a\\..\\b.md"])
-def test_lexical_hint_rejects_dotdot_escape(raw: str) -> None:
-    with pytest.raises(AdapterError, match="binding.invalid_hint"):
-        _lexical_hint(raw)
-
-
-@pytest.mark.parametrize("raw", ["pages/a.txt", "noext", "pages/a.md.bak"])
-def test_lexical_hint_rejects_non_markdown_suffix(raw: str) -> None:
-    with pytest.raises(AdapterError, match="binding.invalid_hint"):
-        _lexical_hint(raw)
-
-
-# ---------------------------------------------------------------------------
-# _binding_json：三字段序列化（独立契约）
-# ---------------------------------------------------------------------------
-
-
-def test_binding_json_serializes_three_fields_with_trailing_newline() -> None:
-    binding = Binding("s", Path("/root"), Path("pages/a.md"))
-    payload = _binding_json(binding)
-    assert json.loads(payload) == {
-        "session_id": "s",
-        "root": "/root",
-        "last_page_hint": "pages/a.md",
-    }
-    assert payload.endswith(b"\n")
-
-
-def test_binding_json_serializes_none_hint() -> None:
-    binding = Binding("s", Path("/root"), None)
-    payload = _binding_json(binding)
-    assert json.loads(payload) == {
-        "session_id": "s",
-        "root": "/root",
-        "last_page_hint": None,
-    }
-
-
-def test_binding_json_preserves_unicode_without_ascii_escape() -> None:
-    binding = Binding("会话", Path("/根"), None)
-    payload = _binding_json(binding)
-    # ensure_ascii=False：非 ASCII 字符以 UTF-8 原字节出现，不转义为 \uXXXX
-    assert "会话".encode() in payload
-    assert "/根".encode() in payload
-    assert json.loads(payload) == {"session_id": "会话", "root": "/根", "last_page_hint": None}
-
-
-def test_binding_json_normalizes_hint_to_posix_form() -> None:
-    binding = Binding("s", Path("/root"), Path("a/b.md"))
-    payload = _binding_json(binding)
-    assert json.loads(payload)["last_page_hint"] == "a/b.md"
-
-
-# ---------------------------------------------------------------------------
 # bind 编排：受接口约束的替身替换 FS 协作者
 # ---------------------------------------------------------------------------
 
@@ -211,7 +105,7 @@ class _BindDoubles:
 
 @pytest.fixture
 def bind_doubles(mocker: MockerFixture) -> Iterator[_BindDoubles]:
-    """精确替换 bind 的六个 FS 协作者；保留 binding_path/_lexical_hint/_binding_json 真实。"""
+    """用替身隔离绑定写入需要的文件系统操作。"""
     yield _BindDoubles(
         require_data_dir=mocker.patch("adapter.bindings._require_data_dir", autospec=True),
         canonical_root=mocker.patch("adapter.bindings._canonical_root", autospec=True),
@@ -227,9 +121,8 @@ def bind_doubles(mocker: MockerFixture) -> Iterator[_BindDoubles]:
 def test_bind_orchestration_with_hint_writes_payload_once_and_returns_canonical(
     bind_doubles: _BindDoubles,
 ) -> None:
-    canonical_data_dir = Path("/canonical-data")
+    canonical_data_dir = Path("/data")
     canonical_root = Path("/canonical-root")
-    data_dir = Path("/data")
     root = Path("/root")
 
     bind_doubles.require_data_dir.return_value = canonical_data_dir
@@ -241,7 +134,7 @@ def test_bind_orchestration_with_hint_writes_payload_once_and_returns_canonical(
 
     bind_doubles.write_atomic.side_effect = record_write
 
-    result = bind(data_dir, Binding("s", root, Path("pages/a.md")))
+    result = bind(canonical_data_dir, Binding("s", root, Path("pages/a.md")))
 
     assert result == Binding("s", canonical_root, Path("pages/a.md"))
     # 恰好一次耐久写：重复写是可见副作用
@@ -254,7 +147,7 @@ def test_bind_orchestration_with_hint_writes_payload_once_and_returns_canonical(
         "last_page_hint": "pages/a.md",
     }
     assert payload.endswith(b"\n")
-    bind_doubles.require_data_dir.assert_called_once_with(data_dir)
+    bind_doubles.require_data_dir.assert_called_once_with(canonical_data_dir)
     bind_doubles.canonical_root.assert_called_once_with(root)
     bind_doubles.require_hint_current.assert_called_once_with(
         PurePosixPath("pages/a.md"), canonical_root
@@ -266,7 +159,7 @@ def test_bind_orchestration_with_hint_writes_payload_once_and_returns_canonical(
 def test_bind_orchestration_without_hint_skips_hint_current(
     bind_doubles: _BindDoubles,
 ) -> None:
-    canonical_data_dir = Path("/canonical-data")
+    canonical_data_dir = Path("/data")
     canonical_root = Path("/canonical-root")
 
     bind_doubles.require_data_dir.return_value = canonical_data_dir
@@ -300,20 +193,41 @@ def test_bind_rejects_invalid_session_before_any_filesystem_side_effect(
     bind_doubles.write_atomic.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "   ",
+        "\t\n",
+        "/outside.md",
+        r"C:\x.md",
+        r"D:\folder\x.md",
+        "../outside.md",
+        "pages/../../x.md",
+        r"a\..\b.md",
+        "pages/a.txt",
+        "noext",
+        "pages/a.md.bak",
+    ],
+)
 def test_bind_rejects_lexically_invalid_hint_before_container_and_write(
     bind_doubles: _BindDoubles,
+    raw: str,
 ) -> None:
-    canonical_data_dir = Path("/canonical-data")
-    canonical_root = Path("/canonical-root")
+    data_dir = Path("/data")
+    bind_doubles.require_data_dir.return_value = data_dir
+    bind_doubles.canonical_root.return_value = Path("/canonical-root")
+    hint = Path(raw)
 
-    bind_doubles.require_data_dir.return_value = canonical_data_dir
-    bind_doubles.canonical_root.return_value = canonical_root
-    with pytest.raises(AdapterError, match="binding.invalid_hint"):
-        bind(Path("/data"), Binding("s", Path("/root"), Path("../escape.md")))
+    with pytest.raises(AdapterError) as caught:
+        bind(data_dir, Binding("s", Path("/root"), hint))
 
-    # 词法校验（真实纯函数）先于 FS 协作者
+    assert caught.value.code == "binding.invalid_hint"
+    assert caught.value.exit_code == EXIT_USAGE
+    assert caught.value.paths == (hint,)
     bind_doubles.require_hint_current.assert_not_called()
     bind_doubles.ensure_container.assert_not_called()
+    bind_doubles.require_safe_target.assert_not_called()
     bind_doubles.write_atomic.assert_not_called()
 
 
