@@ -6,32 +6,27 @@ from pathlib import Path
 import pytest
 
 from draft.errors import DraftError
-from draft.graph import DraftGraph, MarkerSnapshot, MarkerState
+from draft.graph import DraftGraph
 from draft.markdown import parse_page
-from draft.models import OperationPlan, PageDocument, RootState, StatusCode
+from draft.models import (
+    MutationKind,
+    OperationKind,
+    OperationPlan,
+    PageDocument,
+    RootState,
+    StatusCode,
+)
+from draft.observations import EntryKind, Observation, ObservationManifest, file_observation
 from draft.page_create import (
-    PlanAction,
     plan_create_page,
     resolve_new_leaf_operand,
 )
-from draft.vocabulary import ConclusionsState, status_label
+from draft.plan_effects import PlanAction, PlanEffect
+from draft.vocabulary import RelationCode, status_label
 
 ROOT = Path("/draft")
 INDEX = Path("index.md")
 A = Path("pages/a.md")
-
-# 合成图无真实文件系统：marker 观察使用显式构造的 registered snapshot（round-15 H1）。
-_REGISTERED_BYTES = (
-    b'{"format_version":1,"root_state":"registered","conclusions_state":"not_generated"}'
-)
-_REGISTERED_SNAPSHOT = MarkerSnapshot(
-    state=MarkerState(
-        version=1,
-        root_state=RootState.REGISTERED,
-        conclusions_state=ConclusionsState.NOT_GENERATED,
-    ),
-    raw_bytes=_REGISTERED_BYTES,
-)
 
 
 def _page(path: Path, *, title: str = "t", status: StatusCode = StatusCode.PENDING) -> PageDocument:
@@ -65,38 +60,43 @@ def _create_plan(
     title: str,
     status: StatusCode,
 ) -> OperationPlan:
-    from draft.models import RootState
-    from draft.observations import graph_observations
-
     return plan_create_page(
         graph,
         path,
         title=title,
         status=status,
         root_state=RootState.REGISTERED,
-        observations=graph_observations(graph, marker=_REGISTERED_SNAPSHOT),
+        observations=ObservationManifest(
+            entries=(file_observation(INDEX, graph.pages[INDEX].text.encode()),)
+        ),
     )
 
 
-def test_resolve_new_leaf_rejects_illegal_operands() -> None:
-    bad = [
-        "/abs/a.md",
-        "pages\\a.md",
-        "notes.md",
-        "pages/a.txt",
-        "pages/./a.md",
-        "pages/../a.md",
-        "pages//a.md",
-        "pages/index.md",
-        "index.md",
-    ]
-    for value in bad:
-        with pytest.raises(DraftError):
-            resolve_new_leaf_operand(ROOT, value)
+@pytest.mark.parametrize(
+    ("value", "expected_code"),
+    [
+        ("/abs/a.md", "path.escape"),
+        (r"pages\a.md", "path.escape"),
+        ("notes.md", "structure.invalid_target"),
+        ("pages/a.txt", "path.not_markdown"),
+        ("pages/./a.md", "path.escape"),
+        ("pages/../a.md", "path.escape"),
+        ("pages//a.md", "path.escape"),
+        ("pages/index.md", "structure.invalid_target"),
+        ("index.md", "structure.invalid_target"),
+    ],
+)
+def test_resolve_new_leaf_rejects_illegal_operands(value: str, expected_code: str) -> None:
+    with pytest.raises(DraftError) as caught:
+        resolve_new_leaf_operand(ROOT, value)
+
+    assert caught.value.code == expected_code
+    assert caught.value.paths == (Path(value),)
 
 
 def test_resolve_new_leaf_accepts_nested_pages() -> None:
     resolved = resolve_new_leaf_operand(ROOT, "pages/hub/child.md")
+    assert resolved.root == ROOT
     assert resolved.relative == Path("pages/hub/child.md")
 
 
@@ -119,15 +119,39 @@ def test_plan_create_page_rejects_confirmed_or_superseded_or_closed() -> None:
             _create_plan(graph, Path("pages/b.md"), title="乙", status=status)
 
 
-def test_plan_create_page_creates_leaf_with_create_and_modify() -> None:
+@pytest.mark.parametrize("status", [StatusCode.PENDING, StatusCode.PROPOSED])
+def test_plan_create_page_creates_leaf_with_create_and_modify(status: StatusCode) -> None:
     graph = _graph()
-    plan = _create_plan(graph, Path("pages/b.md"), title="乙", status=StatusCode.PENDING)
+    plan = _create_plan(graph, Path("pages/b.md"), title="乙", status=status)
 
-    assert plan.kind == "create"
-    actions = [effect.action for effect in plan.effects]
-    assert actions == [PlanAction.CREATE, PlanAction.MODIFY]
-    created = next(e for e in plan.effects if e.action is PlanAction.CREATE)
-    assert created.path == Path("pages/b.md")
+    target = Path("pages/b.md")
+    original = graph.pages[INDEX].text
+    assert plan.kind is OperationKind.CREATE
+    assert plan.root == ROOT
+    assert plan.root_state is RootState.REGISTERED
+    assert plan.effects == (
+        PlanEffect(PlanAction.CREATE, path=target),
+        PlanEffect(PlanAction.MODIFY, path=INDEX),
+    )
+    assert [(m.kind, m.path) for m in plan.mutations] == [
+        (MutationKind.WRITE, target),
+        (MutationKind.WRITE, INDEX),
+    ]
+    leaf, parent = plan.mutations
+    assert leaf.before_sha256 is None
+    assert leaf.content is not None
+    assert parent.before_sha256 == file_observation(INDEX, original.encode()).sha256
+    assert parent.content == (original + "\n## 子主题\n\n- [乙](pages/b.md)\n").encode()
+    parsed = parse_page(target, leaf.content.decode())
+    assert parsed.title == "乙"
+    assert parsed.status.code is status
+    assert [(relation.code, relation.link.destination) for relation in parsed.relations] == [
+        (RelationCode.PARENT, "../index.md"),
+    ]
+    assert plan.observations.entries == (
+        file_observation(INDEX, original.encode()),
+        Observation(target, EntryKind.MISSING),
+    )
 
 
 def test_plan_create_page_renders_title_with_escaping() -> None:

@@ -12,6 +12,7 @@ from draft.resources import (
     ResourceIdentity,
     ResourceKind,
     ResourceScope,
+    TargetProbe,
     TargetState,
     rebase_body_destination,
     resolve_body_resource,
@@ -22,7 +23,7 @@ ROOT = Path("/draft")
 SOURCE = Path("pages/a.md")
 
 
-def _fake_probe(states: dict[Path, ProbeState]) -> object:
+def _fake_probe(states: dict[Path, ProbeState]) -> TargetProbe:
     """受真实接口约束的目标探针伪实现；缺失路径默认 MISSING。"""
 
     def probe(target: Path) -> ProbeState:
@@ -90,15 +91,21 @@ def test_body_resource_classification_matrix(
     destination: str, host: str, states: dict[str, ProbeState], expected: tuple[str, str, str]
 ) -> None:
     probe_states = {Path(path): state for path, state in states.items()}
+    calls: list[Path] = []
+
+    def probe(path: Path) -> ProbeState:
+        calls.append(path)
+        return probe_states.get(path, ProbeState.MISSING)
+
     result = resolve_body_resource(
-        ROOT,
-        SOURCE,
-        destination,
-        host_os=HostOS(host),
-        target_probe=_fake_probe(probe_states),  # type: ignore[arg-type]
+        ROOT, SOURCE, destination, host_os=HostOS(host), target_probe=probe
     )
 
     assert _state(result) == expected
+    if probe_states:
+        assert calls == list(probe_states)
+    elif result.scope is ResourceScope.UNKNOWN:
+        assert calls == []
 
 
 def test_page_kind_is_lexical_and_unaffected_by_existence() -> None:
@@ -110,7 +117,7 @@ def test_page_kind_is_lexical_and_unaffected_by_existence() -> None:
         SOURCE,
         "notes.md",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
     assert missing.kind is ResourceKind.PAGE
     assert missing.scope is ResourceScope.DRAFT
@@ -121,7 +128,7 @@ def test_page_kind_is_lexical_and_unaffected_by_existence() -> None:
         SOURCE,
         "notes.md",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({path: ProbeState.FILE}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({path: ProbeState.FILE}),
     )
     assert present.kind is ResourceKind.PAGE
     assert present.scope is ResourceScope.DRAFT
@@ -140,14 +147,20 @@ def test_images_and_links_to_same_resource_keep_distinct_references() -> None:
         ROOT,
         page,
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe(states),  # type: ignore[arg-type]
+        target_probe=_fake_probe(states),
     )
 
     # 两条声明各自保留，但身份相同（去重在查询层完成）。
     assert len(references) == 2
-    identities = {ref.resource.identity for ref in references}
-    assert len(identities) == 1
-    assert all(ref.resource.kind is ResourceKind.LOCAL for ref in references)
+    assert [ref.resource.identity for ref in references] == [
+        ResourceIdentity(ResourceKind.LOCAL, "asset.png"),
+        ResourceIdentity(ResourceKind.LOCAL, "asset.png"),
+    ]
+    assert [ref.link.is_image for ref in references] == [False, True]
+    assert [text[ref.link.whole_span.start : ref.link.whole_span.end] for ref in references] == [
+        "[图](../asset.png)",
+        "![图](../asset.png)",
+    ]
 
 
 def test_anchor_does_not_participate_in_identity() -> None:
@@ -161,7 +174,7 @@ def test_anchor_does_not_participate_in_identity() -> None:
         ROOT,
         page,
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
 
     identities = {ref.resource.identity for ref in references}
@@ -179,7 +192,7 @@ def test_page_resources_excludes_relation_link_positions() -> None:
         ROOT,
         page,
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
 
     # 只有正文链接 other.md 是资源；父主题声明不进入正文资源。
@@ -192,7 +205,7 @@ def test_relative_destination_keeps_anchor_and_posix_target() -> None:
         SOURCE,
         "b.md#边界",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({ROOT / "pages/b.md": ProbeState.FILE}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({ROOT / "pages/b.md": ProbeState.FILE}),
     )
 
     assert result.target == "pages/b.md"
@@ -208,7 +221,7 @@ def test_rebase_relative_target_follows_moved_source() -> None:
         Path("pages/a.md"),
         "../shared.png",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
     rewritten = rebase_body_destination(
         old,
@@ -222,7 +235,7 @@ def test_rebase_relative_target_follows_moved_source() -> None:
         Path("pages/sub/a.md"),
         rewritten,
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
     assert new.identity == old.identity
 
@@ -233,7 +246,7 @@ def test_rebase_preserves_windows_primary_separator() -> None:
         Path("pages/a.md"),
         r"..\shared.png",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
     rewritten = rebase_body_destination(
         old,
@@ -244,21 +257,23 @@ def test_rebase_preserves_windows_primary_separator() -> None:
     assert rewritten == r"..\..\shared.png"
 
 
-def test_rebase_mixed_separator_keeps_first_style() -> None:
+@pytest.mark.parametrize("destination", [r"..\assets/icons.png", r"../assets\icons.png"])
+def test_rebase_mixed_separators_preserves_resource_identity(destination: str) -> None:
     old = resolve_body_resource(
-        ROOT,
-        Path("pages/a.md"),
-        "..\\shared.png",
-        host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        ROOT, SOURCE, destination, host_os=HostOS.LINUX, target_probe=_fake_probe({})
     )
-    rewritten = rebase_body_destination(
-        old,
-        new_source=Path("pages/sub/a.md"),
-        moved_targets={},
-    )
+    moved_source = Path("pages/sub/a.md")
 
-    assert rewritten == "..\\..\\shared.png"
+    rewritten = rebase_body_destination(old, new_source=moved_source, moved_targets={})
+
+    expected = ResourceIdentity(ResourceKind.LOCAL, "assets/icons.png")
+    assert old.identity == expected
+    assert (
+        resolve_body_resource(
+            ROOT, moved_source, rewritten, host_os=HostOS.LINUX, target_probe=_fake_probe({})
+        ).identity
+        == expected
+    )
 
 
 def test_rebase_leaves_absolute_windows_and_uri_targets_unchanged() -> None:
@@ -274,7 +289,7 @@ def test_rebase_leaves_absolute_windows_and_uri_targets_unchanged() -> None:
             Path("pages/a.md"),
             destination,
             host_os=HostOS.LINUX,
-            target_probe=_fake_probe({}),  # type: ignore[arg-type]
+            target_probe=_fake_probe({}),
         )
         assert (
             rebase_body_destination(
@@ -293,7 +308,7 @@ def test_rebase_follows_moved_target_mapping() -> None:
         Path("pages/a.md"),
         "other.md",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
     target_identity = ResourceIdentity(ResourceKind.PAGE, "pages/other.md")
     moved = ResourceIdentity(ResourceKind.PAGE, "pages/moved/other.md")
@@ -312,7 +327,7 @@ def test_rebase_reappends_anchor() -> None:
         Path("pages/a.md"),
         "b.md#细节",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
     rewritten = rebase_body_destination(
         old,
@@ -330,7 +345,7 @@ def test_pure_anchor_resolves_to_the_page_itself() -> None:
         Path("pages/a.md"),
         "#节",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
 
     assert result.identity == ResourceIdentity(ResourceKind.PAGE, "pages/a.md")
@@ -348,7 +363,7 @@ def test_rebase_leaves_pure_anchor_unchanged_across_depth_change() -> None:
         Path("pages/a.md"),
         "#节",
         host_os=HostOS.LINUX,
-        target_probe=_fake_probe({}),  # type: ignore[arg-type]
+        target_probe=_fake_probe({}),
     )
 
     rewritten = rebase_body_destination(
