@@ -1,21 +1,32 @@
 from __future__ import annotations
 
-import argparse
+import json
 from collections.abc import Mapping
 from pathlib import Path
-from unittest.mock import MagicMock
+from typing import cast
 
+import pytest
 from pytest_mock import MockerFixture
 
 import draft.cli as cli
 from draft.graph import DraftGraph
-from draft.link_index import Backlink, LinkIndexContent, LinkSpan
+from draft.link_index import (
+    Backlink,
+    LinkIndex,
+    LinkIndexContent,
+    LinkIndexScan,
+    LinkIndexScanStats,
+    LinkSpan,
+)
 from draft.link_index_maintenance import (
+    LinkIndexAuthority,
+    LinkIndexBaseline,
     LinkIndexMaintenanceResult,
     PreparedLinkIndexUpdate,
 )
 from draft.markdown import parse_page
 from draft.models import (
+    LinkIndexResult,
     PageDocument,
     RelationCode,
     ResultWarning,
@@ -24,8 +35,10 @@ from draft.models import (
 )
 from draft.paths import ResolvedPath
 from draft.query import (
+    LocalPageSnapshot,
     OpportunisticIndexResult,
     PageSummary,
+    TolerantView,
     backlinks,
     backlinks_from_index,
     incoming_relations,
@@ -46,6 +59,7 @@ from draft.resources import (
     TargetState,
     resolve_page_resources,
 )
+from tests.support.cli import stub_managed_command
 
 ROOT = Path("/draft")
 
@@ -263,48 +277,57 @@ def _resolved(relative: str) -> ResolvedPath:
     )
 
 
-def _query_args(command: str, *operands: str) -> argparse.Namespace:
-    return cli.build_parser().parse_args(["query", command, "--root", "/draft", *operands])
+def _run_query(
+    capsys: pytest.CaptureFixture[str], command: str, *operands: str
+) -> tuple[int, dict[str, object]]:
+    code = cli.main(
+        ["query", command, "--root", str(ROOT), *operands, "--json"],
+        environ={},
+        get_cwd=lambda: Path("/"),
+    )
+    output = capsys.readouterr()
+    assert output.err == ""
+    return code, cast("dict[str, object]", json.loads(output.out))
 
 
-def _empty_view() -> MagicMock:
-    view = MagicMock()
-    view.first_blocking = None
-    view.blocking_paths = ()
-    return view
+def _tolerant_view() -> TolerantView:
+    return TolerantView(graph=_real_graph(), blocking_paths=(), first_blocking=None)
 
 
-def test_query_backlinks_calls_opportunistic_maintenance(mocker: MockerFixture) -> None:
+def test_query_backlinks_calls_opportunistic_maintenance(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     """query backlinks 入口尝试机会式维护（spec §14 路由决策表）。"""
-    mocker.patch("draft.cli._query_root_state", return_value=RootState.REGISTERED)
+    stub_managed_command(mocker, ROOT)
     mocker.patch(
         "draft.resources.resource_identity_from_operand",
         return_value=ResourceIdentity(ResourceKind.PAGE, "pages/a.md"),
     )
-    view = _empty_view()
-    mocker.patch("draft.query.load_tolerant_view", return_value=view)
-    mocker.patch("draft.query.backlinks_from_root", return_value=())
+    view = _tolerant_view()
+    mocker.patch("draft.query.load_tolerant_view", autospec=True, return_value=view)
+    mocker.patch("draft.query.backlinks_from_root", autospec=True, return_value=())
     maintain = mocker.patch(
         "draft.query.maintain_link_index_for_query",
         return_value=OpportunisticIndexResult(None, ()),
     )
-    args = _query_args("backlinks", "pages/a.md")
-    payload, _human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
+    exit_code, payload = _run_query(capsys, "backlinks", "pages/a.md")
     maintain.assert_called_once_with(Path("/draft"), view.graph, RootState.REGISTERED)
     assert exit_code == 0
     assert payload["result_type"] == "query.backlinks"
     assert "warnings" not in payload
 
 
-def test_query_backlinks_uses_index_when_available(mocker: MockerFixture) -> None:
+def test_query_backlinks_uses_index_when_available(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     """索引可用时从已验证反向表读取（spec §14）。"""
-    mocker.patch("draft.cli._query_root_state", return_value=RootState.REGISTERED)
+    stub_managed_command(mocker, ROOT)
     mocker.patch(
         "draft.resources.resource_identity_from_operand",
         return_value=ResourceIdentity(ResourceKind.PAGE, "pages/a.md"),
     )
-    view = _empty_view()
-    mocker.patch("draft.query.load_tolerant_view", return_value=view)
+    view = _tolerant_view()
+    mocker.patch("draft.query.load_tolerant_view", autospec=True, return_value=view)
     index = LinkIndexContent(files={}, backlinks={}, directories={})
     mocker.patch(
         "draft.query.maintain_link_index_for_query",
@@ -313,9 +336,8 @@ def test_query_backlinks_uses_index_when_available(mocker: MockerFixture) -> Non
     from_index = mocker.patch(
         "draft.query.backlinks_from_index", return_value=(Path("pages/b.md"),)
     )
-    from_root = mocker.patch("draft.query.backlinks_from_root")
-    args = _query_args("backlinks", "pages/a.md")
-    payload, _human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
+    from_root = mocker.patch("draft.query.backlinks_from_root", autospec=True)
+    exit_code, payload = _run_query(capsys, "backlinks", "pages/a.md")
     from_index.assert_called_once()
     from_root.assert_not_called()
     assert payload["items"] == [{"page": "pages/b.md"}]
@@ -323,25 +345,28 @@ def test_query_backlinks_uses_index_when_available(mocker: MockerFixture) -> Non
     assert exit_code == 0
 
 
-def test_query_backlinks_uses_full_closure_when_degraded(mocker: MockerFixture) -> None:
+def test_query_backlinks_uses_full_closure_when_degraded(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     """索引不可用（降级）时回退到全根 .md 完整闭包（spec §8/§14）。"""
-    mocker.patch("draft.cli._query_root_state", return_value=RootState.REGISTERED)
+    stub_managed_command(mocker, ROOT)
     mocker.patch(
         "draft.resources.resource_identity_from_operand",
         return_value=ResourceIdentity(ResourceKind.PAGE, "pages/a.md"),
     )
-    view = _empty_view()
-    mocker.patch("draft.query.load_tolerant_view", return_value=view)
+    view = _tolerant_view()
+    mocker.patch("draft.query.load_tolerant_view", autospec=True, return_value=view)
     mocker.patch(
         "draft.query.maintain_link_index_for_query",
         return_value=OpportunisticIndexResult(
             None, (ResultWarning("link_index.rebuild_required"),)
         ),
     )
-    from_index = mocker.patch("draft.query.backlinks_from_index")
-    from_root = mocker.patch("draft.query.backlinks_from_root", return_value=(Path("notes.md"),))
-    args = _query_args("backlinks", "pages/a.md")
-    payload, _human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
+    from_index = mocker.patch("draft.query.backlinks_from_index", autospec=True)
+    from_root = mocker.patch(
+        "draft.query.backlinks_from_root", autospec=True, return_value=(Path("notes.md"),)
+    )
+    exit_code, payload = _run_query(capsys, "backlinks", "pages/a.md")
     from_index.assert_not_called()
     from_root.assert_called_once()
     assert payload["items"] == [{"page": "notes.md"}]
@@ -349,13 +374,16 @@ def test_query_backlinks_uses_full_closure_when_degraded(mocker: MockerFixture) 
     assert exit_code == 0
 
 
-def test_query_page_calls_opportunistic_maintenance(mocker: MockerFixture) -> None:
+def test_query_page_calls_opportunistic_maintenance(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     """query page 入口为 backlink count 尝试机会式维护（spec §14 路由决策表）。"""
-    mocker.patch("draft.cli._query_root_state", return_value=RootState.REGISTERED)
-    mocker.patch("draft.paths.resolve_page_operand", return_value=_resolved("pages/a.md"))
-    view = _empty_view()
-    view.graph.pages = {Path("pages/a.md"): object()}
-    mocker.patch("draft.query.load_tolerant_view", return_value=view)
+    stub_managed_command(mocker, ROOT)
+    mocker.patch(
+        "draft.paths.resolve_page_operand", autospec=True, return_value=_resolved("pages/a.md")
+    )
+    view = _tolerant_view()
+    mocker.patch("draft.query.load_tolerant_view", autospec=True, return_value=view)
     summary = PageSummary(
         path=Path("pages/a.md"),
         title="甲",
@@ -367,49 +395,63 @@ def test_query_page_calls_opportunistic_maintenance(mocker: MockerFixture) -> No
         outgoing_relation_count=0,
         incoming_relation_count=0,
     )
-    page_summary_mock = mocker.patch("draft.query.page_summary", return_value=summary)
-    mocker.patch("draft.query.backlinks_from_root", return_value=())
+    page_summary_mock = mocker.patch(
+        "draft.query.page_summary", autospec=True, return_value=summary
+    )
+    mocker.patch("draft.query.backlinks_from_root", autospec=True, return_value=())
     maintain = mocker.patch(
         "draft.query.maintain_link_index_for_query",
         return_value=OpportunisticIndexResult(None, ()),
     )
-    args = _query_args("page", "pages/a.md")
-    payload, _human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
+    exit_code, payload = _run_query(capsys, "page", "pages/a.md")
     maintain.assert_called_once_with(Path("/draft"), view.graph, RootState.REGISTERED)
     page_summary_mock.assert_called_once()
     assert exit_code == 0
     assert payload["result_type"] == "query.page"
 
 
-def test_query_links_relations_status_recoverable_do_not_maintain(
-    mocker: MockerFixture,
+@pytest.mark.parametrize(
+    "operands",
+    [
+        ("links", "pages/a.md"),
+        ("relations", "pages/a.md", "--direction", "outgoing"),
+        ("status", "pending"),
+        ("recoverable",),
+    ],
+    ids=["links", "relations-outgoing", "status", "recoverable"],
+)
+def test_query_without_index_dependency_skips_index_maintenance(
+    operands: tuple[str, ...], mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """不消费链接索引的查询不触发维护（spec §14 路由决策表）。"""
-    mocker.patch("draft.cli._query_root_state", return_value=RootState.REGISTERED)
-    maintain = mocker.patch("draft.query.maintain_link_index_for_query")
-
-    mocker.patch("draft.paths.resolve_page_operand", return_value=_resolved("pages/a.md"))
-    mocker.patch("draft.query.load_registered_page", return_value=MagicMock())
-    mocker.patch("draft.query.page_links", return_value=())
-    cli._dispatch(_query_args("links", "pages/a.md"), root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
-    maintain.assert_not_called()
-
-    mocker.patch("draft.query.outgoing_relations", return_value=())
-    cli._dispatch(  # pyright: ignore[reportPrivateUsage]
-        _query_args("relations", "pages/a.md", "--direction", "outgoing"),
-        root=Path("/draft"),
+    stub_managed_command(mocker, ROOT)
+    maintain = mocker.patch("draft.query.maintain_link_index_for_query", autospec=True)
+    mocker.patch(
+        "draft.paths.resolve_page_operand", autospec=True, return_value=_resolved("pages/a.md")
     )
+    view = _tolerant_view()
+    mocker.patch("draft.query.load_tolerant_view", autospec=True, return_value=view)
+    mocker.patch(
+        "draft.query.load_registered_page",
+        autospec=True,
+        return_value=LocalPageSnapshot(
+            document=view.graph.pages[A], body_resources=(), relations={}
+        ),
+    )
+    mocker.patch("draft.trash_lifecycle.list_recoverable", autospec=True, return_value=())
+
+    code, payload = _run_query(capsys, *operands)
+
+    assert code == 0
+    assert payload["result_type"] == "query." + operands[0]
     maintain.assert_not_called()
 
-    view = _empty_view()
-    mocker.patch("draft.query.load_tolerant_view", return_value=view)
-    mocker.patch("draft.query.pages_with_status", return_value=())
-    cli._dispatch(_query_args("status", "pending"), root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
-    maintain.assert_not_called()
 
-    mocker.patch("draft.trash_lifecycle.list_recoverable", return_value=())
-    cli._dispatch(_query_args("recoverable"), root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
-    maintain.assert_not_called()
+def _scan_with_changes() -> LinkIndexScan:
+    return LinkIndexScan(
+        content=LinkIndexContent(files={}, backlinks={}, directories={}),
+        changed=True,
+        stats=LinkIndexScanStats(read_files=0, read_bytes=0, parsed_files=0),
+    )
 
 
 def test_maintain_link_index_for_query_fresh_reuses_published_baseline(
@@ -423,10 +465,18 @@ def test_maintain_link_index_for_query_fresh_reuses_published_baseline(
             observed_revision="1", scan=None, requires_rebuild=False
         ),
     )
-    baseline = MagicMock()
-    baseline.index = LinkIndexContent(files={}, backlinks={}, directories={})
-    mocker.patch("draft.link_index_maintenance.load_link_index_baseline", return_value=baseline)
-    commit = mocker.patch("draft.link_index_maintenance.commit_link_index_update")
+    baseline = LinkIndexBaseline(
+        authority=LinkIndexAuthority(
+            revision="1", result=LinkIndexResult.PUBLISHED, sha256="a" * 64
+        ),
+        index=LinkIndex(revision="1", files={}, backlinks={}, directories={}),
+    )
+    mocker.patch(
+        "draft.link_index_maintenance.load_link_index_baseline",
+        autospec=True,
+        return_value=baseline,
+    )
+    commit = mocker.patch("draft.link_index_maintenance.commit_link_index_update", autospec=True)
     result = maintain_link_index_for_query(ROOT, graph, RootState.REGISTERED)
     assert result.index is baseline.index
     assert result.warnings == ()
@@ -438,14 +488,14 @@ def test_maintain_link_index_for_query_uses_published_result(
 ) -> None:
     """维护成功：使用已发布制品。"""
     graph = _real_graph()
-    scan = MagicMock()
+    scan = _scan_with_changes()
     mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
         return_value=PreparedLinkIndexUpdate(
             observed_revision=None, scan=scan, requires_rebuild=False
         ),
     )
-    index = MagicMock()
+    index = LinkIndex(revision="1", files={}, backlinks={}, directories={})
     commit = mocker.patch(
         "draft.link_index_maintenance.commit_link_index_update",
         return_value=LinkIndexMaintenanceResult(index=index, warnings=(), published=True),
@@ -460,8 +510,7 @@ def test_maintain_link_index_for_query_keeps_full_scan_when_commit_unpublished(
 ) -> None:
     """未发布（并发/锁持有）仍保留本次完整扫描事实（spec §14）。"""
     graph = _real_graph()
-    scan = MagicMock()
-    scan.content = LinkIndexContent(files={}, backlinks={}, directories={})
+    scan = _scan_with_changes()
     mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
         return_value=PreparedLinkIndexUpdate(

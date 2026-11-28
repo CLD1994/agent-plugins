@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import argparse
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from pytest_mock import MockerFixture
@@ -19,7 +19,6 @@ from draft.diagnostic_codes import (
     RootCode,
 )
 from draft.errors import DraftError
-from draft.graph import MarkerState
 from draft.models import (
     CheckIssue,
     CheckReport,
@@ -31,16 +30,8 @@ from draft.models import (
     RootState,
     TrashResult,
 )
-from draft.paths import ManagedRoot, ResolvedPath, RootSource
-
-
-def _managed(path: str = "/draft") -> ManagedRoot:
-    return ManagedRoot(
-        path=Path(path),
-        marker=MarkerState(version=1, root_state=RootState.REGISTERED),
-        source=RootSource.CLI,
-    )
-
+from draft.paths import ResolvedPath
+from tests.support.cli import stub_managed_command
 
 # ---------------------------------------------------------------------------
 # 辅助构造器
@@ -89,11 +80,13 @@ def _trash_result(
     )
 
 
-def _assert_human_result(human: str, *facts: object) -> None:
-    assert human
-    assert human.splitlines() == [human]
-    for fact in facts:
-        assert str(fact) in human
+def _run_json(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> tuple[int, dict[str, object]]:
+    code = cli.main([*arguments, "--json"], environ={}, get_cwd=lambda: Path("/"))
+    output = capsys.readouterr()
+    assert output.err == ""
+    return code, cast("dict[str, object]", json.loads(output.out))
 
 
 # ---------------------------------------------------------------------------
@@ -145,85 +138,75 @@ def test_build_parser_json_flag_after_subcommand() -> None:
     assert args.json is True
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    (
-        ["init", "/draft"],
-        ["check", "--root", "/draft"],
-        ["adopt", "--root", "/draft"],
-        ["notify", "files-changed", "--root", "/draft"],
-        ["recover", "--root", "/draft"],
-    ),
-)
-def test_lifecycle_exempt_commands_disable_advancement(arguments: list[str]) -> None:
-    args = cli.build_parser().parse_args(arguments)
-
-    assert args.advance_lifecycle is False
-
-
-def test_managed_command_defaults_to_lifecycle_advancement() -> None:
-    args = cli.build_parser().parse_args(["move", "--root", "/draft", "pages/a.md", "pages/b.md"])
-
-    assert args.advance_lifecycle is True
-
-
-# ---------------------------------------------------------------------------
-# _dispatch: init / adopt
+# 公开命令： init / adopt
 # ---------------------------------------------------------------------------
 
 
-def test_dispatch_init_calls_initialize_and_returns_success(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["init", "/draft"])
+def test_command_init_calls_initialize_and_returns_success(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["init", "/draft"]
     initialize = mocker.patch("draft.lifecycle.initialize", autospec=True)
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 init 分派到 initialize 并返回成功载荷
+    exit_code, payload = _run_json(argv, capsys)
     initialize.assert_called_once_with(Path("/draft"), root_state=RootState.REGISTERED)
     assert payload == {"result_type": "init", "root": "/draft"}
-    _assert_human_result(human, Path("/draft"))
     assert exit_code == 0
 
 
-def test_dispatch_init_candidate_passes_candidate_root_state(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["init", "--candidate", "/draft"])
+def test_command_init_candidate_passes_candidate_root_state(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["init", "--candidate", "/draft"]
     initialize = mocker.patch("draft.lifecycle.initialize", autospec=True)
-    payload, _human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]
+    exit_code, payload = _run_json(argv, capsys)
     initialize.assert_called_once_with(Path("/draft"), root_state=RootState.CANDIDATE)
     assert payload == {"result_type": "init", "root": "/draft"}
     assert exit_code == 0
 
 
-def test_dispatch_adopt_calls_adopt_and_returns_success(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["adopt", "--root", "/draft"])
+def test_command_adopt_calls_adopt_and_returns_success(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["adopt", "--root", "/draft"]
+    stub_managed_command(mocker, Path("/draft"))
     adopt = mocker.patch("draft.lifecycle.adopt", autospec=True)
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 adopt 分派到 adopt 并返回成功载荷
+    exit_code, payload = _run_json(argv, capsys)
     adopt.assert_called_once_with(Path("/draft"))
     assert payload == {"result_type": "adopt", "root": "/draft"}
-    _assert_human_result(human, Path("/draft"))
     assert exit_code == 0
 
 
 # ---------------------------------------------------------------------------
-# _dispatch: move / promote / collapse / trash（经 _page_operand 隔离）
+# 公开命令： move / promote / collapse / trash（经 _page_operand 隔离）
 # ---------------------------------------------------------------------------
 
 
-def test_dispatch_move_calls_move_entries_with_operands(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["move", "--root", "/draft", "pages/a.md", "pages/b.md"])
+def test_command_move_calls_move_entries_with_operands(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["move", "--root", "/draft", "pages/a.md", "pages/b.md"]
+    advance = stub_managed_command(mocker, Path("/draft"))
     move_entries = mocker.patch("draft.structure.move_entries", autospec=True)
+    order = mocker.Mock()
+    order.attach_mock(advance, "advance")
+    order.attach_mock(move_entries, "move")
     move_entries.return_value = _operation_result(kind="move")
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 move 分派到 move_entries 并组装操作载荷
+    exit_code, payload = _run_json(argv, capsys)
+    assert [call[0] for call in order.mock_calls] == ["advance", "move"]
+    advance.assert_called_once_with(Path("/draft"), now=mocker.ANY)
     move_entries.assert_called_once_with(Path("/draft"), ["pages/a.md"], "pages/b.md")
     assert payload == {
         "result_type": "move",
         "changed_paths": ["pages/a.md", "pages/b.md"],
     }
-    _assert_human_result(human, "pages/a.md", "pages/b.md")
     assert exit_code == 0
 
 
-def test_dispatch_promote_calls_promote_page_with_paged_operands(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(
-        ["promote", "--root", "/draft", "pages/a.md", "pages/b.md", "pages/c.md"]
-    )
+def test_command_promote_calls_promote_page_with_paged_operands(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["promote", "--root", "/draft", "pages/a.md", "pages/b.md", "pages/c.md"]
+    stub_managed_command(mocker, Path("/draft"))
     resolve_page_operand = mocker.patch("draft.paths.resolve_page_operand", autospec=True)
     promote_page = mocker.patch("draft.structure.promote_page", autospec=True)
     resolve_page_operand.side_effect = [
@@ -232,45 +215,51 @@ def test_dispatch_promote_calls_promote_page_with_paged_operands(mocker: MockerF
         _resolved("pages/c.md"),
     ]
     promote_page.return_value = _operation_result(kind="promote")
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 promote 分派到 promote_page 并组装操作载荷
+    exit_code, payload = _run_json(argv, capsys)
     promote_page.assert_called_once_with(
         Path("/draft"), Path("pages/a.md"), [Path("pages/b.md"), Path("pages/c.md")]
     )
     assert payload["result_type"] == "promote"
-    _assert_human_result(human, Path("pages/a.md"), len(args.children))
     assert exit_code == 0
 
 
-def test_dispatch_collapse_calls_collapse_hub_with_paged_operand(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["collapse", "--root", "/draft", "pages/hub/index.md"])
+def test_command_collapse_calls_collapse_hub_with_paged_operand(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["collapse", "--root", "/draft", "pages/hub/index.md"]
+    stub_managed_command(mocker, Path("/draft"))
     resolve_page_operand = mocker.patch("draft.paths.resolve_page_operand", autospec=True)
     collapse_hub = mocker.patch("draft.structure.collapse_hub", autospec=True)
     resolve_page_operand.return_value = _resolved("pages/hub/index.md")
     collapse_hub.return_value = _operation_result(kind="collapse")
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 collapse 分派到 collapse_hub 并组装操作载荷
+    exit_code, payload = _run_json(argv, capsys)
     collapse_hub.assert_called_once_with(Path("/draft"), Path("pages/hub/index.md"))
     assert payload["result_type"] == "collapse"
-    _assert_human_result(human, Path("pages/hub/index.md"))
     assert exit_code == 0
 
 
-def test_dispatch_trash_calls_trash_page_with_paged_operand(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["trash", "--root", "/draft", "pages/a.md"])
+def test_command_trash_calls_trash_page_with_paged_operand(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["trash", "--root", "/draft", "pages/a.md"]
+    stub_managed_command(mocker, Path("/draft"))
     resolve_page_operand = mocker.patch("draft.paths.resolve_page_operand", autospec=True)
     trash_page = mocker.patch("draft.trash.trash_page", autospec=True)
     resolve_page_operand.return_value = _resolved("pages/a.md")
     trash_page.return_value = _trash_result()
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 trash 分派到 trash_page 并组装回收载荷
+    exit_code, payload = _run_json(argv, capsys)
     trash_page.assert_called_once_with(Path("/draft"), Path("pages/a.md"))
     assert payload["result_type"] == "trash"
     assert payload["operation_id"] == trash_page.return_value.operation_id
     assert "phase" not in payload
-    _assert_human_result(human, Path("pages/a.md"), trash_page.return_value.phase.value)
     assert exit_code == 0
 
 
-def test_dispatch_trash_includes_first_warning_in_human_text(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["trash", "--root", "/draft", "pages/a.md"])
+def test_command_trash_includes_first_warning_in_human_text(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["trash", "--root", "/draft", "pages/a.md"]
+    stub_managed_command(mocker, Path("/draft"))
     warning = LifecycleWarning(
         code="trash.handoff_failed",
         operation_id="b" * 32,
@@ -280,35 +269,46 @@ def test_dispatch_trash_includes_first_warning_in_human_text(mocker: MockerFixtu
     trash_page = mocker.patch("draft.trash.trash_page", autospec=True)
     resolve_page_operand.return_value = _resolved("pages/a.md")
     trash_page.return_value = _trash_result(warnings=(warning,))
-    _, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 trash 载荷包含首个警告的人类可读文本
-    _assert_human_result(human, warning.code, warning.operation_id, *warning.details)
+    exit_code = cli.main(argv, environ={}, get_cwd=lambda: Path("/"))
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert warning.code in output.out
+    assert warning.operation_id in output.out
+    assert "disk full" in output.out
     assert exit_code == 0
 
 
 # ---------------------------------------------------------------------------
-# _dispatch: restore / recover
+# 公开命令： restore / recover
 # ---------------------------------------------------------------------------
 
 
-def test_dispatch_restore_completed_returns_success_payload(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["restore", "--root", "/draft", "b" * 32])
+def test_command_restore_completed_returns_success_payload(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["restore", "--root", "/draft", "b" * 32]
+    stub_managed_command(mocker, Path("/draft"))
     restore = mocker.patch("draft.trash.restore_retained_trash", autospec=True)
     restore.return_value = _operation_result(
         operation_id="b" * 32,
         kind="restore",
         phase=OperationPhase.COMPLETED,
-        changed_paths=(Path("pages/a.md"),),
+        changed_paths=(Path("pages/a.md"), Path("pages/b.md")),
     )
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 restore 成功路径返回完成载荷与退出码 0
+    exit_code, payload = _run_json(argv, capsys)
     assert payload["result_type"] == "restore"
+    restore.assert_called_once_with(Path("/draft"), "b" * 32)
     assert payload["operation_id"] == "b" * 32
+    assert payload["changed_paths"] == ["pages/a.md", "pages/b.md"]
     assert "phase" not in payload
     assert exit_code == 0
-    _assert_human_result(human, args.operation_id)
 
 
-def test_dispatch_restore_rolled_back_returns_exit_three(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["restore", "--root", "/draft", "b" * 32])
+def test_command_restore_rolled_back_returns_exit_three(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["restore", "--root", "/draft", "b" * 32]
+    stub_managed_command(mocker, Path("/draft"))
     restore = mocker.patch("draft.trash.restore_retained_trash", autospec=True)
     restore.return_value = _operation_result(
         operation_id="b" * 32,
@@ -316,16 +316,18 @@ def test_dispatch_restore_rolled_back_returns_exit_three(mocker: MockerFixture) 
         phase=OperationPhase.ROLLED_BACK,
         changed_paths=(),
     )
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 restore 回滚路径返回 ok=False 与退出码 3
+    exit_code, payload = _run_json(argv, capsys)
     assert payload["result_type"] == "restore"
     assert payload["ok"] is False
     assert payload["operation_id"] == "b" * 32
     assert exit_code == 3
-    _assert_human_result(human)
 
 
-def test_dispatch_recover_success_returns_fixed_payload(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["recover", "--root", "/draft"])
+def test_command_recover_success_returns_fixed_payload(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["recover", "--root", "/draft"]
+    stub_managed_command(mocker, Path("/draft"))
     result = _operation_result(
         operation_id="a" * 32,
         kind="restore",
@@ -334,43 +336,35 @@ def test_dispatch_recover_success_returns_fixed_payload(mocker: MockerFixture) -
     )
     recover = mocker.patch("draft.trash_lifecycle.recover_interrupted_operations", autospec=True)
     recover.return_value = (result,)
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 recover 只报告已修复操作的数量与公开路径
+    exit_code, payload = _run_json(argv, capsys)
     assert payload == {
         "result_type": "recover",
         "fixed_count": 1,
         "paths": ["pages/a.md"],
     }
-    _assert_human_result(human, 1)
     assert exit_code == 0
 
 
-def test_dispatch_recover_error_raises_standard_envelope(mocker: MockerFixture) -> None:
-    args = cli.build_parser().parse_args(["recover", "--root", "/draft"])
+def test_command_recover_error_raises_standard_envelope(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["recover", "--root", "/draft"]
+    stub_managed_command(mocker, Path("/draft"))
     recover = mocker.patch("draft.trash_lifecycle.recover_interrupted_operations", autospec=True)
     recover.side_effect = DraftError(
         CheckCode.OPERATION_INCONSISTENT_STATE.value,
         Path(".draft/operations/cccccccccccccccccccccccccccccccc/journal.json"),
         details=("inconsistent",),
     )
-    with pytest.raises(DraftError) as caught:
-        cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 恢复损坏直接抛稳定错误，由 main 映射为退出码 3
-    assert caught.value.code == CheckCode.OPERATION_INCONSISTENT_STATE.value
+    code, payload = _run_json(argv, capsys)
+
+    assert code == 3
+    error = cast("dict[str, object]", payload["error"])
+    assert error["code"] == CheckCode.OPERATION_INCONSISTENT_STATE.value
 
 
 # ---------------------------------------------------------------------------
-# _dispatch: unknown command
-# ---------------------------------------------------------------------------
-
-
-def test_dispatch_unknown_command_raises_draft_error() -> None:
-    args = argparse.Namespace(command="nonexistent")
-    with pytest.raises(DraftError) as caught:
-        cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证未知命令路径抛出 cli.unknown_command
-    assert caught.value.code == "cli.unknown_command"
-
-
-# ---------------------------------------------------------------------------
-# _render_check：人类模式分组编排 / 空报告 / JSON 模式
+# check：人类模式分组编排 / 空报告 / JSON 模式
 # ---------------------------------------------------------------------------
 
 
@@ -407,37 +401,25 @@ def _mixed_severity_issues() -> tuple[CheckIssue, ...]:
     )
 
 
-def _check_args(**overrides: object) -> argparse.Namespace:
-    args = argparse.Namespace()
-    args.code = None
-    args.path_prefix = None
-    args.limit = 20
-    args.offset = 0
-    args.count_only = False
-    for key, value in overrides.items():
-        setattr(args, key, value)
-    return args
+def _check_report(mocker: MockerFixture, report: CheckReport) -> None:
+    stub_managed_command(mocker, Path("/draft"))
+    mocker.patch("draft.checker.check_draft", autospec=True, return_value=report)
 
 
-def test_render_check_groups_issues_and_emits_each_renderer_result_once(
+def test_check_text_groups_issues_by_severity(
     mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issues = _mixed_severity_issues()
     report = CheckReport(issues=issues)
     grouped = [*report.errors, *report.warnings, *report.infos, *report.reviews]
-    tokens = {issue: f"render-token-{index}" for index, issue in enumerate(grouped)}
-    render_issue = mocker.patch.object(cli, "render_issue", autospec=True)
-    render_issue.side_effect = tokens.__getitem__
-
-    exit_code = cli._render_check(  # pyright: ignore[reportPrivateUsage]
-        report, _check_args(), json_mode=False
-    )
+    _check_report(mocker, report)
+    exit_code = cli.main(["check", "--root", "/draft"], environ={}, get_cwd=lambda: Path("/"))
     lines = capsys.readouterr().out.splitlines()
 
     assert exit_code == 1
-    assert lines[:-1] == [tokens[issue] for issue in grouped]
-    assert [call.args[0] for call in render_issue.call_args_list] == grouped
+    assert len(lines[:-1]) == len(grouped)
+    assert all(issue.code in line for issue, line in zip(grouped, lines[:-1], strict=True))
     assert lines[-1]
     for count in (1, 2, 3, 4):
         assert str(count) in lines[-1]
@@ -448,48 +430,42 @@ def test_render_check_filtered_empty_with_errors_does_not_claim_pass(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """过滤后无可见项但未过滤报告有错误时，不得声称检查通过（规格 §10）。"""
-    render_issue = mocker.patch.object(cli, "render_issue", autospec=True)
     issue = CheckIssue(
         CheckCode.PARENT_MISSING.value, IssueSeverity.ERROR, Path("pages/a.md"), None
     )
-    args = _check_args(code=[CheckCode.LINK_MISSING.value])
-    exit_code = cli._render_check(  # pyright: ignore[reportPrivateUsage]
-        CheckReport(issues=(issue,)), args, json_mode=False
+    _check_report(mocker, CheckReport(issues=(issue,)))
+    exit_code = cli.main(
+        ["check", "--root", "/draft", "--code", CheckCode.LINK_MISSING.value],
+        environ={},
+        get_cwd=lambda: Path("/"),
     )
     out = capsys.readouterr().out
     assert exit_code == 1
     assert "检查通过" not in out
     assert "1 个错误" in out
-    render_issue.assert_not_called()
 
 
 def test_render_check_clean_human_output_is_one_nonempty_line(
     mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    render_issue = mocker.patch.object(cli, "render_issue", autospec=True)
-    exit_code = cli._render_check(  # pyright: ignore[reportPrivateUsage]
-        CheckReport(issues=()), _check_args(), json_mode=False
-    )
+    _check_report(mocker, CheckReport(issues=()))
+    exit_code = cli.main(["check", "--root", "/draft"], environ={}, get_cwd=lambda: Path("/"))
     lines = capsys.readouterr().out.splitlines()
     assert exit_code == 0
     assert len(lines) == 1
     assert lines[0]
-    render_issue.assert_not_called()
 
 
-def test_render_check_json_uses_structured_payload_without_human_renderer(
+def test_check_json_emits_only_structured_diagnostics(
     mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     issue = CheckIssue(
         CheckCode.PARENT_MISSING.value, IssueSeverity.ERROR, Path("pages/a.md"), None
     )
-    render_issue = mocker.patch.object(cli, "render_issue", autospec=True)
-    exit_code = cli._render_check(  # pyright: ignore[reportPrivateUsage]
-        CheckReport(issues=(issue,)), _check_args(), json_mode=True
-    )
-    payload = json.loads(capsys.readouterr().out)
+    _check_report(mocker, CheckReport(issues=(issue,)))
+    exit_code, payload = _run_json(["check", "--root", "/draft"], capsys)
     assert exit_code == 1
     assert payload == {
         "ok": False,
@@ -515,7 +491,6 @@ def test_render_check_json_uses_structured_payload_without_human_renderer(
         "infos": [],
         "reviews": [],
     }
-    render_issue.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -564,7 +539,9 @@ def test_check_filters_union_within_dimension_and_intersection_between_dimension
     )
 
 
-def test_check_path_prefix_filters_root_relative_operation_diagnostic() -> None:
+def test_check_path_prefix_filters_root_relative_operation_diagnostic(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     """根内相对 evidence 诊断可由 --path-prefix .draft/operations/<id> 过滤（round-12 L1）。
 
     checker 的 trash.package_corrupt 诊断 path 必须是根内相对路径（.draft/...）；
@@ -590,11 +567,21 @@ def test_check_path_prefix_filters_root_relative_operation_diagnostic() -> None:
         count_only=False,
     )
     assert tuple(issue.path for issue in result.errors) == (evidence_path,)
-    payload = cli._check_slice_payload(result)  # pyright: ignore[reportPrivateUsage]
-    serialized = json.dumps(payload, ensure_ascii=False)
-    assert ".draft/operations" in serialized
-    assert "/tmp" not in serialized
-    assert "/draft/.draft" not in serialized
+    stub_managed_command(mocker, Path("/draft"))
+    mocker.patch("draft.checker.check_draft", autospec=True, return_value=report)
+    exit_code, payload = _run_json(
+        [
+            "check",
+            "--root",
+            "/draft",
+            "--path-prefix",
+            (Path(".draft/operations") / operation_id).as_posix(),
+        ],
+        capsys,
+    )
+    assert exit_code == 1
+    errors = cast("list[dict[str, object]]", payload["errors"])
+    assert [error["path"] for error in errors] == [evidence_path.as_posix()]
 
 
 def test_check_path_prefix_matches_path_segments_not_substrings() -> None:
@@ -685,13 +672,19 @@ def test_check_severity_and_code_counts_come_from_unfiltered_scan() -> None:
 
 
 @pytest.mark.parametrize("value", ["", "/abs", "../up", "a/../../b"])
-def test_check_path_prefix_rejects_invalid_forms(value: str) -> None:
-    with pytest.raises(argparse.ArgumentTypeError):
-        cli._check_path_prefix(value)  # pyright: ignore[reportPrivateUsage]
+def test_check_rejects_invalid_path_prefix_before_using_checker(
+    value: str, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    check = mocker.patch("draft.checker.check_draft", autospec=True)
 
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["check", "--path-prefix", value], environ={}, get_cwd=lambda: Path("/"))
 
-def test_check_path_prefix_accepts_canonical_relative_path() -> None:
-    assert cli._check_path_prefix("pages/a") == Path("pages/a")  # pyright: ignore[reportPrivateUsage]
+    assert caught.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "--path-prefix" in output.err
+    check.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -763,62 +756,29 @@ def test_collection_payload_count_only_empties_both_collections() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_operation_payload_maps_restore_result_to_dict() -> None:
-    result = OperationResult(
-        operation_id="a" * 32,
-        kind="restore",
-        phase=OperationPhase.COMPLETED,
-        changed_paths=(Path("pages/a.md"), Path("pages/b.md")),
+@pytest.mark.parametrize("expires_at", [None, datetime(2026, 8, 13, 12, tzinfo=UTC)])
+def test_trash_json_reports_public_expiration_without_package_location(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str], expires_at: datetime | None
+) -> None:
+    stub_managed_command(mocker, Path("/draft"))
+    mocker.patch(
+        "draft.paths.resolve_page_operand", autospec=True, return_value=_resolved("pages/a.md")
     )
-    payload = cli._operation_payload(result)  # pyright: ignore[reportPrivateUsage]  # 验证恢复结果到 JSON 载荷：保留 operation_id
-    assert payload == {
-        "operation_id": "a" * 32,
-        "changed_paths": ["pages/a.md", "pages/b.md"],
-    }
-
-
-def test_trash_payload_maps_result_with_deadlines_to_dict() -> None:
-    result = TrashResult(
-        operation_id="b" * 32,
-        phase=OperationPhase.TRASH_RETAINED,
-        package=Path(".draft/trash/outgoing/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-        restore_expires_at=datetime(2026, 8, 13, 12, tzinfo=UTC),
-        purge_eligible_at=datetime(2026, 9, 12, 12, tzinfo=UTC),
-        warnings=(),
+    mocker.patch(
+        "draft.trash.trash_page",
+        autospec=True,
+        return_value=_trash_result(restore_expires_at=expires_at),
     )
-    payload = cli._trash_payload(result)  # pyright: ignore[reportPrivateUsage]  # 验证回收结果到 JSON 载荷：保留 operation_id 与期限
+
+    code, payload = _run_json(["trash", "--root", "/draft", "pages/a.md"], capsys)
+
+    assert code == 0
     assert payload == {
+        "result_type": "trash",
         "operation_id": "b" * 32,
-        "restore_expires_at": "2026-08-13T12:00:00Z",
+        "restore_expires_at": "2026-08-13T12:00:00Z" if expires_at is not None else None,
         "changed_paths": [],
     }
-
-
-def test_trash_payload_maps_none_deadlines_to_null() -> None:
-    result = TrashResult(
-        operation_id="b" * 32,
-        phase=OperationPhase.TRASH_RETAINED,
-        package=Path(".draft/trash/outgoing/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
-    )
-    payload = cli._trash_payload(result)  # pyright: ignore[reportPrivateUsage]  # 验证回收结果无期限时映射为 null，且不暴露内部包路径
-    assert payload["restore_expires_at"] is None
-    assert "package" not in payload
-    assert "phase" not in payload
-
-
-# ---------------------------------------------------------------------------
-# _exit_for_error
-# ---------------------------------------------------------------------------
-
-
-def test_exit_for_error_returns_operation_exit_for_operation_codes() -> None:
-    assert cli._exit_for_error(DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value)) == 3  # pyright: ignore[reportPrivateUsage]  # 验证 operation.* 错误映射到操作退出码
-
-
-def test_exit_for_error_returns_domain_exit_for_other_codes() -> None:
-    assert cli._exit_for_error(DraftError("init.not_empty")) == 2  # pyright: ignore[reportPrivateUsage]  # 验证普通错误映射到域退出码
-    assert cli._exit_for_error(DraftError("path.escape")) == 2  # pyright: ignore[reportPrivateUsage]  # 验证路径错误映射到域退出码
-    assert cli._exit_for_error(DraftError("trash.protected")) == 2  # pyright: ignore[reportPrivateUsage]  # 验证回收错误映射到域退出码
 
 
 # ---------------------------------------------------------------------------
@@ -832,18 +792,10 @@ def test_main_version_returns_zero(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out.strip() == __version__
 
 
-def _stub_root_discovery(mocker: MockerFixture) -> None:
-    mocker.patch(
-        "draft.cli.select_managed_root",
-        autospec=True,
-        return_value=_managed(),
-    )
-
-
 def test_main_check_clean_returns_zero(
     mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _stub_root_discovery(mocker)
+    stub_managed_command(mocker, Path("/draft"))
     check_draft = mocker.patch("draft.checker.check_draft", autospec=True)
     check_draft.return_value = CheckReport(issues=())
     code = cli.main(["check", "--root", "/draft", "--json"])
@@ -863,7 +815,7 @@ def test_main_check_with_errors_returns_one(
             ),
         )
     )
-    _stub_root_discovery(mocker)
+    stub_managed_command(mocker, Path("/draft"))
     check_draft = mocker.patch("draft.checker.check_draft", autospec=True)
     check_draft.return_value = report
     code = cli.main(["check", "--root", "/draft", "--json"])
@@ -876,7 +828,7 @@ def test_main_check_draft_error_returns_domain_exit_code(
     mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _stub_root_discovery(mocker)
+    stub_managed_command(mocker, Path("/draft"))
     check_draft = mocker.patch("draft.checker.check_draft", autospec=True)
     check_draft.side_effect = DraftError("root.missing", Path("/draft"))
     code = cli.main(["check", "--root", "/draft", "--json"])
@@ -934,24 +886,11 @@ def test_notify_parser_requires_subcommand() -> None:
         cli.build_parser().parse_args(["notify", "--root", "/draft"])
 
 
-def test_dispatch_notify_calls_use_case_and_returns_minimal_payload(
-    mocker: MockerFixture,
-) -> None:
-    args = cli.build_parser().parse_args(["notify", "files-changed", "--root", "/draft"])
-    notify = mocker.patch("draft.cli.notify_files_changed", autospec=True)
-    payload, human, exit_code = cli._dispatch(args, root=Path("/draft"))  # pyright: ignore[reportPrivateUsage]  # 验证 notify 分派到用例函数并返回最小载荷
-    notify.assert_called_once_with(Path("/draft"))
-    assert payload == {"result_type": "files_changed_notification"}
-    assert "已通知 Draft 根发生外部文件变化" in human
-    assert exit_code == 0
-
-
 def test_main_notify_does_not_advance_lifecycle(
     mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _stub_root_discovery(mocker)
-    advance = mocker.patch("draft.cli._advance_for_command", autospec=True)
+    advance = stub_managed_command(mocker, Path("/draft"))
     notify = mocker.patch("draft.cli.notify_files_changed", autospec=True)
     code = cli.main(["notify", "files-changed", "--root", "/draft", "--json"])
     assert code == 0
@@ -965,8 +904,7 @@ def test_main_recover_does_not_advance_lifecycle(
     mocker: MockerFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _stub_root_discovery(mocker)
-    advance = mocker.patch("draft.cli._advance_for_command", autospec=True)
+    advance = stub_managed_command(mocker, Path("/draft"))
     recover = mocker.patch(
         "draft.trash_lifecycle.recover_interrupted_operations",
         autospec=True,
@@ -995,8 +933,6 @@ def test_is_expected_link_index_maintenance_error_absorbs_classified_codes() -> 
     )
     for code in codes:
         assert cli.is_expected_link_index_maintenance_error(DraftError(code))
-    # 集合与 _NOTIFICATION_ABSORBED_CODES 同源：单元测试不复制第二份清单。
-    assert frozenset(codes) == cli._NOTIFICATION_ABSORBED_CODES  # pyright: ignore[reportPrivateUsage]
 
 
 def test_is_expected_link_index_maintenance_error_rejects_program_contract_errors() -> None:
