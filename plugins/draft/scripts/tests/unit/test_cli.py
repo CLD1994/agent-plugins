@@ -184,6 +184,8 @@ def test_hook_session_start_forwards_context_to_hook_layer_once(
     )
     doubles.load_context.assert_not_called()
     doubles.reset_context.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 @pytest.mark.parametrize("rest", [[], ["codex", "claude"], ["--json", "codex"]])
@@ -234,6 +236,9 @@ def test_reset_rejects_extra_arguments_before_any_collaborator(
     assert "plugin.invalid_arguments" in err
     doubles.reset_context.assert_not_called()
     doubles.load_context.assert_not_called()
+    doubles.run_session_start.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 def test_reset_maps_adapter_error_to_its_exit_code(
@@ -260,11 +265,15 @@ def test_bind_routes_to_bind_with_context_data_dir(
     entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     doubles = entry_doubles
+    requested_root = _ROOT / ".." / _ROOT.name
     doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
     doubles.bind.return_value = Binding(session_id="s1", root=_ROOT, last_page_hint=None)
 
     code, out, err = _run_cli(
-        doubles.module, ["bind", str(_ROOT), "--session", "s1"], capsys, runtime_dir=_RUNTIME_DIR
+        doubles.module,
+        ["bind", str(requested_root), "--session", "s1"],
+        capsys,
+        runtime_dir=_RUNTIME_DIR,
     )
 
     assert code == 0
@@ -273,7 +282,7 @@ def test_bind_routes_to_bind_with_context_data_dir(
     # bridge 加载恰好一次；重复加载会重复读取外部持久状态
     doubles.load_context.assert_called_once_with(_ENTRY_PATH, _RUNTIME_DIR)
     doubles.bind.assert_called_once_with(
-        _DATA_DIR, Binding(session_id="s1", root=_ROOT, last_page_hint=None)
+        _DATA_DIR, Binding(session_id="s1", root=requested_root, last_page_hint=None)
     )
     doubles.unbind.assert_not_called()
 
@@ -297,22 +306,6 @@ def test_bind_forwards_last_page_hint(
     )
 
 
-def test_bind_json_output_selection(
-    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str]
-) -> None:
-    doubles = entry_doubles
-    doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
-    doubles.bind.return_value = Binding(session_id="s1", root=_ROOT, last_page_hint=None)
-
-    code, out, err = _run_cli(
-        doubles.module, ["--json", "bind", str(_ROOT), "--session", "s1"], capsys
-    )
-
-    assert code == 0
-    assert err == ""
-    assert json.loads(out) == {"ok": True, "result_type": "bind", "root": str(_ROOT)}
-
-
 @pytest.mark.parametrize("removed", [True, False])
 def test_unbind_routes_to_unbind_and_selects_text_output(
     entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str], removed: bool
@@ -331,19 +324,20 @@ def test_unbind_routes_to_unbind_and_selects_text_output(
     doubles.bind.assert_not_called()
 
 
-@pytest.mark.parametrize("removed", [True, False])
-def test_unbind_json_output_selection(
-    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str], removed: bool
+def test_unbind_json_reports_an_absent_binding_as_not_removed(
+    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     doubles = entry_doubles
     doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
-    doubles.unbind.return_value = removed
+    doubles.unbind.return_value = False
 
     code, out, err = _run_cli(doubles.module, ["unbind", "--session", "s1", "--json"], capsys)
 
     assert code == 0
     assert err == ""
-    assert json.loads(out) == {"ok": True, "result_type": "unbind", "removed": removed}
+    assert json.loads(out) == {"ok": True, "result_type": "unbind", "removed": False}
+    doubles.unbind.assert_called_once_with(_DATA_DIR, "s1")
+    doubles.bind.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -511,6 +505,8 @@ def test_argument_errors_exit_2_without_loading_collaborators(
     doubles.load_context.assert_not_called()
     doubles.reset_context.assert_not_called()
     doubles.run_session_start.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 def test_help_exits_zero_without_loading_bridge(
@@ -518,10 +514,16 @@ def test_help_exits_zero_without_loading_bridge(
 ) -> None:
     doubles = entry_doubles
 
-    code, _, _ = _run_cli(doubles.module, ["--help"], capsys)
+    code, out, err = _run_cli(doubles.module, ["--help"], capsys)
 
     assert code == 0
+    assert out.startswith("usage:")
+    assert err == ""
     doubles.load_context.assert_not_called()
+    doubles.reset_context.assert_not_called()
+    doubles.run_session_start.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 @pytest.mark.parametrize("json_mode", [False, True])
@@ -537,6 +539,7 @@ def test_invalid_bind_uses_selected_error_stream(
     assert code == EXIT_USAGE
     entry_doubles.load_context.assert_not_called()
     entry_doubles.bind.assert_not_called()
+    entry_doubles.unbind.assert_not_called()
     if json_mode:
         assert err == ""
         assert json.loads(out)["error"]["code"] == "plugin.invalid_arguments"

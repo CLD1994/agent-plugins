@@ -202,10 +202,37 @@ def test_command_move_calls_move_entries_with_operands(
     assert exit_code == 0
 
 
+def test_move_stops_before_business_operation_if_lifecycle_fails(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = Path("/draft")
+    evidence = root / ".draft/operation.lock"
+    advance = stub_managed_command(mocker, root)
+    advance.side_effect = DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value, evidence)
+    move = mocker.patch("draft.structure.move_entries", autospec=True)
+
+    code, payload = _run_json(["move", "--root", str(root), "pages/a.md", "pages/b.md"], capsys)
+
+    assert code == 3
+    assert payload == {
+        "ok": False,
+        "result_type": "error",
+        "error": {
+            "code": CheckCode.OPERATION_RECOVERY_REQUIRED.value,
+            "severity": "error",
+            "paths": [evidence.as_posix()],
+            "details": [],
+        },
+    }
+    advance.assert_called_once_with(root, now=mocker.ANY)
+    move.assert_not_called()
+
+
 def test_command_promote_calls_promote_page_with_paged_operands(
     mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    argv = ["promote", "--root", "/draft", "pages/a.md", "pages/b.md", "pages/c.md"]
+    operands = ("pages/./a.md", "pages/./b.md", "pages/./c.md")
+    argv = ["promote", "--root", "/draft", *operands]
     stub_managed_command(mocker, Path("/draft"))
     resolve_page_operand = mocker.patch("draft.paths.resolve_page_operand", autospec=True)
     promote_page = mocker.patch("draft.structure.promote_page", autospec=True)
@@ -219,7 +246,10 @@ def test_command_promote_calls_promote_page_with_paged_operands(
     promote_page.assert_called_once_with(
         Path("/draft"), Path("pages/a.md"), [Path("pages/b.md"), Path("pages/c.md")]
     )
-    assert payload["result_type"] == "promote"
+    assert resolve_page_operand.call_args_list == [
+        mocker.call(Path("/draft"), operand) for operand in operands
+    ]
+    assert payload == {"result_type": "promote", "changed_paths": ["pages/a.md", "pages/b.md"]}
     assert exit_code == 0
 
 
@@ -520,8 +550,8 @@ def test_check_filters_union_within_dimension_and_intersection_between_dimension
         issues=(
             _check_issue(CheckCode.PARENT_MISSING, "pages/a/index.md"),
             _check_issue(CheckCode.LINK_MISSING, "pages/ab.md"),
-            _check_issue(CheckCode.PARENT_MISSING, "pages/b/index.md"),
-            _check_issue(CheckCode.PAGE_CAPACITY, "pages/a.md", IssueSeverity.REVIEW),
+            _check_issue(CheckCode.LINK_MISSING, "pages/b/index.md"),
+            _check_issue(CheckCode.PAGE_CAPACITY, "pages/a/oversized.md", IssueSeverity.REVIEW),
             _check_issue(CheckCode.ROOT_MISSING_FILE, None),
         )
     )
@@ -621,11 +651,14 @@ def test_check_root_diagnostic_does_not_match_any_path_prefix() -> None:
     assert result.filtered_total == 0
 
 
-def test_check_default_limit_is_twenty_and_paginates() -> None:
+def test_check_projection_returns_first_twenty_diagnostics_in_input_order() -> None:
     report = CheckReport(
         issues=tuple(_check_issue(CheckCode.PARENT_MISSING, f"pages/p{i}.md") for i in range(25))
     )
     result = project_check(report, offset=0, limit=20, count_only=False)
+    assert tuple(issue.path for issue in result.errors) == tuple(
+        Path(f"pages/p{i}.md") for i in range(20)
+    )
     assert result.returned_count == 20
     assert result.filtered_total == 25
     assert result.has_more is True
@@ -695,8 +728,10 @@ def test_check_rejects_invalid_path_prefix_before_using_checker(
 def test_partial_query_pages_items_and_blockers_with_same_window() -> None:
     from draft.cli_results import collection_payload
 
-    items = [{"page": f"pages/p{i}.md"} for i in range(25)]
-    blockers = [Path(f"pages/broken{i}.md") for i in range(45)]
+    items = [{"page": f"pages/p{i:02}.md"} for i in range(25)]
+    items[20:25] = reversed(items[20:25])
+    blockers = [Path(f"pages/broken{i:02}.md") for i in reversed(range(45))]
+    blockers.insert(0, Path("pages/broken22.md"))
     payload = collection_payload(
         items,
         blocking_paths=blockers,
@@ -710,7 +745,9 @@ def test_partial_query_pages_items_and_blockers_with_same_window() -> None:
     assert payload["total"] == 25
     assert payload["has_more"] is False
     assert payload["next_offset"] is None
-    assert payload["blocking_total"] == len(blockers)
+    assert payload["items"] == [{"page": f"pages/p{i:02}.md"} for i in (24, 23, 22, 21, 20)]
+    assert payload["blocking_total"] == 45
+    assert payload["blocking_paths"] == [f"pages/broken{i:02}.md" for i in range(20, 40)]
     assert payload["blocking_has_more"] is True
     assert payload["blocking_next_offset"] == 40
     assert payload["complete"] is False
@@ -721,13 +758,14 @@ def test_collection_payload_complete_shows_zero_blockers() -> None:
 
     payload = collection_payload(
         [{"page": "pages/a.md"}],
-        blocking_paths=(),
+        blocking_paths=[Path("pages/ignored.md")],
         complete=True,
         offset=0,
         limit=20,
         count_only=False,
     )
     assert payload["complete"] is True
+    assert payload["items"] == [{"page": "pages/a.md"}]
     assert payload["blocking_total"] == 0
     assert payload["blocking_has_more"] is False
     assert payload["blocking_next_offset"] is None
@@ -789,7 +827,9 @@ def test_trash_json_reports_public_expiration_without_package_location(
 def test_main_version_returns_zero(capsys: pytest.CaptureFixture[str]) -> None:
     code = cli.main(["--version"])
     assert code == 0
-    assert capsys.readouterr().out.strip() == __version__
+    output = capsys.readouterr()
+    assert output.out == f"{__version__}\n"
+    assert output.err == ""
 
 
 def test_main_check_clean_returns_zero(
@@ -831,11 +871,11 @@ def test_main_check_draft_error_returns_domain_exit_code(
     stub_managed_command(mocker, Path("/draft"))
     check_draft = mocker.patch("draft.checker.check_draft", autospec=True)
     check_draft.side_effect = DraftError("root.missing", Path("/draft"))
-    code = cli.main(["check", "--root", "/draft", "--json"])
+    code, payload = _run_json(["check", "--root", "/draft"], capsys)
     assert code == 2
-    payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
-    assert payload["error"]["code"] == "root.missing"
+    error = cast("dict[str, object]", payload["error"])
+    assert error["code"] == "root.missing"
 
 
 def test_main_dispatch_draft_error_returns_domain_exit_code(
@@ -844,11 +884,11 @@ def test_main_dispatch_draft_error_returns_domain_exit_code(
 ) -> None:
     initialize = mocker.patch("draft.lifecycle.initialize", autospec=True)
     initialize.side_effect = DraftError("init.not_empty", Path("/draft"))
-    code = cli.main(["init", "/draft", "--json"])
+    code, payload = _run_json(["init", "/draft"], capsys)
     assert code == 2
-    payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
-    assert payload["error"]["code"] == "init.not_empty"
+    error = cast("dict[str, object]", payload["error"])
+    assert error["code"] == "init.not_empty"
 
 
 def test_main_dispatch_os_error_returns_runtime_exit_code(
@@ -857,11 +897,11 @@ def test_main_dispatch_os_error_returns_runtime_exit_code(
 ) -> None:
     initialize = mocker.patch("draft.lifecycle.initialize", autospec=True)
     initialize.side_effect = OSError("disk full")
-    code = cli.main(["init", "/draft", "--json"])
+    code, payload = _run_json(["init", "/draft"], capsys)
     assert code == 4
-    payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
-    assert payload["error"]["code"] == "runtime.os_error"
+    error = cast("dict[str, object]", payload["error"])
+    assert error["code"] == "runtime.os_error"
 
 
 # ---------------------------------------------------------------------------

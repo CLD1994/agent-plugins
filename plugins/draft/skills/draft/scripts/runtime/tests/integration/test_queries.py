@@ -336,10 +336,11 @@ def test_query_count_only_shares_pagination_metadata(
 
     code, normal = run_json(["query", "links", "--root", str(root), "pages/a.md", "--json"], capsys)
     assert code == 0
-    _code, counted = run_json(
+    counted_code, counted = run_json(
         ["query", "links", "--root", str(root), "pages/a.md", "--count-only", "--json"], capsys
     )
 
+    assert counted_code == 0
     assert counted["items"] == []
     assert counted["total"] == normal["total"]
     assert counted["offset"] == normal["offset"]
