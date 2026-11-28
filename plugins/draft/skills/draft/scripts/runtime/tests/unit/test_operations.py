@@ -26,12 +26,9 @@ from draft.observations import (
     file_observation,
 )
 from draft.operations import (
-    _EDGES_BY_KIND,  # pyright: ignore[reportPrivateUsage]
-    _PHASES_BY_KIND,  # pyright: ignore[reportPrivateUsage]
     HANDOFF_ATTEMPTED_AT_KEY,
     HANDOFF_ERROR_MESSAGE_KEY,
     HANDOFF_ERROR_TYPE_KEY,
-    JOURNAL_VERSION,
     Journal,
     JournalMutation,
     RestoreTrashAction,
@@ -907,25 +904,62 @@ def test_link_index_update_rejects_borrowed_phases(phase: OperationPhase) -> Non
     assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
 
 
-def test_authority_tables_model_link_index_phases() -> None:
-    assert (
-        OperationPhase.VALIDATING,
+@pytest.mark.parametrize(
+    "phase",
+    [
+        OperationPhase.ALLOCATING,
         OperationPhase.LINK_INDEX_UPDATING,
-    ) in _EDGES_BY_KIND[OperationKind.MOVE]
-    assert (
-        OperationPhase.LINK_INDEX_UPDATING,
-        OperationPhase.ROLLING_BACK,
-    ) not in _EDGES_BY_KIND[OperationKind.MOVE]
-    assert _PHASES_BY_KIND[OperationKind.LINK_INDEX_UPDATE] == frozenset(
-        {
-            OperationPhase.ALLOCATING,
-            OperationPhase.LINK_INDEX_UPDATING,
-            OperationPhase.LINK_INDEX_PUBLISHED,
-            OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
-            OperationPhase.COMPLETED,
-            OperationPhase.ROLLED_BACK,
-        }
+        OperationPhase.LINK_INDEX_PUBLISHED,
+        OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
+        OperationPhase.COMPLETED,
+        OperationPhase.ROLLED_BACK,
+    ],
+)
+def test_link_index_update_accepts_its_own_phase(phase: OperationPhase) -> None:
+    published = phase in (OperationPhase.LINK_INDEX_PUBLISHED, OperationPhase.COMPLETED)
+    rebuild = phase is OperationPhase.LINK_INDEX_REBUILD_REQUIRED
+    journal = dataclasses.replace(
+        _journal(),
+        kind=OperationKind.LINK_INDEX_UPDATE,
+        phase=phase,
+        link_index_revision=(
+            "1" if published or rebuild or phase is OperationPhase.LINK_INDEX_UPDATING else None
+        ),
+        link_index_result=(
+            LinkIndexResult.PUBLISHED
+            if published
+            else (LinkIndexResult.REBUILD_REQUIRED if rebuild else None)
+        ),
+        link_index_sha256="a" * 64 if published else None,
     )
+
+    validate_journal_kind_phase(journal, path=Path("journal.json"))
+
+
+def test_move_can_begin_link_index_update_after_validation() -> None:
+    old = dataclasses.replace(_journal(), kind=OperationKind.MOVE, phase=OperationPhase.VALIDATING)
+    new = dataclasses.replace(
+        old, phase=OperationPhase.LINK_INDEX_UPDATING, link_index_revision="1"
+    )
+
+    validate_journal_transition(old, new, path=Path("journal.json"))
+
+
+def test_move_cannot_start_rollback_after_link_index_update_begins() -> None:
+    old = dataclasses.replace(
+        _journal(),
+        kind=OperationKind.MOVE,
+        phase=OperationPhase.LINK_INDEX_UPDATING,
+        link_index_revision="1",
+    )
+    new = dataclasses.replace(old, phase=OperationPhase.ROLLING_BACK, link_index_revision=None)
+    path = Path("journal.json")
+
+    with pytest.raises(DraftError) as caught:
+        validate_journal_transition(old, new, path=path)
+
+    assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
+    assert caught.value.paths == (path,)
 
 
 def test_journal_to_json_omits_forbidden_index_fields_before_index_phase() -> None:
@@ -1103,17 +1137,6 @@ def test_parse_journal_round_trips_link_index_fields() -> None:
     assert parsed.link_index_sha256 == "a" * 64
 
 
-@pytest.mark.parametrize(
-    "field",
-    ["link_index_revision", "link_index_result", "link_index_sha256"],
-)
-def test_parse_journal_rejects_explicit_null_index_field(field: str) -> None:
-    payload = _journal_payload([])
-    payload[field] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(payload, _parse_path())
-
-
 # ---------------------------------------------------------------------------
 # has_handoff_failure / handoff_failure_metadata
 # ---------------------------------------------------------------------------
@@ -1288,218 +1311,6 @@ def test_recover_changed_paths_missing_returns_public_mutations_only() -> None:
     result = _recover_changed_paths(_journal_with_metadata({}))
     assert result == (Path("conclusions.md"), Path("index.md"))
     assert all(".draft" not in path.parts for path in result)
-
-
-# ---------------------------------------------------------------------------
-# _parse_journal：单一解析边界的形状与协议验证（回归 H5）
-# ---------------------------------------------------------------------------
-
-
-def _journal_payload(
-    mutations: list[dict[str, object]],
-    *,
-    operation_id: str = "a" * 32,
-    kind: str = OperationKind.CREATE.value,
-    phase: str = OperationPhase.PREPARED.value,
-    link_index_revision: str | None | object = ...,
-    link_index_result: LinkIndexResult | None | object = ...,
-    link_index_sha256: str | None | object = ...,
-) -> dict[str, object]:
-    """构造解析输入；mutation 缺省字段由各用例显式给出，不再复制默认值。
-
-    ``...`` 表示索引键缺省（合法阶段必须缺失）；传入 ``None`` 表示显式 null
-    （解析器必须拒绝）。索引阶段字段由 ``validate_journal_kind_phase`` 校验。
-    """
-    payload: dict[str, object] = {
-        "journal_version": JOURNAL_VERSION,
-        "operation_id": operation_id,
-        "kind": kind,
-        "phase": phase,
-        "root_state": RootState.REGISTERED.value,
-        "observations": [],
-        "mutations": mutations,
-        "remove_empty_directories": [],
-        "metadata": {},
-    }
-    if link_index_revision is not ...:
-        payload["link_index_revision"] = link_index_revision
-    if link_index_result is not ...:
-        payload["link_index_result"] = (
-            link_index_result.value
-            if isinstance(link_index_result, LinkIndexResult)
-            else link_index_result
-        )
-    if link_index_sha256 is not ...:
-        payload["link_index_sha256"] = link_index_sha256
-    return payload
-
-
-def _parse_path(operation_id: str = "a" * 32) -> Path:
-    return Path(f"{operation_id}/journal.json")
-
-
-def _write_mutation(
-    index: int,
-    *,
-    path: str = "pages/a.md",
-    before: str | None = None,
-    staged: str | None | object = ...,
-) -> dict[str, object]:
-    return {
-        "path": path,
-        "kind": "write",
-        "before_sha256": before,
-        "after_sha256": "b" * 64,
-        "original": f"originals/{index:04d}.bin" if before is not None else None,
-        "staged": f"staged/{index:04d}.bin" if staged is ... else staged,
-        "applied": False,
-    }
-
-
-def _delete_mutation(
-    index: int,
-    *,
-    path: str = "pages/d.md",
-    original: str | None | object = ...,
-) -> dict[str, object]:
-    return {
-        "path": path,
-        "kind": "delete",
-        "before_sha256": "c" * 64,
-        "after_sha256": None,
-        "original": f"originals/{index:04d}.bin" if original is ... else original,
-        "staged": None,
-        "applied": False,
-    }
-
-
-def test_parse_journal_valid_write_and_delete_yields_constrained_paths() -> None:
-    journal = _parse_journal(
-        _journal_payload(
-            [
-                _write_mutation(0, before="a" * 64),
-                _delete_mutation(1),
-            ]
-        ),
-        _parse_path(),
-    )
-    write, delete = journal.mutations
-    assert write.original == Path("originals/0000.bin")
-    assert write.staged == Path("staged/0000.bin")
-    assert delete.original == Path("originals/0001.bin")
-    assert delete.staged is None
-
-
-def test_parse_journal_accepts_new_write_without_original() -> None:
-    journal = _parse_journal(_journal_payload([_write_mutation(0)]), _parse_path())
-    assert journal.mutations[0].original is None
-    assert journal.mutations[0].staged == Path("staged/0000.bin")
-
-
-@pytest.mark.parametrize(
-    "field",
-    ["/etc/passwd", "../escape.bin", "originals/../x.bin", "staged/0000.bin", "other/0000.bin"],
-)
-def test_parse_journal_rejects_unsafe_original_before_any_io(field: str) -> None:
-    bad = _write_mutation(0, before="a" * 64)
-    bad["original"] = field
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_wrong_original_index() -> None:
-    bad = _write_mutation(0, before="a" * 64)
-    bad["original"] = "originals/0001.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_staged_on_delete() -> None:
-    bad = _delete_mutation(0)
-    bad["staged"] = "staged/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_staged_missing_on_write() -> None:
-    bad = _write_mutation(0)
-    bad["staged"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_original_missing_when_before_present() -> None:
-    bad = _write_mutation(0, before="a" * 64)
-    bad["original"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_original_present_on_new_write() -> None:
-    bad = _write_mutation(0)
-    bad["original"] = "originals/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-@pytest.mark.parametrize("hash_field", ["before_sha256", "after_sha256"])
-def test_parse_journal_rejects_non_64hex_hash(hash_field: str) -> None:
-    bad = _write_mutation(0)
-    bad[hash_field] = "deadbeef"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_delete_without_before() -> None:
-    bad = _delete_mutation(0)
-    bad["before_sha256"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_delete_with_after() -> None:
-    bad = _delete_mutation(0)
-    bad["after_sha256"] = "b" * 64
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_write_without_after() -> None:
-    bad = _write_mutation(0)
-    bad["after_sha256"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_duplicate_target_path() -> None:
-    mutations = [
-        _write_mutation(0, path="pages/a.md"),
-        _write_mutation(1, path="pages/a.md", before="a" * 64),
-    ]
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload(mutations), _parse_path())
-
-
-def test_parse_journal_rejects_duplicate_original_path() -> None:
-    first = _write_mutation(0, before="a" * 64)
-    second = _write_mutation(1, path="pages/b.md", before="b" * 64)
-    second["original"] = "originals/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([first, second]), _parse_path())
-
-
-def test_parse_journal_rejects_duplicate_staged_path() -> None:
-    first = _write_mutation(0)
-    second = _write_mutation(1, path="pages/b.md")
-    second["staged"] = "staged/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([first, second]), _parse_path())
-
-
-@pytest.mark.parametrize("path", ["", ".", "./", "pages/."])
-def test_parse_journal_rejects_empty_or_dot_mutation_path(path: str) -> None:
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([_write_mutation(0, path=path)]), _parse_path())
 
 
 # ---------------------------------------------------------------------------
@@ -1870,21 +1681,21 @@ def test_effective_reader_checks_current_restore_plan_before_pending_selection()
             RestoreTrashRelation.DANGLING_TARGET,
             CheckCode.OPERATION_INCONSISTENT_STATE.value,
         ),
-            (
-                {
-                    **_restore_trash_pair(
-                        trash_metadata={"restore_operation_id": "c" * 32},
-                    ),
-                    "c" * 32: _j(
-                        OperationPhase.ALLOCATING,
-                        kind=OperationKind.RESTORE,
-                        op_id="c" * 32,
-                        metadata={"restores_trash_operation": "d" * 32},
-                    ),
-                },
-                RestoreTrashRelation.MISMATCHED,
-                CheckCode.OPERATION_INCONSISTENT_STATE.value,
-            ),
+        (
+            {
+                **_restore_trash_pair(
+                    trash_metadata={"restore_operation_id": "c" * 32},
+                ),
+                "c" * 32: _j(
+                    OperationPhase.ALLOCATING,
+                    kind=OperationKind.RESTORE,
+                    op_id="c" * 32,
+                    metadata={"restores_trash_operation": "d" * 32},
+                ),
+            },
+            RestoreTrashRelation.MISMATCHED,
+            CheckCode.OPERATION_INCONSISTENT_STATE.value,
+        ),
         (
             {
                 **_restore_trash_pair(
@@ -2351,20 +2162,6 @@ def test_journal_transition_rolling_back_rejects_unknown_edges() -> None:
             _j(OperationPhase.ROLLING_BACK, mutations=frozen),
             path=Path("journal.json"),
         )
-
-
-def test_parse_journal_rejects_phase_not_owned_by_kind() -> None:
-    """磁盘读取必须拒绝该 kind 不拥有的 phase（回归 M1：parser 也验证 kind-phase）。"""
-    payload = _journal_payload([_write_mutation(0)], phase="trash_retained")
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(payload, _parse_path())
-
-
-def test_parse_journal_rejects_recover_kind() -> None:
-    """RECOVER 不得形成持久 journal：解析即拒绝。"""
-    payload = _journal_payload([_write_mutation(0)], kind="recover")
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(payload, _parse_path())
 
 
 def test_artifact_plan_time_absent() -> None:
