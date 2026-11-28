@@ -559,6 +559,51 @@ def _generated_conclusions_root(draft_factory: DraftFactory) -> Path:
     return root
 
 
+def test_tolerant_graph_keeps_parseable_conclusions_with_a_marker_error(
+    draft_factory: DraftFactory,
+) -> None:
+    from draft.graph import MARKER_PATH, load_graph_tolerant
+
+    root = _generated_conclusions_root(draft_factory)
+    (root / MARKER_PATH).write_text("{incomplete", encoding="utf-8")
+    before = snapshot_tree(root)
+
+    result = load_graph_tolerant(root)
+
+    assert result.marker_state is None
+    assert result.issues
+    issue = result.issues[0]
+    assert (issue.code, issue.severity, issue.path) == (
+        CheckCode.FORMAT_INVALID.value,
+        IssueSeverity.ERROR,
+        MARKER_PATH,
+    )
+    assert Path("conclusions.md") in result.graph.pages
+    assert snapshot_tree(root) == before
+
+
+def test_tolerant_graph_classifies_pages_from_supplied_marker_snapshot(
+    draft_factory: DraftFactory,
+) -> None:
+    from draft.graph import MARKER_PATH, load_graph_tolerant, read_marker_snapshot
+
+    root = _generated_conclusions_root(draft_factory)
+    supplied = read_marker_snapshot(root).state
+    assert supplied.conclusions_state is ConclusionsState.GENERATED
+    (root / MARKER_PATH).write_text(
+        managed_marker_text(conclusions_state=ConclusionsState.NOT_GENERATED),
+        encoding="utf-8",
+    )
+
+    live = load_graph_tolerant(root)
+    captured = load_graph_tolerant(root, marker_state=supplied)
+
+    assert Path("conclusions.md") not in live.graph.pages
+    assert captured.marker_state == supplied
+    assert Path("conclusions.md") in captured.graph.pages
+    assert not any(issue.path == MARKER_PATH for issue in captured.issues)
+
+
 def test_not_generated_unexpected_conclusions_file_is_error(
     draft_factory: DraftFactory,
 ) -> None:
