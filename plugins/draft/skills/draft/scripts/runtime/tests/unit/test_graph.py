@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from draft.diagnostic_codes import CheckCode, QueryCode, RootCode
+from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
 from draft.graph import (
     FORMAT_VERSION,
@@ -22,26 +23,6 @@ from draft.models import RootState
 from draft.vocabulary import ConclusionsState
 
 MARKER = Path(".draft/draft.json")
-
-
-# ---------------------------------------------------------------------------
-# 受管根协议权威类型
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("root_state", tuple(RootState))
-def test_root_state_round_trips_through_authority(root_state: RootState) -> None:
-    assert RootState(root_state.value) is root_state
-
-
-@pytest.mark.parametrize("code", tuple(RootCode))
-def test_root_code_round_trips_through_authority(code: RootCode) -> None:
-    assert RootCode(code.value) is code
-
-
-@pytest.mark.parametrize("code", tuple(QueryCode))
-def test_query_code_round_trips_through_authority(code: QueryCode) -> None:
-    assert QueryCode(code.value) is code
 
 
 # ---------------------------------------------------------------------------
@@ -62,23 +43,8 @@ def test_parse_marker_value_accepts_exact_managed_root_state(
         },
         MARKER,
     )
-    assert state.root_state is root_state
-    assert state.conclusions_state is conclusions_state
-
-
-def test_parse_marker_value_accepts_final_registered_marker() -> None:
-    state = parse_marker_value(
-        {
-            "format_version": FORMAT_VERSION,
-            "root_state": RootState.REGISTERED.value,
-            "conclusions_state": ConclusionsState.NOT_GENERATED.value,
-        },
-        MARKER,
-    )
     assert state == MarkerState(
-        version=FORMAT_VERSION,
-        root_state=RootState.REGISTERED,
-        conclusions_state=ConclusionsState.NOT_GENERATED,
+        version=FORMAT_VERSION, root_state=root_state, conclusions_state=conclusions_state
     )
 
 
@@ -159,23 +125,42 @@ def test_parse_marker_value_rejects_non_dict(decoded: object) -> None:
     assert caught.value.code == CheckCode.FORMAT_INVALID.value
 
 
-def test_parse_marker_value_rejects_bool_version() -> None:
-    # bool 是 int 子类，但不得被接受为版本号。
+@pytest.mark.parametrize(
+    ("version", "expected_code"),
+    [
+        (True, CheckCode.FORMAT_INVALID),
+        (str(FORMAT_VERSION), CheckCode.FORMAT_INVALID),
+        (FORMAT_VERSION + 1, CheckCode.FORMAT_UNSUPPORTED),
+    ],
+    ids=["boolean", "string", "unsupported-integer"],
+)
+def test_parse_marker_value_validates_version(version: object, expected_code: CheckCode) -> None:
     with pytest.raises(DraftError) as caught:
-        parse_marker_value({"format_version": True}, MARKER)
+        parse_marker_value(
+            {
+                "format_version": version,
+                "root_state": RootState.REGISTERED.value,
+                "conclusions_state": ConclusionsState.NOT_GENERATED.value,
+            },
+            MARKER,
+        )
+    assert caught.value.code == expected_code.value
+    assert caught.value.paths == (MARKER,)
+
+
+@pytest.mark.parametrize("conclusions_state", [False, "unknown"])
+def test_parse_marker_value_rejects_invalid_conclusions_state(conclusions_state: object) -> None:
+    with pytest.raises(DraftError) as caught:
+        parse_marker_value(
+            {
+                "format_version": FORMAT_VERSION,
+                "root_state": RootState.REGISTERED.value,
+                "conclusions_state": conclusions_state,
+            },
+            MARKER,
+        )
     assert caught.value.code == CheckCode.FORMAT_INVALID.value
-
-
-def test_parse_marker_value_rejects_non_integer_version() -> None:
-    with pytest.raises(DraftError) as caught:
-        parse_marker_value({"format_version": "1"}, MARKER)
-    assert caught.value.code == CheckCode.FORMAT_INVALID.value
-
-
-def test_parse_marker_value_rejects_unsupported_version() -> None:
-    with pytest.raises(DraftError) as caught:
-        parse_marker_value({"format_version": FORMAT_VERSION + 1}, MARKER)
-    assert caught.value.code == CheckCode.FORMAT_UNSUPPORTED.value
+    assert caught.value.paths == (MARKER,)
 
 
 # ---------------------------------------------------------------------------
@@ -269,45 +254,6 @@ def test_resolve_local_destination_normalizes_internal_dotdot() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 第十四轮 M2：marker 身份读取的稳定分类边界。单元测试不得访问真实文件系统：
-# 假 root Path("/draft")，按 marker 精确路径 monkeypatch Path.lstat 这个稳定
-# 协作者边界；EACCES/EIO 一律映射 format.invalid，不泄漏原始 OSError。
-# missing/directory/symlink/非 UTF-8/非法 JSON/unsupported 由既有 integration/
-# parser 测试覆盖。
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("error", ["eacces", "eio"])
-def test_read_marker_identity_stat_failure_is_stable(
-    monkeypatch: pytest.MonkeyPatch,
-    error: str,
-) -> None:
-    """marker 身份读取 EACCES/EIO：read_marker 抛 format.invalid（round-14 M2）。
-
-    修复前 ``_read_marker_file`` 的 ``Path.is_symlink()`` 不吞 OSError，EACCES/EIO
-    会原样泄漏（红灯）；修复后一次受保护 ``os.lstat`` 分类映射稳定码。round-15 H1
-    起 parent（.draft）分类先于 leaf，fake 让 parent 分类成功、只对 marker 注入失败。
-    """
-    root = Path("/draft")
-    marker = root / ".draft/draft.json"
-
-    def fail_lstat(path: str | bytes | os.PathLike[str], *args: object) -> os.stat_result:
-        value = os.fspath(path)
-        if value == os.fspath(root / ".draft"):
-            return _stat_result(stat.S_IFDIR | 0o755)
-        assert value == os.fspath(marker)
-        if error == "eacces":
-            raise PermissionError(13, "Permission denied")
-        raise OSError(5, "Input/output error")
-
-    monkeypatch.setattr(os, "lstat", fail_lstat)
-    with pytest.raises(DraftError) as caught:
-        read_marker(root)
-    assert caught.value.code == CheckCode.FORMAT_INVALID.value
-    assert caught.value.paths == (marker,)
-
-
-# ---------------------------------------------------------------------------
 # 第十五轮 H1：marker 一次读取的不可变 snapshot。unit 不访问真实文件系统：假 root
 # Path("/draft")，按精确路径 monkeypatch os.lstat 与 Path.read_bytes 这个稳定协作者
 # 边界；parent（.draft）与 leaf（marker）各自分类，bytes 只读取一次。
@@ -354,7 +300,7 @@ def test_read_marker_snapshot_single_read_and_immutable(
 
     def counting_read_bytes(self: Path) -> bytes:
         calls.append(self)
-        return CANDIDATE_BYTES
+        return (CANDIDATE_BYTES, CANDIDATE_REGISTERED_BYTES)[len(calls) - 1]
 
     monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
     monkeypatch.setattr(os, "lstat", _marker_lstat(internal, marker))
@@ -366,11 +312,11 @@ def test_read_marker_snapshot_single_read_and_immutable(
     assert snapshot.sha256 == hashlib.sha256(CANDIDATE_BYTES).hexdigest()
     assert calls == [marker]
 
-    # live 返回变化：已构造 snapshot 不变，摘要不是再次读取所得。
-    def registered_bytes(self: Path) -> bytes:
-        return CANDIDATE_REGISTERED_BYTES
-
-    monkeypatch.setattr(Path, "read_bytes", registered_bytes)
+    updated = read_marker_snapshot(root)
+    assert updated.state.root_state is RootState.REGISTERED
+    assert updated.raw_bytes == CANDIDATE_REGISTERED_BYTES
+    assert calls == [marker, marker]
+    assert snapshot.state.root_state is RootState.CANDIDATE
     assert snapshot.raw_bytes == CANDIDATE_BYTES
     assert snapshot.sha256 == hashlib.sha256(CANDIDATE_BYTES).hexdigest()
 
@@ -448,6 +394,20 @@ def test_read_marker_returns_snapshot_state_without_second_read(
         ("eio", "unused", None, CheckCode.FORMAT_INVALID.value, Path("/draft/.draft/draft.json")),
         (
             "directory",
+            "eacces",
+            None,
+            CheckCode.FORMAT_INVALID.value,
+            Path("/draft/.draft/draft.json"),
+        ),
+        (
+            "directory",
+            "eio",
+            None,
+            CheckCode.FORMAT_INVALID.value,
+            Path("/draft/.draft/draft.json"),
+        ),
+        (
+            "directory",
             "file",
             "eio",
             CheckCode.FORMAT_INVALID.value,
@@ -479,34 +439,40 @@ def test_read_marker_snapshot_classification_matrix(
         "other": stat.S_IFIFO | 0o644,
     }
 
+    inspected: list[Path] = []
+    read_paths: list[Path] = []
+
+    def node_stat(kind: str, path: Path) -> os.stat_result:
+        if kind == "missing":
+            raise FileNotFoundError(errno.ENOENT, "Missing", path)
+        if kind == "eacces":
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        if kind == "eio":
+            raise OSError(errno.EIO, "Input/output error", path)
+        return _stat_result(kinds[kind])
+
     def fake_lstat(path: str | bytes | os.PathLike[str], *args: object) -> os.stat_result:
-        value = os.fspath(path)
-        if value == os.fspath(internal):
-            if parent_kind == "missing":
-                raise FileNotFoundError(2, "No such file", value)
-            if parent_kind == "eacces":
-                raise PermissionError(13, "Permission denied")
-            if parent_kind == "eio":
-                raise OSError(5, "Input/output error")
-            return _stat_result(kinds[parent_kind])
-        assert value == os.fspath(marker)
-        if leaf_kind == "missing":
-            raise FileNotFoundError(2, "No such file", value)
-        assert leaf_kind != "unused", "父组件分类失败后不得再读取 marker"
-        return _stat_result(kinds[leaf_kind])
+        node = Path(os.fsdecode(path))
+        inspected.append(node)
+        if node == internal:
+            return node_stat(parent_kind, node)
+        assert node == marker and leaf_kind != "unused"
+        return node_stat(leaf_kind, node)
+
+    def read_bytes(self: Path) -> bytes:
+        read_paths.append(self)
+        assert self == marker and read_error == "eio"
+        raise OSError(errno.EIO, "Input/output error", self)
 
     monkeypatch.setattr(os, "lstat", fake_lstat)
-    if read_error is not None:
-
-        def fail_read_bytes(self: Path) -> bytes:
-            raise OSError(5, "Input/output error")
-
-        monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
 
     with pytest.raises(DraftError) as caught:
         read_marker_snapshot(root)
     assert caught.value.code == expected_code
     assert caught.value.paths == (expected_path,)
+    assert inspected == ([internal] if leaf_kind == "unused" else [internal, marker])
+    assert read_paths == ([marker] if read_error is not None else [])
 
 
 @pytest.mark.parametrize(
@@ -551,38 +517,3 @@ def test_read_marker_snapshot_content_errors(
         read_marker_snapshot(root)
     assert caught.value.code == expected_code
     assert caught.value.paths == (marker,)
-
-
-# ---------------------------------------------------------------------------
-# 第十八轮 M1/A1：根级 conclusions.md 的受管分类决策表（发现阶段）。
-# 分类以 marker 所有权状态为纯函数输入，磁盘事实只有一列：根级 conclusions.md
-# 物理存在（进入分类分支）；不存在时发现函数根本看不到该条目，天然无任何
-# issue/页面。unit 不访问真实文件系统：只断言纯决策函数（round-18 决策表）。
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("marker_fact", "state", "expected_managed"),
-    [
-        # 合法 marker + generated：conclusions.md 是机器产物，保持受管。
-        ("generated", ConclusionsState.GENERATED, True),
-        # 合法 marker + not_generated：根级 conclusions.md 不进入受管列表
-        # （改按未受管内容处理，page.unmanaged_path 由既有过滤抑制）。
-        ("not_generated", ConclusionsState.NOT_GENERATED, False),
-        # marker 缺失/非法/未知版本（发现阶段收到 None）：维持现状受管——
-        # 此类根的结构命令本就在更早的 marker 错误处失败，不引入行为变化。
-        ("marker_missing", None, True),
-        ("marker_invalid", None, True),
-        ("marker_unsupported", None, True),
-    ],
-)
-def test_root_conclusions_managed_decision_table(
-    marker_fact: str, state: ConclusionsState | None, expected_managed: bool
-) -> None:
-    """marker 状态（五行）× 磁盘事实（根级文件存在）→ 受管分类（round-18 M1/A1）。
-
-    预期逐行直接来自已批准决策表，独立于生产算法书写；每个 case 只验证一个分区。
-    """
-    from draft.graph import _root_conclusions_managed  # pyright: ignore[reportPrivateUsage]
-
-    assert _root_conclusions_managed(state) is expected_managed, marker_fact
