@@ -42,20 +42,27 @@ def _assert_single_line(rendered: str) -> None:
     assert rendered.splitlines() == [rendered]
 
 
-def _assert_valid_render(case: RenderCase) -> str:
-    issue = case.issue
+_SEVERITY_LABELS = {
+    IssueSeverity.ERROR: "错误",
+    IssueSeverity.WARNING: "警告",
+    IssueSeverity.INFO: "信息",
+    IssueSeverity.REVIEW: "提醒",
+}
+
+
+def _rendered_message(issue: CheckIssue) -> str:
     rendered = render_issue(issue)
     _assert_single_line(rendered)
-    assert issue.code not in rendered
-    if issue.path is None:
-        assert "<ROOT>" in rendered
-    else:
-        assert _escaped_fact(issue.path.as_posix()) in rendered
-    if issue.line is not None and issue.line > 0:
-        assert str(issue.line) in rendered
-    for index in case.visible_detail_indexes:
-        assert _escaped_fact(issue.details[index]) in rendered
-    return rendered
+    location = "<ROOT>" if issue.path is None else _escaped_fact(issue.path.as_posix())
+    if issue.path is not None and issue.line is not None and issue.line > 0:
+        location = f"{location}:{issue.line}"
+    prefix = f"{location}: {_SEVERITY_LABELS[issue.severity]}："
+    assert rendered.startswith(prefix)
+    message = rendered.removeprefix(prefix)
+    assert message
+    assert issue.code not in message
+    return message
+
 
 
 def test_catalog_covers_every_typed_check_code() -> None:
@@ -277,7 +284,7 @@ VALID_RENDER_CASES = [
             IssueSeverity.ERROR,
             Path("pages/a.md"),
             2,
-            ("unknown_key", "产出"),
+            (FrontmatterReason.UNKNOWN_KEY.value, "产出"),
         ),
     ),
     RenderCase(
@@ -724,37 +731,33 @@ def test_valid_render_cases_cover_every_published_code() -> None:
     ids=lambda case: case.issue.code,
 )
 def test_each_catalog_case_renders_valid_single_line(case: RenderCase) -> None:
-    _assert_valid_render(case)
+    message = _rendered_message(case.issue)
+    for index in case.visible_detail_indexes:
+        assert _escaped_fact(case.issue.details[index]) in message
 
 
-VARIANT_CODES: tuple[CheckCode, ...] = (
-    CheckCode.ROOT_MISSING_FILE,
-    CheckCode.PAGE_INVALID_STATUS,
-    CheckCode.PAGE_INVALID_RELATION,
-    CheckCode.PAGE_PARSE_ERROR,
-    CheckCode.LINK_MISSING,
-    CheckCode.LINK_ESCAPE,
-    CheckCode.REPLACEMENT_STATUS_MISMATCH,
-)
-
-VARIANT_GROUPS = [
-    pytest.param(
-        tuple(case.issue for case in VALID_RENDER_CASES if case.issue.code == code.value),
-        id=code.value,
-    )
-    for code in VARIANT_CODES
-]
+# 所有分支检查的是正文语义，不让不同路径、行号或操作数替代分支的区分。
+_VARIANT_MESSAGES: dict[CheckCode, tuple[str, ...]] = {
+    CheckCode.ROOT_MISSING_FILE: ("缺少 index.md", "缺少 pages 目录"),
+    CheckCode.PAGE_INVALID_STATUS: ("单一反引号", "说明为空", "前缀无效"),
+    CheckCode.PAGE_INVALID_RELATION: ("非图片链接", "额外内容"),
+    CheckCode.PAGE_PARSE_ERROR: ("懒惰延续", "在源码中定位", "行映射", "链接缺少", "图片缺少"),
+    CheckCode.LINK_MISSING: ("链接目标不存在", "解析到"),
+    CheckCode.LINK_ESCAPE: ("链接越出草稿根", "受管理路径是越界符号链接"),
+    CheckCode.REPLACEMENT_STATUS_MISMATCH: ("被取代关系要求", "已取代状态要求"),
+}
 
 
-@pytest.mark.parametrize("issues", VARIANT_GROUPS)
-def test_registered_variants_choose_distinct_messages(
-    issues: tuple[CheckIssue, ...],
-) -> None:
-    rendered = [render_issue(issue) for issue in issues]
-    for text, issue in zip(rendered, issues, strict=True):
-        _assert_single_line(text)
-        assert issue.code not in text
-    assert len(set(rendered)) == len(rendered)
+@pytest.mark.parametrize("code", tuple(_VARIANT_MESSAGES), ids=lambda code: code.value)
+def test_registered_variants_choose_distinct_messages(code: CheckCode) -> None:
+    issues = [case.issue for case in VALID_RENDER_CASES if case.issue.code == code.value]
+    for index, (issue, expected_fact) in enumerate(
+        zip(issues, _VARIANT_MESSAGES[code], strict=True)
+    ):
+        message = _rendered_message(issue)
+        assert expected_fact in message
+        if code is CheckCode.ROOT_MISSING_FILE and index == 0:
+            assert "目录" not in message
 
 
 def test_unknown_issue_fallback_is_one_line_and_lossless() -> None:
@@ -839,9 +842,7 @@ def test_complex_issue_explicitly_points_to_json() -> None:
 def test_path_with_control_character_stays_one_line() -> None:
     path = "bad\nname.md"
     issue = CheckIssue(CheckCode.LINK_MISSING.value, IssueSeverity.ERROR, Path(path), 5, ("x", "x"))
-    rendered = render_issue(issue)
-    _assert_single_line(rendered)
-    assert _escaped_fact(path) in rendered
+    assert "x" in _rendered_message(issue)
 
 
 def test_code_with_control_character_stays_one_line() -> None:
@@ -895,7 +896,6 @@ def test_frontmatter_diagnostic_projects_authenticated_reason_and_unknown_key_me
     assert payload["severity"] == "error"
     assert payload["path"] == "pages/a.md"
     assert payload["line"] == 3
-    assert payload["details"] == {"reason": "unknown_key"}
     assert "产出" in str(payload["message"])
     assert payload["details"] == {"reason": FrontmatterReason.UNKNOWN_KEY.value}
 
@@ -916,6 +916,83 @@ def test_frontmatter_unknown_key_without_authenticated_name_keeps_public_reason(
     assert "诊断事实无效" not in rendered
     assert payload["details"] == {"reason": FrontmatterReason.UNKNOWN_KEY.value}
     assert "[extra]" not in str(payload["message"])
+
+
+def test_frontmatter_invalid_reason_hides_the_unverified_raw_detail() -> None:
+    path = Path("pages/a.md")
+    code = CheckCode.PAGE_FRONTMATTER_INVALID.value
+    raw_value = "unverified_header_operand"
+    issue = CheckIssue(code, IssueSeverity.ERROR, path, 3, ("bad_reason", raw_value))
+
+    rendered = render_issue(issue)
+    payload = issue_payload(issue)
+
+    assert isinstance(payload["message"], str) and payload["message"]
+    assert rendered.startswith(f"{path.as_posix()}:3: ")
+    assert code in rendered
+    assert raw_value not in rendered
+    assert "bad_reason" not in rendered
+    assert payload.keys() == {"code", "severity", "path", "line", "message"}
+    assert payload["code"] == code
+    assert payload["severity"] == IssueSeverity.ERROR.value
+    assert payload["path"] == path.as_posix()
+    assert payload["line"] == 3
+    assert raw_value not in payload["message"]
+    assert "bad_reason" not in payload["message"]
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        (CheckCode.PAGE_FRONTMATTER_INVALID, FrontmatterReason.MISSING.value),
+        (CheckCode.PAGE_STATUS_INVALID, PageStatusReason.MISSING.value),
+        (CheckCode.PAGE_NOTE_INVALID, PageNoteReason.MULTILINE.value),
+        (CheckCode.PAGE_PARENT_INVALID, PageParentReason.MISSING.value),
+        (CheckCode.RELATION_DECLARATION_INVALID, RelationDeclarationReason.MEMBER_SHAPE.value),
+    ],
+)
+def test_page_header_valid_reason_with_an_extra_operand_is_rejected(
+    code: CheckCode, reason: str
+) -> None:
+    raw_operand = "unverified_header_operand"
+    issue = CheckIssue(
+        code.value, IssueSeverity.ERROR, Path("pages/a.md"), None, (reason, raw_operand)
+    )
+
+    rendered = render_issue(issue)
+    payload = issue_payload(issue)
+
+    assert code.value in rendered
+    assert raw_operand not in rendered
+    assert payload.keys() == {"code", "severity", "path", "message"}
+    assert payload["code"] == code.value
+    assert payload["severity"] == IssueSeverity.ERROR.value
+    assert payload["path"] == "pages/a.md"
+    assert isinstance(payload["message"], str) and payload["message"]
+    assert raw_operand not in payload["message"]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [reason.value for reason in FrontmatterReason if reason is not FrontmatterReason.UNKNOWN_KEY],
+)
+def test_frontmatter_diagnostic_projects_every_other_registered_reason(reason: str) -> None:
+    issue = CheckIssue(
+        CheckCode.PAGE_FRONTMATTER_INVALID.value,
+        IssueSeverity.ERROR,
+        Path("pages/a.md"),
+        None,
+        (reason,),
+    )
+
+    payload = issue_payload(issue)
+
+    assert payload["code"] == CheckCode.PAGE_FRONTMATTER_INVALID.value
+    assert payload["severity"] == IssueSeverity.ERROR.value
+    assert payload["path"] == "pages/a.md"
+    assert "line" not in payload
+    assert payload["details"] == {"reason": reason}
+    assert payload["message"]
 
 
 @pytest.mark.parametrize("reason", [reason.value for reason in PageStatusReason])

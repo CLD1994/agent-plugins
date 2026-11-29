@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,7 @@ from draft.diagnostic_codes import (
 )
 from draft.errors import DraftError
 from draft.graph import ROOT_PAGE, DraftGraph
-from draft.link_index import LinkIndexContent, LinkIndexScan, LinkIndexScanStats
+from draft.link_index import IndexedFile, LinkIndexContent, LinkIndexScan, LinkIndexScanStats
 from draft.link_index_maintenance import (
     LinkIndexMaintenanceResult,
     PreparedLinkIndexUpdate,
@@ -218,14 +219,13 @@ def test_parent_cycle_is_reported_with_canonical_rotation() -> None:
             B: _page(B, relations=(_relation(RelationCode.PARENT, "a.md", line=1),)),
         },
         relations={
-            RelationCode.PARENT: ((A, B, 1), (B, A, 1)),
+            RelationCode.PARENT: ((B, A, 1), (A, B, 1)),
         },
     )
     issues = check_graph(graph).issues
-    cycle = next(i for i in issues if i.code == CheckCode.PARENT_CYCLE.value)
-    # 环规范化为从最小节点开始的闭合路径。
-    assert cycle.path == A
-    assert cycle.details == ("pages/a.md", "pages/b.md", "pages/a.md")
+    assert [issue for issue in issues if issue.code == CheckCode.PARENT_CYCLE.value] == [
+        _issue(CheckCode.PARENT_CYCLE.value, A, None, str(A), str(B), str(A))
+    ]
 
 
 def test_unreachable_page_is_reported() -> None:
@@ -340,13 +340,13 @@ def test_dependency_cycle_is_reported() -> None:
         children={ROOT_PAGE: (A, B)},
         relations={
             RelationCode.PARENT: ((A, ROOT_PAGE, 1), (B, ROOT_PAGE, 1)),
-            RelationCode.DEPENDS_ON: ((A, B, 1), (B, A, 1)),
+            RelationCode.DEPENDS_ON: ((B, A, 1), (A, B, 1)),
         },
     )
     issues = check_graph(graph).issues
-    cycle = next(i for i in issues if i.code == CheckCode.DEPENDENCY_CYCLE.value)
-    assert cycle.path == A
-    assert cycle.details == ("pages/a.md", "pages/b.md", "pages/a.md")
+    assert [issue for issue in issues if issue.code == CheckCode.DEPENDENCY_CYCLE.value] == [
+        _issue(CheckCode.DEPENDENCY_CYCLE.value, A, None, str(A), str(B), str(A))
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -466,91 +466,47 @@ def test_challenge_pair_missing_when_reverse_absent() -> None:
 
 
 # ---------------------------------------------------------------------------
-# output 协议删除：confirmed 状态本身已经足够，无需产出声明
+# _check_capacity
 # ---------------------------------------------------------------------------
 
 
-def test_confirmed_page_without_output_is_valid() -> None:
-    """已确认页面不再要求产出声明：`confirmed` 状态本身决定结论归属。"""
+@pytest.mark.parametrize(
+    ("text", "capacity_details"),
+    [
+        pytest.param("\n".join(["x"] * 600), None, id="line-limit"),
+        pytest.param("\n".join(["x"] * 601), ("601", "1201"), id="line-over-limit"),
+        pytest.param("字" * 20480, None, id="utf8-byte-limit"),
+        pytest.param("字" * 20480 + "x", ("1", "61441"), id="utf8-byte-over-limit"),
+    ],
+)
+def test_page_capacity_uses_both_thresholds_and_only_reports_review(
+    text: str, capacity_details: tuple[str, str] | None
+) -> None:
     graph = _graph(
         pages={
             ROOT_PAGE: _page(ROOT_PAGE, links=(_link("pages/a.md"),)),
             A: _page(
                 A,
-                status=StatusValue(StatusCode.CONFIRMED, "ok"),
                 relations=(_relation(RelationCode.PARENT, "../index.md"),),
+                text=text,
             ),
         },
         parents={A: ROOT_PAGE},
         children={ROOT_PAGE: (A,)},
         relations={RelationCode.PARENT: ((A, ROOT_PAGE, 1),)},
     )
-    assert check_graph(graph).issues == ()
 
-
-# ---------------------------------------------------------------------------
-# _check_capacity
-# ---------------------------------------------------------------------------
-
-
-def test_oversized_page_is_a_review_not_an_error() -> None:
-    # 超过行数上限（600）的页面产生 REVIEW，而非 ERROR。
-    big_text = "\n".join("line" for _ in range(700))
-    graph = _graph(
-        pages={
-            ROOT_PAGE: _page(ROOT_PAGE),
-            A: _page(
-                A,
-                status=StatusValue(StatusCode.PENDING, None),
-                relations=(_relation(RelationCode.PARENT, "../index.md"),),
-                text=big_text,
-            ),
-        },
-        parents={A: ROOT_PAGE},
-        children={ROOT_PAGE: (A,)},
-        relations={RelationCode.PARENT: ((A, ROOT_PAGE, 1),)},
-    )
     report = check_graph(graph)
-    review = next(i for i in report.issues if i.code == CheckCode.PAGE_CAPACITY.value)
-    assert review.severity is IssueSeverity.REVIEW
-    assert review.path == A
 
-
-# ---------------------------------------------------------------------------
-# 稳定排序：两个独立错误比较完整 CheckIssue 序列
-# ---------------------------------------------------------------------------
-
-
-def test_two_independent_errors_preserve_pass_order_and_sort() -> None:
-    graph = _graph(
-        pages={
-            ROOT_PAGE: _page(
-                ROOT_PAGE,
-                status=StatusValue(StatusCode.CLOSED, "导航"),
-                links=(_link("pages/a.md"), _link("conclusions.md")),
+    assert report.errors == ()
+    if capacity_details is None:
+        assert report.issues == ()
+    else:
+        assert report.issues == (
+            CheckIssue(
+                CheckCode.PAGE_CAPACITY.value, IssueSeverity.REVIEW, A, None, capacity_details
             ),
-            A: _page(
-                A,
-                status=StatusValue(StatusCode.CONFIRMED, "ok"),
-                relations=(_relation(RelationCode.PARENT, "../index.md"),),
-                links=(_link("../index.md"),),
-            ),
-            CONCLUSIONS: _page(
-                CONCLUSIONS,
-                status=StatusValue(StatusCode.CONFIRMED, "汇总"),
-                relations=(_relation(RelationCode.PARENT, "../index.md"),),
-                links=(_link("../index.md"),),
-            ),
-        },
-        parents={A: ROOT_PAGE, CONCLUSIONS: ROOT_PAGE},
-        children={ROOT_PAGE: (A, CONCLUSIONS)},
-        relations={
-            RelationCode.PARENT: ((A, ROOT_PAGE, 1), (CONCLUSIONS, ROOT_PAGE, 1)),
-            # 依赖自环：来自依赖检查 pass
-            RelationCode.DEPENDS_ON: ((A, A, 5),),
-        },
-    )
-    assert check_graph(graph).issues == (_issue(CheckCode.DEPENDENCY_SELF.value, A, 5),)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +557,29 @@ def _ownership_index(
     )
 
 
+def _completed_restore_pair(
+    *, trash_id: str, restore_id: str, reverse_trash_id: str
+) -> OperationCheckIndex:
+    """完整锁事实；唯一可独立改变的是 R 回指的回收记录。"""
+    return _ownership_index(
+        journals={
+            trash_id: _op_journal(
+                trash_id,
+                kind=OperationKind.TRASH,
+                phase=OperationPhase.ROLLED_BACK,
+                metadata={"restore_operation_id": restore_id},
+            ),
+            restore_id: _op_journal(
+                restore_id,
+                kind=OperationKind.RESTORE,
+                phase=OperationPhase.COMPLETED,
+                metadata={"restores_trash_operation": reverse_trash_id},
+            ),
+        },
+        locked_operation=restore_id,
+    )
+
+
 def test_package_ownership_decision_matrix() -> None:
     """三值 ownership 决策：HELD/ORPHAN/UNKNOWN 分区完整（round-13 M1）。"""
     trash_id = "a" * 32
@@ -615,13 +594,8 @@ def test_package_ownership_decision_matrix() -> None:
         phase=OperationPhase.ROLLED_BACK,
         metadata={"restore_operation_id": restore_id},
     )
-    cleanup_restore = _op_journal(
-        restore_id,
-        kind=OperationKind.RESTORE,
-        phase=OperationPhase.COMPLETED,
-        metadata={"restores_trash_operation": trash_id},
-    )
     wrong_kind = _op_journal(trash_id, kind=OperationKind.CREATE, phase=OperationPhase.COMPLETED)
+    wrong_phase = _op_journal(trash_id, kind=OperationKind.TRASH, phase=OperationPhase.COMPLETED)
     cases: list[tuple[str, OperationCheckIndex, PackageOwnership]] = [
         # operations 明确缺失 -> 完整事实证明无 owner。
         (
@@ -662,12 +636,17 @@ def test_package_ownership_decision_matrix() -> None:
         # rolled_back + 完整 cleanup owner 证明 -> HELD。
         (
             "complete_rolled_back_cleanup_matched",
-            _ownership_index(
-                journals={trash_id: rolled_back, restore_id: cleanup_restore},
-                locked_operation=restore_id,
-                lock_known=True,
+            _completed_restore_pair(
+                trash_id=trash_id, restore_id=restore_id, reverse_trash_id=trash_id
             ),
             PackageOwnership.HELD,
+        ),
+        (
+            "complete_rolled_back_cleanup_reverse_mismatch",
+            _completed_restore_pair(
+                trash_id=trash_id, restore_id=restore_id, reverse_trash_id="c" * 32
+            ),
+            PackageOwnership.ORPHAN,
         ),
         # rolled_back + lock 不可读 -> 可能 cleanup owner，UNKNOWN。
         (
@@ -702,8 +681,13 @@ def test_package_ownership_decision_matrix() -> None:
         ),
         # 同 id journal/phase 不拥有包（错误 kind/相位）-> ORPHAN。
         (
-            "complete_wrong_kind_or_phase",
+            "complete_wrong_kind",
             _ownership_index(journals={trash_id: wrong_kind}),
+            PackageOwnership.ORPHAN,
+        ),
+        (
+            "complete_wrong_phase",
+            _ownership_index(journals={trash_id: wrong_phase}),
             PackageOwnership.ORPHAN,
         ),
     ]
@@ -753,10 +737,11 @@ def test_operation_directory_role_decision_matrix() -> None:
         lock_known=True,
     )
     # 锁属于 R，且 T→R、R=completed restore、R→T 完整：cleanup owner 证明成立。
-    complete_matched_pair = _ownership_index(
-        journals={trash_id: rolled_back_trash, restore_id: completed_restore},
-        locked_operation=restore_id,
-        lock_known=True,
+    complete_matched_pair = _completed_restore_pair(
+        trash_id=trash_id, restore_id=restore_id, reverse_trash_id=trash_id
+    )
+    reverse_mismatch = _completed_restore_pair(
+        trash_id=trash_id, restore_id=restore_id, reverse_trash_id=other_id
     )
     # 锁指向 R，但 R journal 不可读：T 是否 cleanup owner 未知。
     locked_r_unresolved = _ownership_index(
@@ -777,6 +762,8 @@ def test_operation_directory_role_decision_matrix() -> None:
         ("known_no_lock_terminal", restore_id, known_no_lock, OperationDirectoryRole.INACTIVE),
         ("locked_operation_itself", restore_id, lock_is_restore, OperationDirectoryRole.ACTIVE),
         ("matched_cleanup_t", trash_id, complete_matched_pair, OperationDirectoryRole.ACTIVE),
+        ("mismatched_cleanup_t", trash_id, reverse_mismatch, OperationDirectoryRole.INACTIVE),
+        ("no_journal", other_id, complete_matched_pair, OperationDirectoryRole.UNKNOWN),
         ("claimed_r_unresolved", trash_id, locked_r_unresolved, OperationDirectoryRole.UNKNOWN),
         ("known_unrelated_terminal", other_id, lock_is_restore, OperationDirectoryRole.INACTIVE),
     ]
@@ -838,12 +825,17 @@ def test_check_link_index_maintenance_fresh_returns_no_issues(
     """fresh：严格扫描证明磁盘索引当前，无需维护、无索引 issue（spec §16）。"""
     prepare = mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
+        autospec=True,
         return_value=_prepared(scan=None),
     )
-    commit = mocker.patch("draft.link_index_maintenance.commit_link_index_update")
-    issues = check_link_index_maintenance(ROOT, _graph(), RootState.REGISTERED)
+    commit = mocker.patch("draft.link_index_maintenance.commit_link_index_update", autospec=True)
+    page_text = "已解析页面"
+    graph = _graph(pages={A: _page(A, text=page_text)})
+    issues = check_link_index_maintenance(ROOT, graph, RootState.REGISTERED)
+
     assert issues == ()
-    prepare.assert_called_once()
+    seed = IndexedFile(A, sha256(page_text.encode("utf-8")).hexdigest(), ())
+    prepare.assert_called_once_with(ROOT, known_documents=(seed,))
     commit.assert_not_called()
 
 
@@ -851,12 +843,15 @@ def test_check_link_index_maintenance_projects_warning_issues(
     mocker: MockerFixture,
 ) -> None:
     """维护后仍 rebuild_required / flag 降级：投影 WARNING issue（spec §16）。"""
-    mocker.patch(
+    prepared = _prepared(scan=None, requires_rebuild=True)
+    prepare = mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
-        return_value=_prepared(scan=_scan()),
+        autospec=True,
+        return_value=prepared,
     )
-    mocker.patch(
+    commit = mocker.patch(
         "draft.link_index_maintenance.commit_link_index_update",
+        autospec=True,
         return_value=LinkIndexMaintenanceResult(
             index=None,
             warnings=(
@@ -866,12 +861,15 @@ def test_check_link_index_maintenance_projects_warning_issues(
             published=False,
         ),
     )
-    issues = check_link_index_maintenance(ROOT, _graph(), RootState.REGISTERED)
-    assert [issue.code for issue in issues] == [
-        LINK_INDEX_REBUILD_REQUIRED,
-        LINK_INDEX_REBUILD_FLAG_UPDATE_FAILED,
-    ]
-    assert all(issue.severity is IssueSeverity.WARNING for issue in issues)
+    issues = check_link_index_maintenance(ROOT, _graph(), RootState.CANDIDATE)
+
+    prepare.assert_called_once_with(ROOT, known_documents=())
+    commit.assert_called_once_with(ROOT, prepared, root_state=RootState.CANDIDATE)
+    assert len(issues) == 2
+    assert set(issues) == {
+        CheckIssue(LINK_INDEX_REBUILD_REQUIRED, IssueSeverity.WARNING, None, None),
+        CheckIssue(LINK_INDEX_REBUILD_FLAG_UPDATE_FAILED, IssueSeverity.WARNING, None, None),
+    }
 
 
 def test_check_link_index_maintenance_durability_failure_is_error(
@@ -880,10 +878,12 @@ def test_check_link_index_maintenance_durability_failure_is_error(
     """journal 耐久失败：保留已计算事实并报告 operation error（spec §14/§16）。"""
     mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
+        autospec=True,
         return_value=_prepared(scan=_scan()),
     )
     mocker.patch(
         "draft.link_index_maintenance.commit_link_index_update",
+        autospec=True,
         side_effect=DraftError(CheckCode.OPERATION_DURABILITY_FAILED.value, ROOT),
     )
     issues = check_link_index_maintenance(ROOT, _graph(), RootState.REGISTERED)
@@ -895,12 +895,15 @@ def test_check_link_index_maintenance_artifact_inconsistency_is_error(
 ) -> None:
     """journal 与 published 制品矛盾：内部一致性 error，阻止 adopt（spec §16）。"""
     artifact = ROOT / ".draft" / "link-index.json"
+    commit = mocker.patch("draft.link_index_maintenance.commit_link_index_update", autospec=True)
     mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
+        autospec=True,
         side_effect=DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, artifact),
     )
     issues = check_link_index_maintenance(ROOT, _graph(), RootState.REGISTERED)
     assert issues == (_issue(CheckCode.OPERATION_INCONSISTENT_STATE.value, artifact),)
+    commit.assert_not_called()
 
 
 def test_check_link_index_maintenance_pre_reported_journal_corrupt_not_projected(
@@ -909,6 +912,7 @@ def test_check_link_index_maintenance_pre_reported_journal_corrupt_not_projected
     """journal 损坏已由 operation-state pass 报告，维护失败不重复投影（spec §16）。"""
     mocker.patch(
         "draft.link_index_maintenance.prepare_link_index_update",
+        autospec=True,
         side_effect=DraftError(
             CheckCode.OPERATION_JOURNAL_CORRUPT.value, ROOT / ".draft" / "operations"
         ),

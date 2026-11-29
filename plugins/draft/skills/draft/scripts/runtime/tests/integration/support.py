@@ -1,12 +1,17 @@
 import errno
 import json
+import os
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol
 
+import pytest
+
 from draft.models import OperationKind, RootState
 from draft.operations import JOURNAL_VERSION, DurabilityStep
+from draft.trash import restore_retained_trash
 from draft.vocabulary import ConclusionsState
 
 
@@ -142,3 +147,58 @@ def snapshot_tree(root: Path) -> dict[str, bytes]:
         for path in sorted(root.rglob("*"))
         if path.is_file()
     }
+
+
+
+def interrupt_restore_after_cleanup_evidence(
+    root: Path, trash_id: str, *, now: datetime, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """中断真实恢复：已耐久发布清理证据，但未改动任何包载荷。"""
+    package = root / ".draft/trash/outgoing" / trash_id
+    journal = root / ".draft/operations" / trash_id / "journal.json"
+    evidence = journal.with_name("cleanup-evidence.json")
+    before = snapshot_tree(package)
+    assert len(before) == 2
+    assert not evidence.exists()
+    leaf_parents = {(package / name).parent for name in before}
+    parent_ids = {(stat.st_dev, stat.st_ino) for stat in map(Path.stat, leaf_parents)}
+    real_link = os.link
+
+    class InterruptedRestore(BaseException):
+        pass
+
+    def stop_before_package_name_change(
+        src: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        dst: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        if dst_dir_fd is not None:
+            inode = os.fstat(dst_dir_fd)
+            if (inode.st_dev, inode.st_ino) in parent_ids:
+                raise InterruptedRestore
+        real_link(
+            src,
+            dst,
+            src_dir_fd=src_dir_fd,
+            dst_dir_fd=dst_dir_fd,
+            follow_symlinks=follow_symlinks,
+        )
+
+    with monkeypatch.context() as patch, pytest.raises(InterruptedRestore):
+        patch.setattr(os, "link", stop_before_package_name_change)
+        restore_retained_trash(root, trash_id, now=now)
+
+    state = json.loads(journal.read_bytes())
+    restore_id: str = state["metadata"]["restore_operation_id"]
+    restore_journal = journal.parent.parent / restore_id / "journal.json"
+    assert state["phase"] == "rolled_back"
+    assert json.loads(restore_journal.read_bytes())["phase"] == "completed"
+    assert json.loads((root / ".draft/operation.lock").read_bytes()) == {
+        "operation_id": restore_id
+    }
+    assert evidence.is_file()
+    assert snapshot_tree(package) == before
+    return restore_id

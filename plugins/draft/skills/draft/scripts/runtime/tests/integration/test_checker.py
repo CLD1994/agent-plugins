@@ -26,6 +26,7 @@ from draft.trash import trash_page
 from draft.vocabulary import ConclusionsState
 from tests.integration.support import (
     DraftFactory,
+    interrupt_restore_after_cleanup_evidence,
     managed_marker_text,
     snapshot_tree,
     write_raw_journal,
@@ -2007,61 +2008,18 @@ def test_non_utf8_marker_is_reported_as_format_invalid(
 # ---------------------------------------------------------------------------
 
 
-class SimulatedProcessExit(BaseException):
-    """模拟进程在 cleanup evidence 已耐久发布后退出：不得被生产 except DraftError 捕获。"""
-
-
 def _restore_cleanup_owner_scene(
     draft_factory: DraftFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Path, str, str]:
-    """真实 restore 在 evidence 已发布、首个包叶删除前中断：返回 (root, restore_id, trash_id)。
-
-    现场：R=completed、锁属 R、T=rolled_back、T 目录含 cleanup-evidence.json、权威包
-    完整保留。evidence 由真实 producer（clean_authoritative_package 的
-    ``_write_cleanup_evidence``）耐久写出，不手改最终 journal。
-    """
-    import json
-
-    import draft.trash_package as tp_module
-    from draft.operations import Journal
-    from draft.trash import restore_retained_trash
-    from draft.trash_package import PackageAuthorization
-
+    """真实恢复在清理证据发布后中断，返回根、恢复 ID 和回收 ID。"""
     root = draft_factory(_trashable_checker_files())
     created = datetime(2026, 7, 21, 12, 0, tzinfo=UTC)
     pending = trash_page(root, Path("pages/obsolete.md"), now=created)
-    real_write_evidence = tp_module._write_cleanup_evidence  # pyright: ignore[reportPrivateUsage]
-    fired = False
-
-    def write_evidence_then_crash(
-        journal: Journal,
-        auth: PackageAuthorization,
-        leaves_bytes: dict[Path, bytes],
-    ) -> None:
-        nonlocal fired
-        real_write_evidence(journal, auth, leaves_bytes)
-        if not fired:
-            fired = True
-            raise SimulatedProcessExit
-
-    monkeypatch.setattr(tp_module, "_write_cleanup_evidence", write_evidence_then_crash)
-    with pytest.raises(SimulatedProcessExit):
-        restore_retained_trash(root, pending.operation_id, now=created)
-    monkeypatch.undo()
-
-    trash_id = pending.operation_id
-    raw = json.loads(
-        (root / ".draft/operations" / trash_id / "journal.json").read_text(encoding="utf-8")
+    restore_id = interrupt_restore_after_cleanup_evidence(
+        root, pending.operation_id, now=created, monkeypatch=monkeypatch
     )
-    restore_id = raw["metadata"]["restore_operation_id"]
-    t_journal = json.loads(
-        (root / ".draft/operations" / trash_id / "journal.json").read_text(encoding="utf-8")
-    )
-    assert t_journal["phase"] == "rolled_back"
-    assert (root / ".draft/operations" / restore_id / "journal.json").exists()
-    assert (root / ".draft/operation.lock").exists()
-    return root, restore_id, trash_id
+    return root, restore_id, pending.operation_id
 
 
 @pytest.mark.parametrize(
@@ -3130,11 +3088,16 @@ def test_check_journal_corrupt_reports_operation_error(
 ) -> None:
     """journal 损坏：operation error（operation-state pass 报告，不重复投影）。"""
     root = draft_factory(healthy())
-    write_raw_journal(root, operation_id="7" * 32, directory_id="8" * 32)
+    journal = write_raw_journal(root, operation_id="7" * 32, directory_id="8" * 32)
+    before = snapshot_tree(root)
 
     report = check_draft(root, maintain_index=True)
 
-    assert CheckCode.OPERATION_JOURNAL_CORRUPT.value in codes(report)
+    assert [(issue.code, issue.path) for issue in report.errors] == [
+        (CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal.relative_to(root))
+    ]
+    assert report.warnings == ()
+    assert snapshot_tree(root) == before
 
 
 def test_check_recovery_pending_reports_operation_error(
@@ -3145,9 +3108,17 @@ def test_check_recovery_pending_reports_operation_error(
     operation_id = "a" * 32
     write_raw_journal(root, operation_id=operation_id)
     acquire_lock(root, operation_id)
+    before = snapshot_tree(root)
 
     report = check_draft(root, maintain_index=True)
 
-    assert CheckCode.OPERATION_RECOVERY_REQUIRED.value in codes(report)
-    # 维护不发布：未新增独立 maintenance operation。
+    assert [(issue.code, issue.path, issue.details) for issue in report.errors] == [
+        (
+            CheckCode.OPERATION_RECOVERY_REQUIRED.value,
+            Path(".draft/operation.lock"),
+            (operation_id,),
+        )
+    ]
+    assert report.warnings == ()
+    assert snapshot_tree(root) == before
     assert [directory.name for directory in _operation_dirs(root)] == [operation_id]
