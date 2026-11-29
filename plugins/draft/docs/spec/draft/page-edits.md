@@ -52,7 +52,9 @@ owner 随路径、物理父和导航共同维护；`superseded_by` 与 `challeng
 | --- | --- | --- | --- |
 | `relation.add`，`depends_on` | 两端存在、不同、无重复且无依赖环 | 仅添加 source 的主动依赖行 | 任一事实不可认证时零写。 |
 | `relation.add`，`challenges` | 两端存在、不同、无重复/自引用/环；主动/反向行可认证为缺失、完整或单边 | 添加或补齐 `challenges` 与 `challenged_by` 成对行；不改变状态 | 已存在的行若冲突、重复或不可解析，零写。 |
-| `relation.add`，`supersedes` | 两端存在、不同、无取代环；主动/反向行可认证为缺失、完整或单边 | 添加或补齐 `supersedes` 与 `superseded_by` 成对行，并将 target 状态设为 `superseded` | 状态、端点或既有行冲突时零写。 |
+| `relation.add`，新增或补齐 `supersedes` | 请求会修改关系或目标状态，来源为 `confirmed`；两端存在、不同、无取代环；主动/反向行可认证为缺失、完整或单边 | 添加或补齐 `supersedes` 与 `superseded_by` 成对行，并将 target 状态设为 `superseded` | 状态、端点或既有行冲突时零写。 |
+| `relation.add`，来源未确认且不是完整关系的零写重试 | 来源状态已认证且不是 `confirmed` | 拒绝，使用 `relation.source_not_confirmed` | 预演与执行均零写。 |
+| `relation.add`，重复完整 `supersedes` | 两向关系均存在且目标已为 `superseded` | 幂等零写，不要求来源仍为 `confirmed` | 不重写历史。 |
 | `relation.remove`，`depends_on` | 被点名主动行存在且可精确定位 | 删除该主动行；不改状态 | 缺失行或 root recovery pending 时零写。 |
 | `relation.remove`，不存在的 `depends_on` | 两端页面和页面头部信息可认证，且被点名主动行确实不存在 | 幂等空操作 | 零写；页面或关系事实不可认证时改走拒绝分区。 |
 | `relation.remove`，`challenges` | 主动/反向行可认证为完整或单边残留 | 删除被点名主动行和/或已存在的反向残留；不改状态 | 两边都缺失时幂等零写；冲突/不可解析时零写。 |
@@ -131,6 +133,8 @@ Execute 的提交点是完整计划中的所有领域事实一起可见的时刻
 快照。`status set` 与 `relation add/remove` 只拥有 frontmatter 变化，必须逐字保留正文；
 `create` 拥有新页面的初始正文，结构命令的正文与导航改写由其各自 owner 定义。任何校验
 失败在提交前零写。
+
+新增或补齐取代时，来源必须先确认。来源后来被取代不改变既有完整关系的幂等性。
 
 若领域提交后耐久状态不能认证，普通调用不得报告成功或继续后续写入；runtime 保留现场并
 加上 recovery overlay。重试须重新认证规范化请求和全部会改变计划或结果的 authority 事实。

@@ -617,10 +617,47 @@ def test_relation_add_depends_on_is_single_sided_and_idempotent(
     assert check_draft(root).errors == ()
 
 
+@pytest.mark.parametrize("source_status", ["pending", "proposed"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_supersedes_rejects_unconfirmed_source_without_writing(
+    draft_factory: DraftFactory,
+    capsys: pytest.CaptureFixture[str],
+    source_status: str,
+    dry_run: bool,
+) -> None:
+    root = build_page_draft(draft_factory)
+    assert main(["status", "set", "--root", str(root), "pages/a.md", source_status]) == 0
+    assert main(["status", "set", "--root", str(root), "pages/b.md", "confirmed"]) == 0
+    capsys.readouterr()
+    before = snapshot_tree(root)
+
+    args = [
+        "relation",
+        "add",
+        "--root",
+        str(root),
+        "pages/a.md",
+        "supersedes",
+        "pages/b.md",
+        "--json",
+    ]
+    if dry_run:
+        args.append("--dry-run")
+    code, payload = run_json(args, capsys)
+
+    assert code == 2
+    assert payload["ok"] is False
+    error = cast("dict[str, object]", payload["error"])
+    assert error["code"] == "relation.source_not_confirmed"
+    assert error["paths"] == ["pages/a.md"]
+    assert snapshot_tree(root) == before
+
+
 def test_relation_add_supersedes_is_bidirectional_and_sets_status(
     draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = build_page_draft(draft_factory)
+    assert main(["status", "set", "--root", str(root), "pages/a.md", "confirmed"]) == 0
     capsys.readouterr()
 
     code, payload = run_json(
@@ -649,10 +686,34 @@ def test_relation_add_supersedes_is_bidirectional_and_sets_status(
     assert check_draft(root).errors == ()
 
 
+def test_completed_supersedes_remains_repeatable_after_source_is_superseded(
+    draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = build_page_draft(draft_factory)
+    root_args = ["--root", str(root)]
+    assert main(["create", *root_args, "--title", "丙", "--status", "proposed", "pages/c.md"]) == 0
+    for path in ("pages/a.md", "pages/b.md", "pages/c.md"):
+        assert main(["status", "set", *root_args, path, "confirmed"]) == 0
+
+    add = ["relation", "add", *root_args]
+    original = [*add, "pages/a.md", "supersedes", "pages/b.md"]
+    assert main(original) == 0
+    assert main([*add, "pages/c.md", "supersedes", "pages/a.md"]) == 0
+    capsys.readouterr()
+    before = snapshot_tree(root)
+
+    code, payload = run_json([*original, "--json"], capsys)
+
+    assert code == 0
+    assert payload["changed_paths"] == []
+    assert snapshot_tree(root) == before
+
+
 def test_relation_remove_supersedes_requires_status_for_last(
     draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = build_page_draft(draft_factory)
+    assert main(["status", "set", "--root", str(root), "pages/a.md", "confirmed"]) == 0
     capsys.readouterr()
     assert (
         main(["relation", "add", "--root", str(root), "pages/a.md", "supersedes", "pages/b.md"])
