@@ -54,6 +54,7 @@ from draft.move_operands import (
     validate_results,
 )
 from draft.observations import (
+    EntryKind,
     ObservationManifest,
     directory_observation,
     file_digest_observation,
@@ -389,10 +390,10 @@ def plan_path_remap(
         if path not in expanded
         for directory in _page_directories(path)
     }
-    removable = sorted(
+    removable = _plan_empty_directories(
         original_dirs - final_dirs - untouched_dirs,
-        key=lambda directory: len(directory.parts),
-        reverse=True,
+        {mutation.path for mutation in deletes},
+        observations,
     )
     return OperationPlan(
         kind=kind,
@@ -400,9 +401,29 @@ def plan_path_remap(
         mutations=tuple([*writes, *deletes]),
         root_state=marker.state.root_state,
         observations=observations,
-        remove_empty_directories=tuple(removable),
+        remove_empty_directories=removable,
         effects=tuple(effects),
     )
+
+
+def _plan_empty_directories(
+    candidates: set[Path],
+    deleted_paths: set[Path],
+    observations: ObservationManifest,
+) -> tuple[Path, ...]:
+    """只清理物理成员都由本计划移除的目录，保留已观察到的附件等成员。"""
+    removed_paths = set(deleted_paths)
+    directory_observations = {
+        entry.path: entry for entry in observations.entries if entry.kind is EntryKind.DIRECTORY
+    }
+    removable: list[Path] = []
+    for path in sorted(candidates, key=lambda value: (-len(value.parts), value.as_posix())):
+        before = directory_observations.get(path)
+        if before is None or any(path / name not in removed_paths for name in before.members):
+            continue
+        removable.append(path)
+        removed_paths.add(path)
+    return tuple(removable)
 
 
 def _page_directories(path: Path) -> tuple[Path, ...]:
