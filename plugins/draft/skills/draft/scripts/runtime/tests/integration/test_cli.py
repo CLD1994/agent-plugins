@@ -885,6 +885,9 @@ def test_missing_root_is_exit_two(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert error["details"] == ["cli"]
 
 
+_UNRESOLVABLE_HOME_CODE = "root.missing"
+
+
 def test_unresolvable_home_maps_to_root_missing_json(
     unresolvable_home: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -895,7 +898,7 @@ def test_unresolvable_home_maps_to_root_missing_json(
         assert payload["result_type"] == "error"
         error = payload["error"]
         assert isinstance(error, dict)
-        assert error["code"] == "root.missing"
+        assert error["code"] == _UNRESOLVABLE_HOME_CODE
         assert error["paths"] == ["~/topic"]
 
 
@@ -903,8 +906,9 @@ def test_unresolvable_home_maps_to_root_missing_text(
     unresolvable_home: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["check", "--root", "~/topic"]) == 2
-    output = capsys.readouterr().out
-    assert "root.missing" in output
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert _UNRESOLVABLE_HOME_CODE in captured.err
 
 
 def test_unresolvable_home_page_operand_maps_to_root_missing(
@@ -917,7 +921,7 @@ def test_unresolvable_home_page_operand_maps_to_root_missing(
     assert code == 2
     error = payload["error"]
     assert isinstance(error, dict)
-    assert error["code"] == "root.missing"
+    assert error["code"] == _UNRESOLVABLE_HOME_CODE
 
 
 def test_help_matrix_exits_zero() -> None:
