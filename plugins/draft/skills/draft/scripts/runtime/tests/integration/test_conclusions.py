@@ -55,14 +55,16 @@ CONC_B = """# 乙
 """
 
 
+def _conclusion_pages() -> dict[str, str]:
+    return {
+        "index.md": CONC_INDEX,
+        "pages/a.md": CONC_A,
+        "pages/b.md": CONC_B,
+    }
+
+
 def build_conc_draft(draft_factory: DraftFactory) -> Path:
-    return draft_factory(
-        {
-            "index.md": CONC_INDEX,
-            "pages/a.md": CONC_A,
-            "pages/b.md": CONC_B,
-        }
-    )
+    return draft_factory(_conclusion_pages())
 
 
 def run_json(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, dict[str, object]]:
@@ -83,10 +85,7 @@ def test_generate_conclusions_creates_page_and_advances_owner(
     assert payload["result_type"] == "generate-conclusions"
     assert payload["generated"] is True
     assert "warnings" not in payload
-    changed = cast("list[str]", payload["changed_paths"])
-    assert "conclusions.md" in changed
-    assert "index.md" in changed
-    assert all(not p.startswith(".draft/") for p in changed)
+    assert payload["changed_paths"] == ["conclusions.md", "index.md"]
 
     conclusions = (root / "conclusions.md").read_text(encoding="utf-8")
     assert "# 结论汇总" in conclusions
@@ -140,17 +139,21 @@ def test_recover_reports_only_public_paths_after_conclusions_interruption(
 def test_generate_conclusions_idempotent_second_run(
     draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from tests.integration.support import snapshot_tree
+
     root = build_conc_draft(draft_factory)
     capsys.readouterr()
     assert main(["generate-conclusions", "--root", str(root)]) == 0
     capsys.readouterr()
 
+    before = snapshot_tree(root)
     code, payload = run_json(["generate-conclusions", "--root", str(root), "--json"], capsys)
 
     assert code == 0
     assert payload["generated"] is True
     assert cast("list[str]", payload["changed_paths"]) == []
     assert "warnings" not in payload
+    assert snapshot_tree(root) == before
 
 
 def test_generate_conclusions_no_confirmed_is_no_op(
@@ -172,6 +175,114 @@ def test_generate_conclusions_no_confirmed_is_no_op(
     assert "warnings" not in payload
     assert not (root / "conclusions.md").exists()
     assert read_marker(root).conclusions_state is ConclusionsState.NOT_GENERATED
+
+
+@pytest.mark.parametrize("state", ["registered", "candidate"])
+def test_generation_plan_from_loaded_graph_preserves_root_state_and_public_effects(
+    draft_factory: DraftFactory, state: str
+) -> None:
+    from draft.conclusions import load_generation_graph, plan_generation
+    from draft.graph import MARKER_PATH, read_marker_snapshot
+    from draft.models import MutationKind, RootState
+    from draft.plan_effects import PlanAction, PlanEffect
+    from tests.integration.support import snapshot_tree
+
+    root_state = RootState(state)
+    root = draft_factory(_conclusion_pages(), root_state=root_state)
+    marker = read_marker_snapshot(root)
+    graph = load_generation_graph(root, marker_state=marker.state)
+    before = snapshot_tree(root)
+
+    plan = plan_generation(graph, marker=marker)
+
+    assert plan.generated is True
+    assert plan.reason is None
+    assert plan.operation is not None
+    op = plan.operation
+    assert op.root_state is root_state
+    assert op.effects == (
+        PlanEffect(PlanAction.MODIFY, path=Path("conclusions.md")),
+        PlanEffect(PlanAction.MODIFY, path=Path("index.md")),
+    )
+    assert [(mutation.kind, mutation.path) for mutation in op.mutations] == [
+        (MutationKind.WRITE, Path("conclusions.md")),
+        (MutationKind.WRITE, Path("index.md")),
+        (MutationKind.WRITE, MARKER_PATH),
+    ]
+    marker_edit = op.mutations[-1]
+    assert marker_edit.before_sha256 == marker.sha256
+    assert marker_edit.content is not None
+    assert json.loads(marker_edit.content) == {
+        "format_version": 1,
+        "root_state": root_state.value,
+        "conclusions_state": ConclusionsState.GENERATED.value,
+    }
+    assert snapshot_tree(root) == before
+
+
+def test_regenerate_clears_the_last_ineligible_item_without_losing_ownership(
+    draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from draft.markdown import extract_body_links
+
+    root = build_conc_draft(draft_factory)
+    generate = ["generate-conclusions", "--root", str(root), "--json"]
+    conclusions = root / "conclusions.md"
+
+    assert run_json(generate, capsys)[0] == 0
+    assert "- [甲](pages/a.md)" in conclusions.read_text(encoding="utf-8")
+    assert (
+        run_json(["status", "set", "--root", str(root), "pages/a.md", "closed", "--json"], capsys)[
+            0
+        ]
+        == 0
+    )
+    # 生成快照由显式重新生成更新，不随状态修改实时更新。
+    assert "- [甲](pages/a.md)" in conclusions.read_text(encoding="utf-8")
+    navigation = (root / "index.md").read_bytes()
+
+    code, result = run_json(generate, capsys)
+
+    assert code == 0
+    assert result["generated"] is True
+    assert result["changed_paths"] == ["conclusions.md"]
+    title, separator, entries = conclusions.read_text(encoding="utf-8").partition("## 已确认结论")
+    assert separator
+    assert title.startswith("# 结论汇总")
+    assert not extract_body_links(entries)
+    assert entries.strip() == ""
+    assert (root / "index.md").read_bytes() == navigation
+    assert navigation.decode().splitlines()[-1] == "- [结论汇总](conclusions.md)"
+    assert read_marker(root).conclusions_state is ConclusionsState.GENERATED
+    assert check_draft(root).errors == ()
+
+
+def test_regenerate_resets_confirmed_snapshot_to_proposed(
+    draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from draft.markdown import parse_page
+    from draft.models import StatusCode
+
+    root = build_conc_draft(draft_factory)
+    relative = Path("conclusions.md")
+    generate = ["generate-conclusions", "--root", str(root), "--json"]
+
+    assert run_json(generate, capsys)[0] == 0
+    assert (
+        run_json(
+            ["status", "set", "--root", str(root), relative.as_posix(), "confirmed", "--json"],
+            capsys,
+        )[0]
+        == 0
+    )
+    assert parse_page(relative, (root / relative).read_text()).status.code is StatusCode.CONFIRMED
+
+    code, result = run_json(generate, capsys)
+
+    assert code == 0
+    assert result["changed_paths"] == ["conclusions.md"]
+    assert parse_page(relative, (root / relative).read_text()).status.code is StatusCode.PROPOSED
+    assert read_marker(root).conclusions_state is ConclusionsState.GENERATED
 
 
 def test_generate_conclusions_cli_projects_publish_failure_warning(
