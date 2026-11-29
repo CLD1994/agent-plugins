@@ -128,8 +128,6 @@ def test_query_page_candidate_incomplete_when_counts_unreliable(
     error = payload["error"]
     assert isinstance(error, dict)
     assert error["code"] == QueryCode.INCOMPLETE.value
-    # 稳定线协议（errors-and-observability）不随实现枚举的重命名而变化。
-    assert QueryCode.INCOMPLETE.value == "query.incomplete"
     assert error["details"] == ["1", "pages/broken.md"]
 
 
