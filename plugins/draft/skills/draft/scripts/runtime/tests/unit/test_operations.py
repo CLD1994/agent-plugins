@@ -243,7 +243,7 @@ def test_adjusted_observation_manifest_does_not_synthesize_observed_deep_dir() -
 
 
 # ---------------------------------------------------------------------------
-# _classify_observation：按 EntryKind 区分，不依赖 sha256=None
+# 持久 mutation 夹具：用于公开的索引决策接口
 # ---------------------------------------------------------------------------
 
 
@@ -258,86 +258,6 @@ def _journal_mutation(
         original=None,
         staged=None,
         applied=False,
-    )
-
-
-def test_classify_observation_new_file_requires_missing_not_sha256_none() -> None:
-    """新建文件（before=None）只有 MISSING 才是 before；目录/符号链接等 sha256=None
-    的路径类型变化必须分类为 unknown，不能被误当成本操作创建的文件前态。"""
-    from draft.operations import _classify_observation  # pyright: ignore[reportPrivateUsage]
-
-    mutation = _journal_mutation(Path("pages/new.md"), MutationKind.WRITE, None, "after")
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/new.md"), kind=EntryKind.MISSING)
-        )
-        == "before"
-    )
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/new.md"), kind=EntryKind.DIRECTORY, members=()),
-        )
-        == "unknown"
-    )
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/new.md"), kind=EntryKind.SYMLINK)
-        )
-        == "unknown"
-    )
-
-
-def test_classify_observation_delete_requires_file_before() -> None:
-    """DELETE 的 before 态必须是 FILE 摘要匹配；目录占位为 unknown。"""
-    from draft.operations import _classify_observation  # pyright: ignore[reportPrivateUsage]
-
-    mutation = _journal_mutation(Path("pages/a.md"), MutationKind.DELETE, "before", None)
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.FILE, sha256="before"),
-        )
-        == "before"
-    )
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/a.md"), kind=EntryKind.MISSING)
-        )
-        == "after"
-    )
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/a.md"), kind=EntryKind.DIRECTORY, members=())
-        )
-        == "unknown"
-    )
-
-
-def test_classify_observation_write_distinguishes_by_digest_on_file() -> None:
-    from draft.operations import _classify_observation  # pyright: ignore[reportPrivateUsage]
-
-    mutation = _journal_mutation(Path("pages/a.md"), MutationKind.WRITE, "before", "after")
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.FILE, sha256="after"),
-        )
-        == "after"
-    )
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.FILE, sha256="before"),
-        )
-        == "before"
-    )
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.DIRECTORY, members=()),
-        )
-        == "unknown"
     )
 
 
@@ -1877,247 +1797,65 @@ def test_journal_transition_rolling_back_rejects_unknown_edges() -> None:
         )
 
 
-def test_artifact_plan_time_absent() -> None:
-    """计划时缺失证明：只有正向证据且祖先链由本操作创建才拥有（第十轮 H4）。"""
-    from draft.operations import (
-        _planned_created_directory_closure,  # pyright: ignore[reportPrivateUsage]
-        artifact_plan_time_absent,
-    )
+@pytest.mark.parametrize(
+    ("artifact", "created", "expected"),
+    [
+        pytest.param("pages/a.md.pending", (), True, id="absent-in-observed-directory"),
+        pytest.param("pages/a.md", (), False, id="existing-entry"),
+        pytest.param("pages/a.md/x.pending", (), False, id="parent-is-file"),
+        pytest.param("pages/new/x.pending", (), False, id="no-creation-planned"),
+        pytest.param("pages/new/x.pending", ("pages/new",), True, id="one-planned-parent"),
+        pytest.param(
+            "pages/new/deeper/x.pending", ("pages/new/deeper",), False, id="missing-outer-parent"
+        ),
+        pytest.param(
+            "pages/new/deeper/x.pending", ("pages/new",), False, id="missing-immediate-parent"
+        ),
+        pytest.param(
+            "pages/new/deeper/x.pending",
+            ("pages/new", "pages/new/deeper"),
+            True,
+            id="every-missing-parent-planned",
+        ),
+    ],
+)
+def test_artifact_plan_time_absent_requires_every_missing_parent(
+    artifact: str, created: tuple[str, ...], expected: bool
+) -> None:
+    from draft.operations import artifact_plan_time_absent
 
-    dir_obs = ObservationManifest(
+    observed = ObservationManifest(
         entries=(
-            Observation(path=Path("pages"), kind=EntryKind.DIRECTORY, members=("a.md",)),
+            directory_observation(Path("pages"), ("a.md",)),
             file_observation(Path("pages/a.md"), b"a"),
         )
     )
-    planned = _planned_created_directory_closure(dir_obs, ())
-    assert planned == frozenset()
-    # 父目录已观察 DIRECTORY 且不含该名字：精确缺失即拥有。
+    assert (
+        artifact_plan_time_absent(
+            observed, Path(artifact), planned_created_directories=frozenset(map(Path, created))
+        )
+        is expected
+    )
+
+
+def test_artifact_plan_time_absent_rejects_unobserved_path() -> None:
+    from draft.operations import artifact_plan_time_absent
+
+    assert not artifact_plan_time_absent(
+        EMPTY_OBSERVATIONS,
+        Path("pages/a.md.pending"),
+        planned_created_directories=frozenset({Path("pages")}),
+    )
+
+
+def test_artifact_plan_time_absent_accepts_explicitly_missing_planned_parent() -> None:
+    from draft.operations import artifact_plan_time_absent
+
+    parent = Path("pages/foo")
+    observed = ObservationManifest(entries=(Observation(path=parent, kind=EntryKind.MISSING),))
+    assert not artifact_plan_time_absent(
+        observed, parent / "x.pending", planned_created_directories=frozenset()
+    )
     assert artifact_plan_time_absent(
-        dir_obs, Path("pages/a.md.pending"), planned_created_directories=planned
+        observed, parent / "x.pending", planned_created_directories=frozenset({parent})
     )
-    # 父目录明确含名字：不拥有。
-    assert not artifact_plan_time_absent(
-        dir_obs, Path("pages/a.md"), planned_created_directories=planned
-    )
-    # 没有观察：无证据，不拥有。
-    assert not artifact_plan_time_absent(
-        EMPTY_OBSERVATIONS, Path("pages/a.md.pending"), planned_created_directories=frozenset()
-    )
-    # 父为 FILE/SYMLINK/OTHER：不拥有。
-    file_parent = ObservationManifest(entries=(file_observation(Path("pages/a.md"), b"a"),))
-    assert not artifact_plan_time_absent(
-        file_parent, Path("pages/a.md/x.pending"), planned_created_directories=frozenset()
-    )
-    # 缺失祖先不在创建闭包内：不拥有。
-    no_obs = ObservationManifest(
-        entries=(Observation(path=Path("pages/foo"), kind=EntryKind.MISSING),)
-    )
-    assert not artifact_plan_time_absent(
-        no_obs, Path("pages/foo/x.pending"), planned_created_directories=frozenset()
-    )
-    # 缺失祖先在本操作创建闭包内：拥有。
-    assert artifact_plan_time_absent(
-        no_obs,
-        Path("pages/foo/x.pending"),
-        planned_created_directories=frozenset({Path("pages/foo")}),
-    )
-    # 创建闭包只包含 mutation 目标缺失祖先。
-    mutated = ObservationManifest(
-        entries=(
-            Observation(path=Path("pages"), kind=EntryKind.DIRECTORY, members=()),
-            Observation(path=Path("pages/foo"), kind=EntryKind.MISSING),
-        )
-    )
-    from draft.operations import JournalMutation as _JM  # pyright: ignore[reportPrivateUsage]
-
-    planned2 = _planned_created_directory_closure(
-        mutated,
-        (_JM(Path("pages/foo/leaf.md"), MutationKind.WRITE, None, "a" * 64, None, None, False),),
-    )
-    assert planned2 == frozenset({Path("pages/foo")})
-
-
-def test_mutation_artifact_actions_forward() -> None:
-    """正向应用的方向感知决策表（第十轮 H3）。"""
-    from draft.operations import (  # pyright: ignore[reportPrivateUsage]
-        ArtifactState,
-        MutationDirection,
-        MutationRole,
-        mutation_artifact_actions,
-    )
-
-    D = MutationDirection.FORWARD
-    S = ArtifactState
-    P = "publish_pending"
-    Pk = "publish_staged"
-    Cp = "consume_pending"
-    Cq = "consume_quarantine"
-    R = "retry_apply"
-    Done = "done"
-    Ex = "external"
-
-    def act(
-        role: MutationRole,
-        t: ArtifactState,
-        p: ArtifactState,
-        q: ArtifactState,
-        *,
-        po: bool = False,
-        qo: bool = False,
-    ) -> tuple[object, ...]:
-        return mutation_artifact_actions(
-            direction=D,
-            role=role,
-            target=t,
-            pending=p,
-            quarantine=q,
-            pending_owned=po,
-            quarantine_owned=qo,
-        )
-
-    # forward NEW_WRITE。
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.AFTER, S.MISSING, po=True) == (P, Done)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.AFTER, S.MISSING, po=True) == (Cp, Done)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.AFTER, S.MISSING, po=False) == (Ex,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.AFTER) == (Ex,)
-    assert act(MutationRole.NEW_WRITE, S.WRONG, S.MISSING, S.MISSING) == (Ex,)
-    # forward REWRITE_WRITE。
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.BEFORE, qo=True) == (Cq, R)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.MISSING, S.BEFORE, qo=True) == (
-        Pk,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.AFTER, S.BEFORE, po=True, qo=True) == (
-        P,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.BEFORE, qo=True) == (Cq, Done)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.AFTER, S.BEFORE, po=True, qo=True) == (
-        Cp,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.AFTER, S.MISSING, po=True) == (Cp, Done)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.BEFORE, qo=False) == (Ex,)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.AFTER, S.BEFORE, po=False, qo=True) == (Ex,)
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.AFTER, S.MISSING, po=True) == (Ex,)
-    # forward DELETE。
-    assert act(MutationRole.DELETE, S.BEFORE, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.DELETE, S.BEFORE, S.MISSING, S.BEFORE, qo=True) == (Cq, R)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.BEFORE, qo=True) == (Cq, Done)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.DELETE, S.BEFORE, S.AFTER, S.MISSING, po=True) == (Ex,)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.BEFORE, qo=False) == (Ex,)
-
-
-def test_mutation_artifact_actions_rollback() -> None:
-    """回滚方向的方向感知决策表（第十轮 H3）：quarantine 保存 AFTER、pending 保存 BEFORE。"""
-    from draft.operations import (  # pyright: ignore[reportPrivateUsage]
-        ArtifactState,
-        MutationDirection,
-        MutationRole,
-        mutation_artifact_actions,
-    )
-
-    D = MutationDirection.ROLLBACK
-    S = ArtifactState
-    P = "publish_pending"
-    Po = "publish_original"
-    Cp = "consume_pending"
-    Cq = "consume_quarantine"
-    R = "retry_apply"
-    Done = "done"
-    Ex = "external"
-
-    def act(
-        role: MutationRole,
-        t: ArtifactState,
-        p: ArtifactState,
-        q: ArtifactState,
-        *,
-        po: bool = False,
-        qo: bool = False,
-    ) -> tuple[object, ...]:
-        return mutation_artifact_actions(
-            direction=D,
-            role=role,
-            target=t,
-            pending=p,
-            quarantine=q,
-            pending_owned=po,
-            quarantine_owned=qo,
-        )
-
-    # rollback NEW_WRITE（删除 after）。
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.AFTER, qo=True) == (Cq, R)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.MISSING, S.AFTER, qo=True) == (Cq, Done)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.AFTER, qo=False) == (Ex,)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.BEFORE, S.MISSING, po=True) == (Ex,)
-    # rollback REWRITE_WRITE。
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.AFTER, qo=True) == (Cq, R)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.MISSING, S.AFTER, qo=True) == (
-        Po,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.BEFORE, S.AFTER, po=True, qo=True) == (
-        P,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.AFTER, qo=True) == (Cq, Done)
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.BEFORE, S.AFTER, po=True, qo=True) == (
-        Cp,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.BEFORE, S.MISSING, po=True) == (Ex,)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.BEFORE, S.AFTER, po=False, qo=True) == (Ex,)
-    # rollback DELETE。
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.DELETE, S.MISSING, S.BEFORE, S.MISSING, po=True) == (P, Done)
-    assert act(MutationRole.DELETE, S.BEFORE, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.DELETE, S.BEFORE, S.BEFORE, S.MISSING, po=True) == (Cp, Done)
-    assert act(MutationRole.DELETE, S.MISSING, S.BEFORE, S.MISSING, po=False) == (Ex,)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.AFTER, qo=True) == (Ex,)
-
-
-def test_mutation_artifact_actions_ownership_required() -> None:
-    """任何存在的 artifact 未证明计划时缺失都报外部变化（第十轮 H4）。"""
-    from draft.operations import (  # pyright: ignore[reportPrivateUsage]
-        ArtifactState,
-        MutationDirection,
-        MutationRecoveryAction,
-        MutationRole,
-        mutation_artifact_actions,
-    )
-
-    S = ArtifactState
-    cases = [
-        (MutationRole.NEW_WRITE, S.MISSING, S.AFTER, S.MISSING, False, False),
-        (MutationRole.REWRITE_WRITE, S.MISSING, S.MISSING, S.BEFORE, False, False),
-        (MutationRole.REWRITE_WRITE, S.AFTER, S.AFTER, S.MISSING, False, False),
-        (MutationRole.DELETE, S.MISSING, S.MISSING, S.BEFORE, False, False),
-    ]
-    for role, t, p, q, po, qo in cases:
-        result = mutation_artifact_actions(
-            direction=MutationDirection.FORWARD,
-            role=role,
-            target=t,
-            pending=p,
-            quarantine=q,
-            pending_owned=po,
-            quarantine_owned=qo,
-        )
-        assert result == (MutationRecoveryAction.EXTERNAL,), (role, t, p, q)
