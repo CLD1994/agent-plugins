@@ -40,7 +40,7 @@ from draft.models import (
     SourceSpan,
     TrashResult,
 )
-from draft.observations import ObservationManifest
+from draft.observations import ObservationManifest, plan_empty_directories
 from draft.operations import (
     LOCK_RELATIVE,
     Journal,
@@ -185,7 +185,6 @@ def trash_plan(
     package_relative = OUTGOING_RELATIVE / operation_id
     payload_relative = package_relative / "payload" / page
     mutations: list[FileMutation] = []
-    remove_empty: list[Path] = []
 
     collapsed_hub: Path | None = None
     parent_final = parent
@@ -200,7 +199,6 @@ def trash_plan(
         leaf = parent.parent.parent / f"{parent.parent.name}.md"
         parent_final = leaf
         parent_final_text = _rebase_links(parent_after, parent, leaf, graph.root)
-        remove_empty.append(parent.parent)
 
     # 权威包保存页面实际字节：CRLF 页面恢复后必须逐字节一致。
     page_bytes = graph.pages[page].text.encode("utf-8")
@@ -305,7 +303,11 @@ def trash_plan(
         mutations=tuple([*writes, *deletes]),
         root_state=root_state,
         observations=observations,
-        remove_empty_directories=tuple(remove_empty),
+        remove_empty_directories=plan_empty_directories(
+            {collapsed_hub.parent} if collapsed_hub is not None else set(),
+            {mutation.path for mutation in deletes},
+            observations,
+        ),
         metadata={"operation_id": operation_id},
         effects=tuple(effects),
     )

@@ -59,6 +59,7 @@ from draft.observations import (
     file_digest_observation,
     file_observation,
     merge_observations,
+    plan_empty_directories,
 )
 from draft.operation_facts import OperationFacts, load_operation_facts
 from draft.operations import execute_plan, read_lock, sha256_bytes
@@ -389,10 +390,10 @@ def plan_path_remap(
         if path not in expanded
         for directory in _page_directories(path)
     }
-    removable = sorted(
+    removable = plan_empty_directories(
         original_dirs - final_dirs - untouched_dirs,
-        key=lambda directory: len(directory.parts),
-        reverse=True,
+        {mutation.path for mutation in deletes},
+        observations,
     )
     return OperationPlan(
         kind=kind,
@@ -400,7 +401,7 @@ def plan_path_remap(
         mutations=tuple([*writes, *deletes]),
         root_state=marker.state.root_state,
         observations=observations,
-        remove_empty_directories=tuple(removable),
+        remove_empty_directories=removable,
         effects=tuple(effects),
     )
 

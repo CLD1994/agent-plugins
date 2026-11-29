@@ -93,6 +93,28 @@ class ObservationManifest:
 EMPTY_OBSERVATIONS = ObservationManifest(entries=())
 
 
+def plan_empty_directories(
+    candidates: set[Path],
+    deleted_paths: set[Path],
+    observations: ObservationManifest,
+) -> tuple[Path, ...]:
+    """只清理物理成员都由本计划移除的目录，保留已观察到的附件等成员。"""
+    if not candidates:
+        return ()
+    removed_paths = set(deleted_paths)
+    directory_observations = {
+        entry.path: entry for entry in observations.entries if entry.kind is EntryKind.DIRECTORY
+    }
+    removable: list[Path] = []
+    for path in sorted(candidates, key=lambda value: (-len(value.parts), value.as_posix())):
+        before = directory_observations.get(path)
+        if before is None or any(path / name not in removed_paths for name in before.members):
+            continue
+        removable.append(path)
+        removed_paths.add(path)
+    return tuple(removable)
+
+
 def merge_observations(*manifests: ObservationManifest) -> ObservationManifest:
     """合并读集；同一路径只能出现相同事实，冲突不得静默覆盖。"""
     if manifests and all(not manifest.entries for manifest in manifests):

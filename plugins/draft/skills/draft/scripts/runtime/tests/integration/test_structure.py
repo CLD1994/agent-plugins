@@ -143,6 +143,44 @@ def test_move_reparents_and_repairs_both_directions(
     assert check_draft(root).errors == ()
 
 
+@pytest.mark.parametrize("attachment", [None, "linked", "unlinked"])
+def test_move_last_child_drops_only_physically_empty_source_directory(
+    draft_factory: DraftFactory, attachment: str | None
+) -> None:
+    root = draft_factory(
+        {
+            "index.md": INDEX.replace("- [结论汇总](conclusions.md)\n", ""),
+            "pages/old/index.md": OLD_HUB.replace("- [留存](keep.md)\n", ""),
+            "pages/old/a.md": A_PAGE.replace(
+                "关联 [留存](keep.md#细节) 与 [外部](https://example.com/a)。", ""
+            ),
+            "pages/new/index.md": NEW_HUB,
+            "pages/new/b.md": B_PAGE,
+        }
+    )
+    old_directory = root / "pages/old"
+    evidence = old_directory / "evidence.bin"
+    if attachment is not None:
+        evidence.write_bytes(b"evidence\x00\xff")
+    if attachment == "linked":
+        with (old_directory / "a.md").open("a", encoding="utf-8") as stream:
+            stream.write("\n[依据](evidence.bin)\n")
+
+    assert main(["move", "--root", str(root), "pages/old/a.md", "pages/new/a.md"]) == 0
+
+    assert not (old_directory / "a.md").exists()
+    assert (root / "pages/old.md").is_file()
+    moved_page = root / "pages/new/a.md"
+    assert moved_page.is_file()
+    if attachment is None:
+        assert not old_directory.exists()
+    else:
+        assert evidence.read_bytes() == b"evidence\x00\xff"
+    if attachment == "linked":
+        assert "../old/evidence.bin" in moved_page.read_text(encoding="utf-8")
+    assert check_draft(root).errors == ()
+
+
 def test_move_preserves_pure_in_page_anchor(draft_factory: DraftFactory) -> None:
     """页面移入子目录时，`#节` 指向来源页面自身，必须保持原文不被重写。"""
     root = build_two_hub_draft(draft_factory)

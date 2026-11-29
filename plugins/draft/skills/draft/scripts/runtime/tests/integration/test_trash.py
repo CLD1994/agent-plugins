@@ -1,4 +1,5 @@
 import errno
+import json
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from draft.checker import check_draft
+from draft.cli import main
 from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
 from draft.models import OperationKind, OperationPhase, RootState
@@ -198,6 +200,44 @@ def test_trash_last_child_collapses_hub_in_same_operation(
     assert (root / "pages/solo.md").is_file()
     assert not (root / "pages/solo").exists()
     assert "- [单人枢纽](pages/solo.md)" in (root / "index.md").read_text(encoding="utf-8")
+    assert check_draft(root).errors == ()
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["unlinked", "linked-from-hub"])
+def test_trash_and_restore_last_child_preserves_attachment(
+    draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str], linked: bool
+) -> None:
+    root = build_solo_trash_draft(draft_factory)
+    child = root / "pages/solo/only.md"
+    child_bytes = child.read_bytes()
+    attachment = child.with_name("evidence.bin")
+    attachment_bytes = b"evidence\x00\xff"
+    attachment.write_bytes(attachment_bytes)
+    hub = child.with_name("index.md")
+    if linked:
+        with hub.open("a", encoding="utf-8") as stream:
+            stream.write("\n来源见 [附件](evidence.bin)。\n")
+    collapsed_page = root / "pages/solo.md"
+
+    assert main(["trash", "--root", str(root), "--json", "pages/solo/only.md"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert not child.exists()
+    assert collapsed_page.is_file()
+    if linked:
+        assert "[附件](solo/evidence.bin)" in collapsed_page.read_text(encoding="utf-8")
+    assert not (root / ".draft/operation.lock").exists()
+    assert attachment.read_bytes() == attachment_bytes
+    assert check_draft(root).errors == ()
+
+    operation_id = result["operation_id"]
+    assert main(["restore", "--root", str(root), operation_id]) == 0
+    assert child.read_bytes() == child_bytes
+    assert hub.is_file()
+    if linked:
+        assert "[附件](evidence.bin)" in hub.read_text(encoding="utf-8")
+    assert not collapsed_page.exists()
+    assert not (root / ".draft/operation.lock").exists()
+    assert attachment.read_bytes() == attachment_bytes
     assert check_draft(root).errors == ()
 
 
