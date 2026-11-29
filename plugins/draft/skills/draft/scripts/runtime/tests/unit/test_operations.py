@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-import draft.operations as operations_module
 from draft.diagnostic_codes import OPERATION_PLAN_INVALID, CheckCode
 from draft.errors import DraftError
 from draft.models import (
@@ -26,21 +25,14 @@ from draft.observations import (
     file_observation,
 )
 from draft.operations import (
-    _EDGES_BY_KIND,  # pyright: ignore[reportPrivateUsage]
-    _PHASES_BY_KIND,  # pyright: ignore[reportPrivateUsage]
     HANDOFF_ATTEMPTED_AT_KEY,
     HANDOFF_ERROR_MESSAGE_KEY,
     HANDOFF_ERROR_TYPE_KEY,
-    JOURNAL_VERSION,
     Journal,
     JournalMutation,
     RestoreTrashAction,
     RestoreTrashRelation,
     TrashDeadlines,
-    _journal_to_json,  # pyright: ignore[reportPrivateUsage]
-    _parse_journal,  # pyright: ignore[reportPrivateUsage]
-    _verify_observations_for_recovery,  # pyright: ignore[reportPrivateUsage]
-    _write_recovery_decision,  # pyright: ignore[reportPrivateUsage]
     adjusted_observation_manifest,
     classify_restore_trash_ownership,
     classify_restore_trash_relations,
@@ -251,7 +243,7 @@ def test_adjusted_observation_manifest_does_not_synthesize_observed_deep_dir() -
 
 
 # ---------------------------------------------------------------------------
-# _classify_observation：按 EntryKind 区分，不依赖 sha256=None
+# 持久 mutation 夹具：用于公开的索引决策接口
 # ---------------------------------------------------------------------------
 
 
@@ -266,86 +258,6 @@ def _journal_mutation(
         original=None,
         staged=None,
         applied=False,
-    )
-
-
-def test_classify_observation_new_file_requires_missing_not_sha256_none() -> None:
-    """新建文件（before=None）只有 MISSING 才是 before；目录/符号链接等 sha256=None
-    的路径类型变化必须分类为 unknown，不能被误当成本操作创建的文件前态。"""
-    from draft.operations import _classify_observation  # pyright: ignore[reportPrivateUsage]
-
-    mutation = _journal_mutation(Path("pages/new.md"), MutationKind.WRITE, None, "after")
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/new.md"), kind=EntryKind.MISSING)
-        )
-        == "before"
-    )
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/new.md"), kind=EntryKind.DIRECTORY, members=()),
-        )
-        == "unknown"
-    )
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/new.md"), kind=EntryKind.SYMLINK)
-        )
-        == "unknown"
-    )
-
-
-def test_classify_observation_delete_requires_file_before() -> None:
-    """DELETE 的 before 态必须是 FILE 摘要匹配；目录占位为 unknown。"""
-    from draft.operations import _classify_observation  # pyright: ignore[reportPrivateUsage]
-
-    mutation = _journal_mutation(Path("pages/a.md"), MutationKind.DELETE, "before", None)
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.FILE, sha256="before"),
-        )
-        == "before"
-    )
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/a.md"), kind=EntryKind.MISSING)
-        )
-        == "after"
-    )
-    assert (
-        _classify_observation(
-            mutation, Observation(path=Path("pages/a.md"), kind=EntryKind.DIRECTORY, members=())
-        )
-        == "unknown"
-    )
-
-
-def test_classify_observation_write_distinguishes_by_digest_on_file() -> None:
-    from draft.operations import _classify_observation  # pyright: ignore[reportPrivateUsage]
-
-    mutation = _journal_mutation(Path("pages/a.md"), MutationKind.WRITE, "before", "after")
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.FILE, sha256="after"),
-        )
-        == "after"
-    )
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.FILE, sha256="before"),
-        )
-        == "before"
-    )
-    assert (
-        _classify_observation(
-            mutation,
-            Observation(path=Path("pages/a.md"), kind=EntryKind.DIRECTORY, members=()),
-        )
-        == "unknown"
     )
 
 
@@ -369,66 +281,6 @@ def test_explained_directory_deltas_creates_ancestor_chain() -> None:
     # 删除只改直接父目录。
     assert removed[Path("pages")] == {"topic.md"}
     assert Path("pages/topic") not in removed
-
-
-def test_verify_recovery_uses_probe_not_direct_fs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """注入 fake 探针时，mutation 分类与目录比较都走探针，不访问真实文件系统。"""
-    import draft.operations as ops_module
-
-    class FakeProbe:
-        def __init__(self, states: dict[Path, Observation]) -> None:
-            self.states = states
-
-        def observe(self, path: Path) -> Observation:
-            return self.states.get(path, Observation(path=path, kind=EntryKind.MISSING))
-
-    new_sha = "a" * 64
-    probe = FakeProbe(
-        {
-            Path("pages/new.md"): Observation(Path("pages/new.md"), EntryKind.FILE, sha256=new_sha),
-            Path("pages"): directory_observation(Path("pages"), ("new.md",)),
-        }
-    )
-
-    def boom(*args: object, **kwargs: object) -> None:
-        raise AssertionError("sha256_file must not be called with injected probe")
-
-    monkeypatch.setattr(ops_module, "sha256_file", boom)
-
-    journal = Journal(
-        operation_id="a" * 32,
-        kind=OperationKind.CREATE,
-        phase=OperationPhase.APPLYING,
-        root_state=RootState.REGISTERED,
-        observations=ObservationManifest(entries=(directory_observation(Path("pages"), ()),)),
-        mutations=(
-            JournalMutation(
-                Path("pages/new.md"),
-                MutationKind.WRITE,
-                None,
-                new_sha,
-                None,
-                None,
-                True,
-            ),
-        ),
-        remove_empty_directories=(),
-        metadata={},
-        directory=Path(".draft/operations") / ("a" * 32),
-        link_index_revision=None,
-        link_index_result=None,
-        link_index_sha256=None,
-    )
-    changed, _ = _verify_observations_for_recovery(
-        Path("."),
-        journal,
-        (),
-        probe=probe,  # type: ignore[arg-type]
-    )
-    # 新文件 at after：pages 目录成员变化可解释，无外部变化。
-    assert changed == ()
 
 
 # ---------------------------------------------------------------------------
@@ -907,33 +759,62 @@ def test_link_index_update_rejects_borrowed_phases(phase: OperationPhase) -> Non
     assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
 
 
-def test_authority_tables_model_link_index_phases() -> None:
-    assert (
-        OperationPhase.VALIDATING,
+@pytest.mark.parametrize(
+    "phase",
+    [
+        OperationPhase.ALLOCATING,
         OperationPhase.LINK_INDEX_UPDATING,
-    ) in _EDGES_BY_KIND[OperationKind.MOVE]
-    assert (
-        OperationPhase.LINK_INDEX_UPDATING,
-        OperationPhase.ROLLING_BACK,
-    ) not in _EDGES_BY_KIND[OperationKind.MOVE]
-    assert _PHASES_BY_KIND[OperationKind.LINK_INDEX_UPDATE] == frozenset(
-        {
-            OperationPhase.ALLOCATING,
-            OperationPhase.LINK_INDEX_UPDATING,
-            OperationPhase.LINK_INDEX_PUBLISHED,
-            OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
-            OperationPhase.COMPLETED,
-            OperationPhase.ROLLED_BACK,
-        }
+        OperationPhase.LINK_INDEX_PUBLISHED,
+        OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
+        OperationPhase.COMPLETED,
+        OperationPhase.ROLLED_BACK,
+    ],
+)
+def test_link_index_update_accepts_its_own_phase(phase: OperationPhase) -> None:
+    published = phase in (OperationPhase.LINK_INDEX_PUBLISHED, OperationPhase.COMPLETED)
+    rebuild = phase is OperationPhase.LINK_INDEX_REBUILD_REQUIRED
+    journal = dataclasses.replace(
+        _journal(),
+        kind=OperationKind.LINK_INDEX_UPDATE,
+        phase=phase,
+        link_index_revision=(
+            "1" if published or rebuild or phase is OperationPhase.LINK_INDEX_UPDATING else None
+        ),
+        link_index_result=(
+            LinkIndexResult.PUBLISHED
+            if published
+            else (LinkIndexResult.REBUILD_REQUIRED if rebuild else None)
+        ),
+        link_index_sha256="a" * 64 if published else None,
     )
 
+    validate_journal_kind_phase(journal, path=Path("journal.json"))
 
-def test_journal_to_json_omits_forbidden_index_fields_before_index_phase() -> None:
-    journal = _journal()
-    payload = json.loads(_journal_to_json(journal).decode("utf-8"))
-    assert "link_index_revision" not in payload
-    assert "link_index_result" not in payload
-    assert "link_index_sha256" not in payload
+
+def test_move_can_begin_link_index_update_after_validation() -> None:
+    old = dataclasses.replace(_journal(), kind=OperationKind.MOVE, phase=OperationPhase.VALIDATING)
+    new = dataclasses.replace(
+        old, phase=OperationPhase.LINK_INDEX_UPDATING, link_index_revision="1"
+    )
+
+    validate_journal_transition(old, new, path=Path("journal.json"))
+
+
+def test_move_cannot_start_rollback_after_link_index_update_begins() -> None:
+    old = dataclasses.replace(
+        _journal(),
+        kind=OperationKind.MOVE,
+        phase=OperationPhase.LINK_INDEX_UPDATING,
+        link_index_revision="1",
+    )
+    new = dataclasses.replace(old, phase=OperationPhase.ROLLING_BACK, link_index_revision=None)
+    path = Path("journal.json")
+
+    with pytest.raises(DraftError) as caught:
+        validate_journal_transition(old, new, path=path)
+
+    assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
+    assert caught.value.paths == (path,)
 
 
 # ---------------------------------------------------------------------------
@@ -1059,61 +940,6 @@ def test_planned_empty_directory_cleanup_requires_link_index() -> None:
     assert operation_changes_link_index(journal) is True
 
 
-def test_journal_to_json_serializes_published_index_fields() -> None:
-    journal = dataclasses.replace(
-        _journal(),
-        phase=OperationPhase.LINK_INDEX_PUBLISHED,
-        link_index_revision="1",
-        link_index_result=LinkIndexResult.PUBLISHED,
-        link_index_sha256="a" * 64,
-    )
-    payload = json.loads(_journal_to_json(journal).decode("utf-8"))
-    assert payload["link_index_revision"] == "1"
-    assert payload["link_index_result"] == "published"
-    assert payload["link_index_sha256"] == "a" * 64
-
-
-def test_journal_to_json_omits_rebuild_sha256() -> None:
-    journal = dataclasses.replace(
-        _journal(),
-        phase=OperationPhase.LINK_INDEX_REBUILD_REQUIRED,
-        link_index_revision="2",
-        link_index_result=LinkIndexResult.REBUILD_REQUIRED,
-        link_index_sha256=None,
-    )
-    payload = json.loads(_journal_to_json(journal).decode("utf-8"))
-    assert payload["link_index_revision"] == "2"
-    assert payload["link_index_result"] == "rebuild_required"
-    assert "link_index_sha256" not in payload
-
-
-def test_parse_journal_round_trips_link_index_fields() -> None:
-    journal = dataclasses.replace(
-        _journal(),
-        mutations=(),
-        phase=OperationPhase.LINK_INDEX_PUBLISHED,
-        link_index_revision="1",
-        link_index_result=LinkIndexResult.PUBLISHED,
-        link_index_sha256="a" * 64,
-    )
-    decoded = json.loads(_journal_to_json(journal).decode("utf-8"))
-    parsed = _parse_journal(decoded, journal.directory / "journal.json")
-    assert parsed.link_index_revision == "1"
-    assert parsed.link_index_result is LinkIndexResult.PUBLISHED
-    assert parsed.link_index_sha256 == "a" * 64
-
-
-@pytest.mark.parametrize(
-    "field",
-    ["link_index_revision", "link_index_result", "link_index_sha256"],
-)
-def test_parse_journal_rejects_explicit_null_index_field(field: str) -> None:
-    payload = _journal_payload([])
-    payload[field] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(payload, _parse_path())
-
-
 # ---------------------------------------------------------------------------
 # has_handoff_failure / handoff_failure_metadata
 # ---------------------------------------------------------------------------
@@ -1231,21 +1057,6 @@ def _journal_with_metadata(metadata: dict[str, str]) -> Journal:
     )
 
 
-def test_persisted_public_paths_returns_parsed_paths() -> None:
-    from draft.operations import _persisted_public_paths  # pyright: ignore[reportPrivateUsage]
-
-    journal = _journal_with_metadata(
-        {"public_changed_paths": json.dumps(["conclusions.md", "index.md"])}
-    )
-    assert _persisted_public_paths(journal) == (Path("conclusions.md"), Path("index.md"))
-
-
-def test_persisted_public_paths_missing_returns_none() -> None:
-    from draft.operations import _persisted_public_paths  # pyright: ignore[reportPrivateUsage]
-
-    assert _persisted_public_paths(_journal_with_metadata({})) is None
-
-
 @pytest.mark.parametrize(
     "raw",
     ["not-json", '{"a": 1}', '"str"', "42", "[1]", '["conclusions.md", 2]'],
@@ -1272,289 +1083,6 @@ def test_persisted_public_paths_unsafe_entry_raises(entry: str) -> None:
     )
     with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
         _persisted_public_paths(journal)
-
-
-def test_recover_changed_paths_prefers_persisted() -> None:
-    from draft.operations import _recover_changed_paths  # pyright: ignore[reportPrivateUsage]
-
-    journal = _journal_with_metadata({"public_changed_paths": json.dumps(["conclusions.md"])})
-    assert _recover_changed_paths(journal) == (Path("conclusions.md"),)
-
-
-def test_recover_changed_paths_missing_returns_public_mutations_only() -> None:
-    """旧日志缺元数据时只回退到公开安全的 mutation 路径，绝不公开 .draft/。"""
-    from draft.operations import _recover_changed_paths  # pyright: ignore[reportPrivateUsage]
-
-    result = _recover_changed_paths(_journal_with_metadata({}))
-    assert result == (Path("conclusions.md"), Path("index.md"))
-    assert all(".draft" not in path.parts for path in result)
-
-
-# ---------------------------------------------------------------------------
-# _parse_journal：单一解析边界的形状与协议验证（回归 H5）
-# ---------------------------------------------------------------------------
-
-
-def _journal_payload(
-    mutations: list[dict[str, object]],
-    *,
-    operation_id: str = "a" * 32,
-    kind: str = OperationKind.CREATE.value,
-    phase: str = OperationPhase.PREPARED.value,
-    link_index_revision: str | None | object = ...,
-    link_index_result: LinkIndexResult | None | object = ...,
-    link_index_sha256: str | None | object = ...,
-) -> dict[str, object]:
-    """构造解析输入；mutation 缺省字段由各用例显式给出，不再复制默认值。
-
-    ``...`` 表示索引键缺省（合法阶段必须缺失）；传入 ``None`` 表示显式 null
-    （解析器必须拒绝）。索引阶段字段由 ``validate_journal_kind_phase`` 校验。
-    """
-    payload: dict[str, object] = {
-        "journal_version": JOURNAL_VERSION,
-        "operation_id": operation_id,
-        "kind": kind,
-        "phase": phase,
-        "root_state": RootState.REGISTERED.value,
-        "observations": [],
-        "mutations": mutations,
-        "remove_empty_directories": [],
-        "metadata": {},
-    }
-    if link_index_revision is not ...:
-        payload["link_index_revision"] = link_index_revision
-    if link_index_result is not ...:
-        payload["link_index_result"] = (
-            link_index_result.value
-            if isinstance(link_index_result, LinkIndexResult)
-            else link_index_result
-        )
-    if link_index_sha256 is not ...:
-        payload["link_index_sha256"] = link_index_sha256
-    return payload
-
-
-def _parse_path(operation_id: str = "a" * 32) -> Path:
-    return Path(f"{operation_id}/journal.json")
-
-
-def _write_mutation(
-    index: int,
-    *,
-    path: str = "pages/a.md",
-    before: str | None = None,
-    staged: str | None | object = ...,
-) -> dict[str, object]:
-    return {
-        "path": path,
-        "kind": "write",
-        "before_sha256": before,
-        "after_sha256": "b" * 64,
-        "original": f"originals/{index:04d}.bin" if before is not None else None,
-        "staged": f"staged/{index:04d}.bin" if staged is ... else staged,
-        "applied": False,
-    }
-
-
-def _delete_mutation(
-    index: int,
-    *,
-    path: str = "pages/d.md",
-    original: str | None | object = ...,
-) -> dict[str, object]:
-    return {
-        "path": path,
-        "kind": "delete",
-        "before_sha256": "c" * 64,
-        "after_sha256": None,
-        "original": f"originals/{index:04d}.bin" if original is ... else original,
-        "staged": None,
-        "applied": False,
-    }
-
-
-def test_parse_journal_valid_write_and_delete_yields_constrained_paths() -> None:
-    journal = _parse_journal(
-        _journal_payload(
-            [
-                _write_mutation(0, before="a" * 64),
-                _delete_mutation(1),
-            ]
-        ),
-        _parse_path(),
-    )
-    write, delete = journal.mutations
-    assert write.original == Path("originals/0000.bin")
-    assert write.staged == Path("staged/0000.bin")
-    assert delete.original == Path("originals/0001.bin")
-    assert delete.staged is None
-
-
-def test_parse_journal_accepts_new_write_without_original() -> None:
-    journal = _parse_journal(_journal_payload([_write_mutation(0)]), _parse_path())
-    assert journal.mutations[0].original is None
-    assert journal.mutations[0].staged == Path("staged/0000.bin")
-
-
-@pytest.mark.parametrize(
-    "field",
-    ["/etc/passwd", "../escape.bin", "originals/../x.bin", "staged/0000.bin", "other/0000.bin"],
-)
-def test_parse_journal_rejects_unsafe_original_before_any_io(field: str) -> None:
-    bad = _write_mutation(0, before="a" * 64)
-    bad["original"] = field
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_wrong_original_index() -> None:
-    bad = _write_mutation(0, before="a" * 64)
-    bad["original"] = "originals/0001.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_staged_on_delete() -> None:
-    bad = _delete_mutation(0)
-    bad["staged"] = "staged/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_staged_missing_on_write() -> None:
-    bad = _write_mutation(0)
-    bad["staged"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_original_missing_when_before_present() -> None:
-    bad = _write_mutation(0, before="a" * 64)
-    bad["original"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_original_present_on_new_write() -> None:
-    bad = _write_mutation(0)
-    bad["original"] = "originals/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-@pytest.mark.parametrize("hash_field", ["before_sha256", "after_sha256"])
-def test_parse_journal_rejects_non_64hex_hash(hash_field: str) -> None:
-    bad = _write_mutation(0)
-    bad[hash_field] = "deadbeef"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_delete_without_before() -> None:
-    bad = _delete_mutation(0)
-    bad["before_sha256"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_delete_with_after() -> None:
-    bad = _delete_mutation(0)
-    bad["after_sha256"] = "b" * 64
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_write_without_after() -> None:
-    bad = _write_mutation(0)
-    bad["after_sha256"] = None
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([bad]), _parse_path())
-
-
-def test_parse_journal_rejects_duplicate_target_path() -> None:
-    mutations = [
-        _write_mutation(0, path="pages/a.md"),
-        _write_mutation(1, path="pages/a.md", before="a" * 64),
-    ]
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload(mutations), _parse_path())
-
-
-def test_parse_journal_rejects_duplicate_original_path() -> None:
-    first = _write_mutation(0, before="a" * 64)
-    second = _write_mutation(1, path="pages/b.md", before="b" * 64)
-    second["original"] = "originals/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([first, second]), _parse_path())
-
-
-def test_parse_journal_rejects_duplicate_staged_path() -> None:
-    first = _write_mutation(0)
-    second = _write_mutation(1, path="pages/b.md")
-    second["staged"] = "staged/0000.bin"
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([first, second]), _parse_path())
-
-
-@pytest.mark.parametrize("path", ["", ".", "./", "pages/."])
-def test_parse_journal_rejects_empty_or_dot_mutation_path(path: str) -> None:
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(_journal_payload([_write_mutation(0, path=path)]), _parse_path())
-
-
-# ---------------------------------------------------------------------------
-# _write_recovery_decision：WRITE 恢复决策表（回归 H3）
-# ---------------------------------------------------------------------------
-
-_BEFORE = "b" * 64
-_AFTER = "a" * 64
-
-
-@pytest.mark.parametrize(
-    "target_kind,target_digest,temp_kind,temp_digest,before,expected",
-    [
-        # target=before（文件摘要匹配 before；新建文件 before=None 且尚未创建）：
-        (EntryKind.FILE, _BEFORE, EntryKind.MISSING, None, _BEFORE, "forward"),
-        (EntryKind.FILE, _BEFORE, EntryKind.FILE, _AFTER, _BEFORE, "consume"),
-        (EntryKind.FILE, _BEFORE, EntryKind.FILE, "x" * 64, _BEFORE, "external"),
-        (EntryKind.FILE, _BEFORE, EntryKind.DIRECTORY, None, _BEFORE, "external"),
-        (EntryKind.FILE, _BEFORE, EntryKind.SYMLINK, None, _BEFORE, "external"),
-        (EntryKind.FILE, _BEFORE, EntryKind.OTHER, None, _BEFORE, "external"),
-        (EntryKind.MISSING, None, EntryKind.MISSING, None, None, "forward"),
-        (EntryKind.MISSING, None, EntryKind.FILE, _AFTER, None, "consume"),
-        # target=after（文件摘要匹配 after）：任何共存 temp 都是外部变化。
-        (EntryKind.FILE, _AFTER, EntryKind.MISSING, None, _BEFORE, "forward"),
-        (EntryKind.FILE, _AFTER, EntryKind.FILE, _AFTER, _BEFORE, "external"),
-        (EntryKind.FILE, _AFTER, EntryKind.FILE, "x" * 64, _BEFORE, "external"),
-        (EntryKind.FILE, _AFTER, EntryKind.DIRECTORY, None, _BEFORE, "external"),
-        (EntryKind.FILE, _AFTER, EntryKind.SYMLINK, None, _BEFORE, "external"),
-        # target=unknown：一律 external。
-        (EntryKind.DIRECTORY, None, EntryKind.MISSING, None, _BEFORE, "external"),
-        (EntryKind.FILE, "y" * 64, EntryKind.MISSING, None, _BEFORE, "external"),
-        (EntryKind.MISSING, None, EntryKind.MISSING, None, _BEFORE, "external"),
-        (EntryKind.SYMLINK, None, EntryKind.FILE, _AFTER, None, "external"),
-    ],
-)
-def test_write_recovery_decision_table(
-    target_kind: EntryKind,
-    target_digest: str | None,
-    temp_kind: EntryKind,
-    temp_digest: str | None,
-    before: str | None,
-    expected: str,
-) -> None:
-    """决策表预期由测试数据独立给出，不复制生产算法。"""
-    assert (
-        _write_recovery_decision(
-            before=before,
-            after=_AFTER,
-            target_kind=target_kind,
-            target_digest=target_digest,
-            temp_kind=temp_kind,
-            temp_digest=temp_digest,
-        )
-        == expected
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1768,90 +1296,6 @@ def test_restore_trash_validation_prioritizes_all_restore_plans_before_reverse_g
     assert caught.value.code == OPERATION_PLAN_INVALID
 
 
-def test_effective_reader_checks_current_and_pending_raw_metadata_before_selection() -> None:
-    """pending 不能掩盖 current 的 raw/type 损坏。"""
-    restore_id = "a" * 32
-    trash_id = "b" * 32
-    current = _j(
-        kind=OperationKind.RESTORE,
-        op_id=restore_id,
-        metadata={"invalid": 1},  # type: ignore[arg-type]
-    )
-    pending = _j(
-        kind=OperationKind.RESTORE,
-        op_id=restore_id,
-        metadata={"restores_trash_operation": trash_id},
-    )
-    trash = _j(
-        OperationPhase.TRASH_RETAINED,
-        kind=OperationKind.TRASH,
-        op_id=trash_id,
-    )
-    discoveries = (
-        operations_module._UnlockedRecoveryDiscovery(  # pyright: ignore[reportPrivateUsage]
-            restore_id,
-            current,
-            pending,
-            frozenset({"journal.json", "journal.json.pending"}),
-            current.directory,
-        ),
-        operations_module._UnlockedRecoveryDiscovery(  # pyright: ignore[reportPrivateUsage]
-            trash_id,
-            trash,
-            None,
-            frozenset({"journal.json"}),
-            trash.directory,
-        ),
-    )
-
-    with pytest.raises(DraftError) as caught:
-        operations_module._effective_recovery_journals(  # pyright: ignore[reportPrivateUsage]
-            discoveries
-        )
-
-    assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
-
-
-def test_effective_reader_checks_current_restore_plan_before_pending_selection() -> None:
-    """pending 不能掩盖 current 缺失的 R forward plan。"""
-    restore_id = "a" * 32
-    trash_id = "b" * 32
-    current = _j(kind=OperationKind.RESTORE, op_id=restore_id, metadata={})
-    pending = _j(
-        kind=OperationKind.RESTORE,
-        op_id=restore_id,
-        metadata={"restores_trash_operation": trash_id},
-    )
-    trash = _j(
-        OperationPhase.TRASH_RETAINED,
-        kind=OperationKind.TRASH,
-        op_id=trash_id,
-    )
-    discoveries = (
-        operations_module._UnlockedRecoveryDiscovery(  # pyright: ignore[reportPrivateUsage]
-            restore_id,
-            current,
-            pending,
-            frozenset({"journal.json", "journal.json.pending"}),
-            current.directory,
-        ),
-        operations_module._UnlockedRecoveryDiscovery(  # pyright: ignore[reportPrivateUsage]
-            trash_id,
-            trash,
-            None,
-            frozenset({"journal.json"}),
-            trash.directory,
-        ),
-    )
-
-    with pytest.raises(DraftError) as caught:
-        operations_module._effective_recovery_journals(  # pyright: ignore[reportPrivateUsage]
-            discoveries
-        )
-
-    assert caught.value.code == OPERATION_PLAN_INVALID
-
-
 @pytest.mark.parametrize(
     ("journals", "expected_status", "expected_code"),
     [
@@ -1870,21 +1314,21 @@ def test_effective_reader_checks_current_restore_plan_before_pending_selection()
             RestoreTrashRelation.DANGLING_TARGET,
             CheckCode.OPERATION_INCONSISTENT_STATE.value,
         ),
-            (
-                {
-                    **_restore_trash_pair(
-                        trash_metadata={"restore_operation_id": "c" * 32},
-                    ),
-                    "c" * 32: _j(
-                        OperationPhase.ALLOCATING,
-                        kind=OperationKind.RESTORE,
-                        op_id="c" * 32,
-                        metadata={"restores_trash_operation": "d" * 32},
-                    ),
-                },
-                RestoreTrashRelation.MISMATCHED,
-                CheckCode.OPERATION_INCONSISTENT_STATE.value,
-            ),
+        (
+            {
+                **_restore_trash_pair(
+                    trash_metadata={"restore_operation_id": "c" * 32},
+                ),
+                "c" * 32: _j(
+                    OperationPhase.ALLOCATING,
+                    kind=OperationKind.RESTORE,
+                    op_id="c" * 32,
+                    metadata={"restores_trash_operation": "d" * 32},
+                ),
+            },
+            RestoreTrashRelation.MISMATCHED,
+            CheckCode.OPERATION_INCONSISTENT_STATE.value,
+        ),
         (
             {
                 **_restore_trash_pair(
@@ -2353,548 +1797,65 @@ def test_journal_transition_rolling_back_rejects_unknown_edges() -> None:
         )
 
 
-def test_parse_journal_rejects_phase_not_owned_by_kind() -> None:
-    """磁盘读取必须拒绝该 kind 不拥有的 phase（回归 M1：parser 也验证 kind-phase）。"""
-    payload = _journal_payload([_write_mutation(0)], phase="trash_retained")
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(payload, _parse_path())
+@pytest.mark.parametrize(
+    ("artifact", "created", "expected"),
+    [
+        pytest.param("pages/a.md.pending", (), True, id="absent-in-observed-directory"),
+        pytest.param("pages/a.md", (), False, id="existing-entry"),
+        pytest.param("pages/a.md/x.pending", (), False, id="parent-is-file"),
+        pytest.param("pages/new/x.pending", (), False, id="no-creation-planned"),
+        pytest.param("pages/new/x.pending", ("pages/new",), True, id="one-planned-parent"),
+        pytest.param(
+            "pages/new/deeper/x.pending", ("pages/new/deeper",), False, id="missing-outer-parent"
+        ),
+        pytest.param(
+            "pages/new/deeper/x.pending", ("pages/new",), False, id="missing-immediate-parent"
+        ),
+        pytest.param(
+            "pages/new/deeper/x.pending",
+            ("pages/new", "pages/new/deeper"),
+            True,
+            id="every-missing-parent-planned",
+        ),
+    ],
+)
+def test_artifact_plan_time_absent_requires_every_missing_parent(
+    artifact: str, created: tuple[str, ...], expected: bool
+) -> None:
+    from draft.operations import artifact_plan_time_absent
 
-
-def test_parse_journal_rejects_recover_kind() -> None:
-    """RECOVER 不得形成持久 journal：解析即拒绝。"""
-    payload = _journal_payload([_write_mutation(0)], kind="recover")
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _parse_journal(payload, _parse_path())
-
-
-def test_artifact_plan_time_absent() -> None:
-    """计划时缺失证明：只有正向证据且祖先链由本操作创建才拥有（第十轮 H4）。"""
-    from draft.operations import (
-        _planned_created_directory_closure,  # pyright: ignore[reportPrivateUsage]
-        artifact_plan_time_absent,
-    )
-
-    dir_obs = ObservationManifest(
+    observed = ObservationManifest(
         entries=(
-            Observation(path=Path("pages"), kind=EntryKind.DIRECTORY, members=("a.md",)),
+            directory_observation(Path("pages"), ("a.md",)),
             file_observation(Path("pages/a.md"), b"a"),
         )
     )
-    planned = _planned_created_directory_closure(dir_obs, ())
-    assert planned == frozenset()
-    # 父目录已观察 DIRECTORY 且不含该名字：精确缺失即拥有。
+    assert (
+        artifact_plan_time_absent(
+            observed, Path(artifact), planned_created_directories=frozenset(map(Path, created))
+        )
+        is expected
+    )
+
+
+def test_artifact_plan_time_absent_rejects_unobserved_path() -> None:
+    from draft.operations import artifact_plan_time_absent
+
+    assert not artifact_plan_time_absent(
+        EMPTY_OBSERVATIONS,
+        Path("pages/a.md.pending"),
+        planned_created_directories=frozenset({Path("pages")}),
+    )
+
+
+def test_artifact_plan_time_absent_accepts_explicitly_missing_planned_parent() -> None:
+    from draft.operations import artifact_plan_time_absent
+
+    parent = Path("pages/foo")
+    observed = ObservationManifest(entries=(Observation(path=parent, kind=EntryKind.MISSING),))
+    assert not artifact_plan_time_absent(
+        observed, parent / "x.pending", planned_created_directories=frozenset()
+    )
     assert artifact_plan_time_absent(
-        dir_obs, Path("pages/a.md.pending"), planned_created_directories=planned
+        observed, parent / "x.pending", planned_created_directories=frozenset({parent})
     )
-    # 父目录明确含名字：不拥有。
-    assert not artifact_plan_time_absent(
-        dir_obs, Path("pages/a.md"), planned_created_directories=planned
-    )
-    # 没有观察：无证据，不拥有。
-    assert not artifact_plan_time_absent(
-        EMPTY_OBSERVATIONS, Path("pages/a.md.pending"), planned_created_directories=frozenset()
-    )
-    # 父为 FILE/SYMLINK/OTHER：不拥有。
-    file_parent = ObservationManifest(entries=(file_observation(Path("pages/a.md"), b"a"),))
-    assert not artifact_plan_time_absent(
-        file_parent, Path("pages/a.md/x.pending"), planned_created_directories=frozenset()
-    )
-    # 缺失祖先不在创建闭包内：不拥有。
-    no_obs = ObservationManifest(
-        entries=(Observation(path=Path("pages/foo"), kind=EntryKind.MISSING),)
-    )
-    assert not artifact_plan_time_absent(
-        no_obs, Path("pages/foo/x.pending"), planned_created_directories=frozenset()
-    )
-    # 缺失祖先在本操作创建闭包内：拥有。
-    assert artifact_plan_time_absent(
-        no_obs,
-        Path("pages/foo/x.pending"),
-        planned_created_directories=frozenset({Path("pages/foo")}),
-    )
-    # 创建闭包只包含 mutation 目标缺失祖先。
-    mutated = ObservationManifest(
-        entries=(
-            Observation(path=Path("pages"), kind=EntryKind.DIRECTORY, members=()),
-            Observation(path=Path("pages/foo"), kind=EntryKind.MISSING),
-        )
-    )
-    from draft.operations import JournalMutation as _JM  # pyright: ignore[reportPrivateUsage]
-
-    planned2 = _planned_created_directory_closure(
-        mutated,
-        (_JM(Path("pages/foo/leaf.md"), MutationKind.WRITE, None, "a" * 64, None, None, False),),
-    )
-    assert planned2 == frozenset({Path("pages/foo")})
-
-
-def test_mutation_artifact_actions_forward() -> None:
-    """正向应用的方向感知决策表（第十轮 H3）。"""
-    from draft.operations import (  # pyright: ignore[reportPrivateUsage]
-        ArtifactState,
-        MutationDirection,
-        MutationRole,
-        mutation_artifact_actions,
-    )
-
-    D = MutationDirection.FORWARD
-    S = ArtifactState
-    P = "publish_pending"
-    Pk = "publish_staged"
-    Cp = "consume_pending"
-    Cq = "consume_quarantine"
-    R = "retry_apply"
-    Done = "done"
-    Ex = "external"
-
-    def act(
-        role: MutationRole,
-        t: ArtifactState,
-        p: ArtifactState,
-        q: ArtifactState,
-        *,
-        po: bool = False,
-        qo: bool = False,
-    ) -> tuple[object, ...]:
-        return mutation_artifact_actions(
-            direction=D,
-            role=role,
-            target=t,
-            pending=p,
-            quarantine=q,
-            pending_owned=po,
-            quarantine_owned=qo,
-        )
-
-    # forward NEW_WRITE。
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.AFTER, S.MISSING, po=True) == (P, Done)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.AFTER, S.MISSING, po=True) == (Cp, Done)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.AFTER, S.MISSING, po=False) == (Ex,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.AFTER) == (Ex,)
-    assert act(MutationRole.NEW_WRITE, S.WRONG, S.MISSING, S.MISSING) == (Ex,)
-    # forward REWRITE_WRITE。
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.BEFORE, qo=True) == (Cq, R)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.MISSING, S.BEFORE, qo=True) == (
-        Pk,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.AFTER, S.BEFORE, po=True, qo=True) == (
-        P,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.BEFORE, qo=True) == (Cq, Done)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.AFTER, S.BEFORE, po=True, qo=True) == (
-        Cp,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.AFTER, S.MISSING, po=True) == (Cp, Done)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.BEFORE, qo=False) == (Ex,)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.AFTER, S.BEFORE, po=False, qo=True) == (Ex,)
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.AFTER, S.MISSING, po=True) == (Ex,)
-    # forward DELETE。
-    assert act(MutationRole.DELETE, S.BEFORE, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.DELETE, S.BEFORE, S.MISSING, S.BEFORE, qo=True) == (Cq, R)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.BEFORE, qo=True) == (Cq, Done)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.DELETE, S.BEFORE, S.AFTER, S.MISSING, po=True) == (Ex,)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.BEFORE, qo=False) == (Ex,)
-
-
-def test_mutation_artifact_actions_rollback() -> None:
-    """回滚方向的方向感知决策表（第十轮 H3）：quarantine 保存 AFTER、pending 保存 BEFORE。"""
-    from draft.operations import (  # pyright: ignore[reportPrivateUsage]
-        ArtifactState,
-        MutationDirection,
-        MutationRole,
-        mutation_artifact_actions,
-    )
-
-    D = MutationDirection.ROLLBACK
-    S = ArtifactState
-    P = "publish_pending"
-    Po = "publish_original"
-    Cp = "consume_pending"
-    Cq = "consume_quarantine"
-    R = "retry_apply"
-    Done = "done"
-    Ex = "external"
-
-    def act(
-        role: MutationRole,
-        t: ArtifactState,
-        p: ArtifactState,
-        q: ArtifactState,
-        *,
-        po: bool = False,
-        qo: bool = False,
-    ) -> tuple[object, ...]:
-        return mutation_artifact_actions(
-            direction=D,
-            role=role,
-            target=t,
-            pending=p,
-            quarantine=q,
-            pending_owned=po,
-            quarantine_owned=qo,
-        )
-
-    # rollback NEW_WRITE（删除 after）。
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.AFTER, qo=True) == (Cq, R)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.MISSING, S.AFTER, qo=True) == (Cq, Done)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.NEW_WRITE, S.AFTER, S.MISSING, S.AFTER, qo=False) == (Ex,)
-    assert act(MutationRole.NEW_WRITE, S.MISSING, S.BEFORE, S.MISSING, po=True) == (Ex,)
-    # rollback REWRITE_WRITE。
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.MISSING, S.AFTER, qo=True) == (Cq, R)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.MISSING, S.AFTER, qo=True) == (
-        Po,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.BEFORE, S.AFTER, po=True, qo=True) == (
-        P,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.AFTER, qo=True) == (Cq, Done)
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.BEFORE, S.AFTER, po=True, qo=True) == (
-        Cp,
-        Cq,
-        Done,
-    )
-    assert act(MutationRole.REWRITE_WRITE, S.BEFORE, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.REWRITE_WRITE, S.AFTER, S.BEFORE, S.MISSING, po=True) == (Ex,)
-    assert act(MutationRole.REWRITE_WRITE, S.MISSING, S.BEFORE, S.AFTER, po=False, qo=True) == (Ex,)
-    # rollback DELETE。
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.MISSING) == (R,)
-    assert act(MutationRole.DELETE, S.MISSING, S.BEFORE, S.MISSING, po=True) == (P, Done)
-    assert act(MutationRole.DELETE, S.BEFORE, S.MISSING, S.MISSING) == (Done,)
-    assert act(MutationRole.DELETE, S.BEFORE, S.BEFORE, S.MISSING, po=True) == (Cp, Done)
-    assert act(MutationRole.DELETE, S.MISSING, S.BEFORE, S.MISSING, po=False) == (Ex,)
-    assert act(MutationRole.DELETE, S.MISSING, S.MISSING, S.AFTER, qo=True) == (Ex,)
-
-
-def test_mutation_artifact_actions_ownership_required() -> None:
-    """任何存在的 artifact 未证明计划时缺失都报外部变化（第十轮 H4）。"""
-    from draft.operations import (  # pyright: ignore[reportPrivateUsage]
-        ArtifactState,
-        MutationDirection,
-        MutationRecoveryAction,
-        MutationRole,
-        mutation_artifact_actions,
-    )
-
-    S = ArtifactState
-    cases = [
-        (MutationRole.NEW_WRITE, S.MISSING, S.AFTER, S.MISSING, False, False),
-        (MutationRole.REWRITE_WRITE, S.MISSING, S.MISSING, S.BEFORE, False, False),
-        (MutationRole.REWRITE_WRITE, S.AFTER, S.AFTER, S.MISSING, False, False),
-        (MutationRole.DELETE, S.MISSING, S.MISSING, S.BEFORE, False, False),
-    ]
-    for role, t, p, q, po, qo in cases:
-        result = mutation_artifact_actions(
-            direction=MutationDirection.FORWARD,
-            role=role,
-            target=t,
-            pending=p,
-            quarantine=q,
-            pending_owned=po,
-            quarantine_owned=qo,
-        )
-        assert result == (MutationRecoveryAction.EXTERNAL,), (role, t, p, q)
-
-
-def test_pending_decision_matrix() -> None:
-    """恢复期 pending 收敛决策表：publish/delete/ignore/external（回归 H2）。"""
-    from draft.observations import EntryKind
-    from draft.operations import _pending_decision  # pyright: ignore[reportPrivateUsage]
-
-    F, M, D, S = (
-        EntryKind.FILE,
-        EntryKind.MISSING,
-        EntryKind.DIRECTORY,
-        EntryKind.SYMLINK,
-    )
-    expected = "a" * 64
-    other = "0" * 64
-
-    # 目标缺失 + pending 授权精确 → 发布 pending。
-    assert (
-        _pending_decision(
-            target_kind=M,
-            pending_kind=F,
-            target_digest=None,
-            pending_digest=expected,
-            expected_digest=expected,
-        )
-        == "publish"
-    )
-    # 目标与 pending 都是授权精确 → pending 已消费，只删 pending。
-    assert (
-        _pending_decision(
-            target_kind=F,
-            pending_kind=F,
-            target_digest=expected,
-            pending_digest=expected,
-            expected_digest=expected,
-        )
-        == "delete"
-    )
-    # 目标已是授权精确且无 pending → 已发布。
-    assert (
-        _pending_decision(
-            target_kind=F,
-            pending_kind=M,
-            target_digest=expected,
-            pending_digest=None,
-            expected_digest=expected,
-        )
-        == "ignore"
-    )
-    # 目标与 pending 都缺失 → 无可收敛。
-    assert (
-        _pending_decision(
-            target_kind=M,
-            pending_kind=M,
-            target_digest=None,
-            pending_digest=None,
-            expected_digest=expected,
-        )
-        == "ignore"
-    )
-    # pending 摘要不符 / 类型错误（目录、符号链接）→ external，保留现场。
-    assert (
-        _pending_decision(
-            target_kind=M,
-            pending_kind=F,
-            target_digest=None,
-            pending_digest=other,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    assert (
-        _pending_decision(
-            target_kind=M,
-            pending_kind=D,
-            target_digest=None,
-            pending_digest=None,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    assert (
-        _pending_decision(
-            target_kind=M,
-            pending_kind=S,
-            target_digest=None,
-            pending_digest=None,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    # 目标被外部替换（摘要不符）→ external，不得删除/覆盖。
-    assert (
-        _pending_decision(
-            target_kind=F,
-            pending_kind=F,
-            target_digest=other,
-            pending_digest=expected,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    assert (
-        _pending_decision(
-            target_kind=F,
-            pending_kind=M,
-            target_digest=other,
-            pending_digest=None,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    # 目标类型错误（目录）+ 无 pending → external。
-    assert (
-        _pending_decision(
-            target_kind=D,
-            pending_kind=M,
-            target_digest=None,
-            pending_digest=None,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-
-
-def test_quarantine_decision_matrix() -> None:
-    """恢复期 quarantine 收敛决策表：complete/restore/delete_stale/external/ignore（回归 H3）。"""
-    from draft.observations import EntryKind
-    from draft.operations import _quarantine_decision  # pyright: ignore[reportPrivateUsage]
-
-    F, M, D, S = (
-        EntryKind.FILE,
-        EntryKind.MISSING,
-        EntryKind.DIRECTORY,
-        EntryKind.SYMLINK,
-    )
-    expected = "a" * 64
-    other = "0" * 64
-
-    # 目标缺失 + quarantine 授权精确 → 完成删除（隔离已通过验证）。
-    assert (
-        _quarantine_decision(
-            target_kind=M,
-            quarantine_kind=F,
-            target_digest=None,
-            quarantine_digest=expected,
-            expected_digest=expected,
-        )
-        == "complete"
-    )
-    # 目标与 quarantine 都是授权精确（同一 inode 中途移动）→ 删除 stale quarantine。
-    assert (
-        _quarantine_decision(
-            target_kind=F,
-            quarantine_kind=F,
-            target_digest=expected,
-            quarantine_digest=expected,
-            expected_digest=expected,
-        )
-        == "delete_stale"
-    )
-    # 目标缺失 + quarantine 摘要不符 → 恢复原名。
-    assert (
-        _quarantine_decision(
-            target_kind=M,
-            quarantine_kind=F,
-            target_digest=None,
-            quarantine_digest=other,
-            expected_digest=expected,
-        )
-        == "restore"
-    )
-    # quarantine 类型错误 / 目标被替换 → external。
-    assert (
-        _quarantine_decision(
-            target_kind=M,
-            quarantine_kind=D,
-            target_digest=None,
-            quarantine_digest=None,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    assert (
-        _quarantine_decision(
-            target_kind=M,
-            quarantine_kind=S,
-            target_digest=None,
-            quarantine_digest=None,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    assert (
-        _quarantine_decision(
-            target_kind=F,
-            quarantine_kind=F,
-            target_digest=other,
-            quarantine_digest=expected,
-            expected_digest=expected,
-        )
-        == "external"
-    )
-    # 无 quarantine → ignore。
-    assert (
-        _quarantine_decision(
-            target_kind=F,
-            quarantine_kind=M,
-            target_digest=expected,
-            quarantine_digest=None,
-            expected_digest=expected,
-        )
-        == "ignore"
-    )
-    assert (
-        _quarantine_decision(
-            target_kind=M,
-            quarantine_kind=M,
-            target_digest=None,
-            quarantine_digest=None,
-            expected_digest=expected,
-        )
-        == "ignore"
-    )
-
-
-def test_name_node_distinguishes_missing_from_stat_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """_name_node 只对 ENOENT 返回 None；其他 OSError 按 code/path 抛 DraftError（H4）。
-
-    幂等缺失只允许由 FileNotFoundError 证明；EACCES/EIO 表示"无法读取节点身份"，
-    必须阻止成功、清理与解锁，不得折叠成 missing。抛出的 DraftError 保留 __cause__。
-    """
-    import os
-
-    import draft.operations as ops_module
-    from draft.operations import _name_node  # pyright: ignore[reportPrivateUsage]
-
-    code_path = Path("/draft/.draft/operations/x/cleanup-evidence.json")
-    state = {"kind": "exists"}
-    real_stat = ops_module.os.stat
-
-    def fake_stat(
-        name: str, *, dir_fd: int | None = None, follow_symlinks: bool = True
-    ) -> os.stat_result:
-        # _name_node 始终传 dir_fd；pathlib/linecache 等无 dir_fd 调用委托真实 stat，
-        # 避免 mock 全局 os.stat 破坏无关运行时。
-        if dir_fd is None:
-            return real_stat(name, follow_symlinks=follow_symlinks)
-        kind = state["kind"]
-        if kind == "missing":
-            raise FileNotFoundError(2, "No such file")
-        if kind == "denied":
-            raise PermissionError(13, "Permission denied")
-        if kind == "eio":
-            raise OSError(5, "Input/output error")
-        return os.stat_result((0o100644, 0, 7, 1, 1000, 1000, 0, 0, 0, 0))
-
-    monkeypatch.setattr(ops_module.os, "stat", fake_stat)
-
-    state["kind"] = "missing"
-    assert (
-        _name_node(
-            3,
-            "cleanup-evidence.json",
-            code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
-            code_path=code_path,
-        )
-        is None
-    )
-    for kind in ("denied", "eio"):
-        state["kind"] = kind
-        with pytest.raises(DraftError) as caught:
-            _name_node(
-                3,
-                "cleanup-evidence.json",
-                code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
-                code_path=code_path,
-            )
-        assert caught.value.code == CheckCode.TRASH_PACKAGE_CORRUPT.value
-        assert caught.value.paths == (code_path,)
-        assert isinstance(caught.value.__cause__, OSError)
-    state["kind"] = "exists"
-    assert _name_node(
-        3, "cleanup-evidence.json", code=CheckCode.TRASH_PACKAGE_CORRUPT.value, code_path=code_path
-    ) == (0, 7)

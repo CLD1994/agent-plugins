@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from pathlib import Path
 from typing import NoReturn, cast
@@ -6,12 +7,24 @@ import pytest
 
 from draft.checker import check_draft
 from draft.cli import main
+from draft.conclusions import load_generation_graph, plan_generation
 from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
-from draft.graph import read_marker
-from draft.operations import Journal
+from draft.graph import read_marker, read_marker_snapshot
+from draft.models import OperationPhase
+from draft.operations import (
+    PUBLIC_CHANGED_PATHS_KEY,
+    DurabilityStep,
+    Journal,
+    durability_observer_scope,
+    execute_plan,
+    operation_journal_path,
+    read_journal,
+    read_lock,
+    recover,
+)
 from draft.vocabulary import ConclusionsState
-from tests.integration.support import DraftFactory
+from tests.integration.support import DraftFactory, FailingDurability
 
 CONC_INDEX = """# Topic
 
@@ -81,6 +94,46 @@ def test_generate_conclusions_creates_page_and_advances_owner(
     assert "- [甲](pages/a.md)" in conclusions
     assert read_marker(root).conclusions_state is ConclusionsState.GENERATED
     # 生成后图结构干净。
+    assert check_draft(root).errors == ()
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["ordered-effects", "legacy-mutations"])
+def test_recover_reports_only_public_paths_after_conclusions_interruption(
+    draft_factory: DraftFactory, legacy: bool
+) -> None:
+    root = build_conc_draft(draft_factory)
+    marker = read_marker_snapshot(root)
+    graph = load_generation_graph(root, marker_state=marker.state)
+    plan = plan_generation(graph, marker=marker).operation
+    assert plan is not None
+    # 旧计划没有公开影响声明；新计划的公开顺序独立于磁盘写入顺序。
+    plan = dataclasses.replace(plan, effects=() if legacy else plan.effects[::-1])
+    expected = (Path("conclusions.md"), Path("index.md"))
+    if not legacy:
+        expected = expected[::-1]
+
+    with (
+        durability_observer_scope(FailingDurability({DurabilityStep.JOURNAL_WRITE: 3})),
+        pytest.raises(DraftError) as caught,
+    ):
+        execute_plan(plan)
+
+    assert caught.value.code == CheckCode.OPERATION_DURABILITY_FAILED.value
+    operation_id = read_lock(root)
+    assert operation_id is not None
+    path = operation_journal_path(root, operation_id)
+    journal = read_journal(path)
+    assert journal.phase is OperationPhase.PREPARED
+    assert Path(".draft/draft.json") in {mutation.path for mutation in journal.mutations}
+    assert (PUBLIC_CHANGED_PATHS_KEY in journal.metadata) is not legacy
+
+    result = recover(root)
+
+    assert result.phase is OperationPhase.COMPLETED
+    assert result.changed_paths == expected
+    assert read_journal(path).phase is OperationPhase.COMPLETED
+    assert read_lock(root) is None
+    assert read_marker(root).conclusions_state is ConclusionsState.GENERATED
     assert check_draft(root).errors == ()
 
 

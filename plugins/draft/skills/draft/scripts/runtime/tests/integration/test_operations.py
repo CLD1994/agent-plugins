@@ -1,4 +1,5 @@
 import dataclasses
+import errno
 import json
 import os
 from collections.abc import Sequence
@@ -7,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from draft.diagnostic_codes import OPERATION_PLAN_INVALID, CheckCode
+from draft.diagnostic_codes import OPERATION_EXTERNAL_CHANGE, OPERATION_PLAN_INVALID, CheckCode
 from draft.errors import DraftError
 from draft.graph import load_graph, read_marker_snapshot
 from draft.models import (
@@ -25,6 +26,7 @@ from draft.operations import (
     JOURNAL_VERSION,
     DurabilityStep,
     Journal,
+    RestoreTrashRelation,
     acquire_lock,
     durability_observer_scope,
     execute_plan,
@@ -32,7 +34,10 @@ from draft.operations import (
     preallocate_journal,
     read_journal,
     read_lock,
+    read_restore_trash_relations,
     recover,
+    recover_digest_pending,
+    recover_quarantine,
     sha256_bytes,
 )
 from draft.operations import (
@@ -407,6 +412,8 @@ def test_journal_durability_steps_keep_last_durable_successor(
     assert caught.value.code == CheckCode.OPERATION_DURABILITY_FAILED.value
     current = read_journal(operation_journal_path(root, operation_id))
     assert current.phase is OperationPhase.ALLOCATING
+    payload = json.loads((journal.directory / "journal.json").read_bytes())
+    assert not {"link_index_revision", "link_index_result", "link_index_sha256"} & payload.keys()
     assert (journal.directory / "journal.json.pending").exists() is pending_expected
 
 
@@ -1151,6 +1158,259 @@ def test_recover_finishes_a_partially_applied_plan(
     assert not (root / ".draft/operation.lock").exists()
 
 
+@pytest.mark.parametrize("kind", [MutationKind.WRITE, MutationKind.DELETE])
+def test_recover_reconciles_observed_directory_when_mutation_precedes_applied_record(
+    operation_draft: Path,
+    kind: MutationKind,
+) -> None:
+    root = operation_draft
+    relative = Path("pages/support.txt")
+    target = root / relative
+    content = b"supporting material"
+    digest = sha256_bytes(content)
+    creating = kind is MutationKind.WRITE
+    if not creating:
+        target.write_bytes(content)
+    observations = graph_observations(load_graph(root), marker=read_marker_snapshot(root))
+    pages_before = observations.for_path(relative.parent)
+    assert pages_before is not None
+    assert pages_before.members == (("a.md", "b.md") if creating else ("a.md", "b.md", target.name))
+    mutation = (
+        FileMutation(relative, kind, None, digest, content)
+        if creating
+        else FileMutation(relative, kind, digest, None, None)
+    )
+    plan = OperationPlan(
+        kind=OperationKind.CREATE,
+        root=root,
+        root_state=RootState.REGISTERED,
+        observations=observations,
+        mutations=(mutation,),
+    )
+
+    class InterruptAfterMutatingFile:
+        def checkpoint(self, step: DurabilityStep) -> None:
+            if step is DurabilityStep.JOURNAL_WRITE and target.exists() is creating:
+                raise OSError(errno.EIO, "interrupted before recording the applied mutation")
+
+    with (
+        durability_observer_scope(InterruptAfterMutatingFile()),
+        pytest.raises(DraftError) as caught,
+    ):
+        execute_plan(plan)
+
+    assert caught.value.code == CheckCode.OPERATION_DURABILITY_FAILED.value
+    operation_id = read_lock(root)
+    assert operation_id is not None
+    path = operation_journal_path(root, operation_id)
+    interrupted = read_journal(path)
+    assert interrupted.phase is OperationPhase.APPLYING
+    assert tuple(item.applied for item in interrupted.mutations) == (False,)
+    assert target.exists() is creating
+    if creating:
+        assert target.read_bytes() == content
+
+    result = recover(root)
+
+    assert result.operation_id == operation_id
+    assert result.phase == OperationPhase.COMPLETED
+    assert result.changed_paths == (relative,)
+    assert read_journal(path).phase is OperationPhase.COMPLETED
+    assert read_lock(root) is None
+    assert sorted(path.name for path in target.parent.iterdir()) == (
+        ["a.md", "b.md", target.name] if creating else ["a.md", "b.md"]
+    )
+    if creating:
+        assert target.read_bytes() == content
+
+
+def _set_recovery_leaf(path: Path, kind: str | None) -> None:
+    if kind is None:
+        return
+    if kind == "directory":
+        path.mkdir()
+        (path / "keep").write_bytes(b"keep")
+    elif kind == "symlink":
+        path.symlink_to("not-a-target")
+    else:
+        path.write_bytes(kind.encode())
+
+
+def _recovery_leaf_state(path: Path) -> str | None:
+    if path.is_symlink():
+        assert path.readlink() == Path("not-a-target")
+        return "symlink"
+    if path.is_dir():
+        assert sorted(child.name for child in path.iterdir()) == ["keep"]
+        assert (path / "keep").read_bytes() == b"keep"
+        return "directory"
+    return path.read_bytes().decode() if path.exists() else None
+
+
+@pytest.mark.parametrize(
+    ("target_kind", "artifact_kind", "expected_target", "rejected"),
+    [
+        (None, "authorized", "authorized", False),
+        ("authorized", "authorized", "authorized", False),
+        ("authorized", None, "authorized", False),
+        (None, None, None, False),
+        (None, "other", None, True),
+        (None, "directory", None, True),
+        (None, "symlink", None, True),
+        ("other", "authorized", "other", True),
+        ("other", None, "other", True),
+        ("directory", None, "directory", True),
+    ],
+)
+def test_recover_digest_pending_preserves_or_publishes_registered_material(
+    tmp_path: Path,
+    target_kind: str | None,
+    artifact_kind: str | None,
+    expected_target: str | None,
+    rejected: bool,
+) -> None:
+    target = tmp_path / "registered.bin"
+    pending = target.with_suffix(".bin.pending")
+    report_path = tmp_path / "reported-operation"
+    _set_recovery_leaf(target, target_kind)
+    _set_recovery_leaf(pending, artifact_kind)
+
+    def recover_material() -> None:
+        recover_digest_pending(
+            tmp_path,
+            Path(target.name),
+            sha256_bytes(b"authorized"),
+            code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
+            code_path=report_path,
+        )
+
+    if rejected:
+        with pytest.raises(DraftError) as caught:
+            recover_material()
+        assert caught.value.code == CheckCode.TRASH_PACKAGE_CORRUPT.value
+        assert caught.value.paths == (report_path,)
+    else:
+        recover_material()
+        recover_material()  # Converged material can be recovered again harmlessly.
+    assert _recovery_leaf_state(target) == expected_target
+    assert _recovery_leaf_state(pending) == (artifact_kind if rejected else None)
+
+
+@pytest.mark.parametrize(
+    ("target_kind", "artifact_kind", "expected_target", "expected_artifact", "expected_code"),
+    [
+        (None, "authorized", None, None, None),
+        ("authorized", "authorized", "authorized", None, None),
+        (None, "other", "other", "other", OPERATION_EXTERNAL_CHANGE),
+        ("authorized", "other", "authorized", "other", OPERATION_EXTERNAL_CHANGE),
+        (None, "directory", None, "directory", CheckCode.TRASH_PACKAGE_CORRUPT.value),
+        (None, "symlink", None, "symlink", CheckCode.TRASH_PACKAGE_CORRUPT.value),
+        ("other", "authorized", "other", "authorized", CheckCode.TRASH_PACKAGE_CORRUPT.value),
+        ("authorized", None, "authorized", None, None),
+        (None, None, None, None, None),
+    ],
+)
+def test_recover_quarantine_preserves_or_consumes_registered_material(
+    tmp_path: Path,
+    target_kind: str | None,
+    artifact_kind: str | None,
+    expected_target: str | None,
+    expected_artifact: str | None,
+    expected_code: str | None,
+) -> None:
+    target = tmp_path / "registered.bin"
+    quarantine = target.with_suffix(".bin.quarantine")
+    report_path = tmp_path / "reported-operation"
+    _set_recovery_leaf(target, target_kind)
+    _set_recovery_leaf(quarantine, artifact_kind)
+    if target_kind == artifact_kind == "authorized":
+        target.unlink()
+        target.hardlink_to(quarantine)
+
+    def recover_material() -> None:
+        recover_quarantine(
+            tmp_path,
+            Path(target.name),
+            sha256_bytes(b"authorized"),
+            code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
+            code_path=report_path,
+        )
+
+    if expected_code is None:
+        recover_material()
+        recover_material()
+    else:
+        with pytest.raises(DraftError) as caught:
+            recover_material()
+        assert caught.value.code == expected_code
+        assert caught.value.paths == (report_path,)
+    assert _recovery_leaf_state(target) == expected_target
+    assert _recovery_leaf_state(quarantine) == expected_artifact
+
+
+@pytest.mark.parametrize("fault", [errno.EACCES, errno.EIO], ids=["access-denied", "io-error"])
+def test_recover_digest_pending_reports_stat_failure_after_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: int
+) -> None:
+    target = tmp_path / "registered.bin"
+    pending = target.with_suffix(".bin.pending")
+    report_path = tmp_path / "reported-operation"
+    pending.write_bytes(b"authorized")
+    real_link, real_stat = os.link, os.stat
+    linked = False
+
+    def record_publish(
+        src: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        dst: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        nonlocal linked
+        real_link(
+            src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd, follow_symlinks=follow_symlinks
+        )
+        if os.fspath(src) == pending.name and os.fspath(dst) == target.name:
+            linked = True
+
+    def fail_identity_stat(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int,
+        *,
+        dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> os.stat_result:
+        if linked and dir_fd is not None and path == target.name:
+            raise OSError(fault, os.strerror(fault))
+        return real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    def recover_material() -> None:
+        recover_digest_pending(
+            tmp_path,
+            Path(target.name),
+            sha256_bytes(b"authorized"),
+            code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
+            code_path=report_path,
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", record_publish)
+        patch.setattr(os, "stat", fail_identity_stat)
+        with pytest.raises(DraftError) as caught:
+            recover_material()
+    assert caught.value.code == OPERATION_EXTERNAL_CHANGE
+    assert caught.value.paths == (report_path,)
+    cause = caught.value.__cause__
+    assert isinstance(cause, OSError)
+    assert cause.errno == fault
+    assert pending.samefile(target)
+    assert pending.read_bytes() == target.read_bytes() == b"authorized"
+
+    recover_material()
+    assert not pending.exists()
+    assert target.read_bytes() == b"authorized"
+
+
 def test_recover_converges_apply_crash_leftover_quarantine(
     operation_draft: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1190,10 +1450,10 @@ def test_recover_converges_apply_crash_leftover_quarantine(
     assert not (root / ".draft/operation.lock").exists()
 
 
-def test_recover_converges_exact_pending_at_after_target(
+def test_recover_consumes_exact_rename_pending_at_after_target(
     operation_draft: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """target=after 且共存精确 pending（发布 link 后、消费 pending 前崩溃）：收敛消费。"""
+    """发布 link 后遗留的 rename pending 与目标共存，恢复时消费。"""
     import draft.operations as operations_module
 
     root = operation_draft
@@ -1315,33 +1575,186 @@ def test_recover_preserves_preexisting_quarantine_artifact(
     assert (root / ".draft/operation.lock").exists()
 
 
-def _write_rolling_back_rewrite_journal(
-    root: Path, op_id: str, *, before: bytes, after: bytes
+_BOTH_RECOVERY_DIRECTIONS = frozenset({OperationPhase.PREPARED, OperationPhase.ROLLING_BACK})
+_FORWARD_RECOVERY_ONLY = frozenset({OperationPhase.PREPARED})
+_NO_RECOVERY_DIRECTION: frozenset[OperationPhase] = frozenset()
+
+
+@pytest.mark.parametrize(
+    ("target_content", "has_pending", "has_quarantine", "preexisting", "completes_in"),
+    [
+        pytest.param(
+            "start", False, True, None, _BOTH_RECOVERY_DIRECTIONS, id="consume-isolation-then-retry"
+        ),
+        pytest.param(None, False, True, None, _BOTH_RECOVERY_DIRECTIONS, id="replay-recovery-copy"),
+        pytest.param(
+            None, True, True, None, _BOTH_RECOVERY_DIRECTIONS, id="publish-pending-then-clean"
+        ),
+        pytest.param(
+            "finish",
+            False,
+            True,
+            None,
+            _BOTH_RECOVERY_DIRECTIONS,
+            id="clean-isolation-after-publish",
+        ),
+        pytest.param(
+            "finish", True, True, None, _BOTH_RECOVERY_DIRECTIONS, id="clean-both-after-publish"
+        ),
+        pytest.param(
+            "start", True, False, None, _NO_RECOVERY_DIRECTION, id="pending-conflicts-with-start"
+        ),
+        pytest.param(
+            "start",
+            False,
+            False,
+            None,
+            _BOTH_RECOVERY_DIRECTIONS,
+            id="retry-uninterrupted-mutation",
+        ),
+        pytest.param(
+            "finish", False, False, None, _BOTH_RECOVERY_DIRECTIONS, id="already-complete"
+        ),
+        pytest.param(
+            "finish", True, False, None, _FORWARD_RECOVERY_ONLY, id="clean-pending-after-publish"
+        ),
+        pytest.param(
+            "finish", False, True, "quarantine", _NO_RECOVERY_DIRECTION, id="foreign-quarantine"
+        ),
+        pytest.param(None, True, True, "pending", _NO_RECOVERY_DIRECTION, id="foreign-pending"),
+        pytest.param(
+            None, False, True, "quarantine", _NO_RECOVERY_DIRECTION, id="foreign-only-quarantine"
+        ),
+        pytest.param(
+            "finish",
+            True,
+            False,
+            "pending",
+            _NO_RECOVERY_DIRECTION,
+            id="foreign-pending-after-publish",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "phase",
+    [OperationPhase.PREPARED, OperationPhase.ROLLING_BACK],
+    ids=["forward", "rollback"],
+)
+def test_recover_interrupted_rewrite_from_artifacts(
+    operation_draft: Path,
+    phase: OperationPhase,
+    target_content: str | None,
+    has_pending: bool,
+    has_quarantine: bool,
+    preexisting: str | None,
+    completes_in: frozenset[OperationPhase],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relative = Path("pages/a.md")
+    target = operation_draft / relative
+    old = target.read_bytes()
+    new = old + b"\nupdated\n"
+    rolling_back = phase is OperationPhase.ROLLING_BACK
+    start, finish = (new, old) if rolling_back else (old, new)
+    terminal = OperationPhase.ROLLED_BACK if rolling_back else OperationPhase.COMPLETED
+    pending = target.with_suffix(".md.pending")
+    quarantine = target.with_suffix(".md.quarantine")
+    if preexisting == "pending":
+        pending.write_bytes(finish)
+    elif preexisting == "quarantine":
+        quarantine.write_bytes(start)
+    operation_id = "e" * 32
+    journal_path = _write_interrupted_mutation_journal(
+        operation_draft, operation_id, relative=relative, before=old, after=new, phase=phase
+    )
+    acquire_lock(operation_draft, operation_id)
+    if target_content is None:
+        target.unlink()
+    else:
+        target.write_bytes(start if target_content == "start" else finish)
+    if has_pending and preexisting != "pending":
+        pending.write_bytes(finish)
+    if has_quarantine and preexisting != "quarantine":
+        quarantine.write_bytes(start)
+
+    before = _recovery_tree_bytes(operation_draft)
+    if phase not in completes_in:
+        with pytest.raises(DraftError) as caught:
+            recover(operation_draft)
+        assert caught.value.code == OPERATION_EXTERNAL_CHANGE
+        assert caught.value.paths == (target,)
+        assert _recovery_tree_bytes(operation_draft) == before
+        assert read_lock(operation_draft) == operation_id
+        assert read_journal(journal_path).phase is phase
+        return
+
+    # 在目标仍缺失的中断点，应先恢复目标，再清理原隔离名。
+    first_cleanup_state: list[tuple[bytes | None, bool]] = []
+    real_unlink = os.unlink
+
+    def observe_isolation_cleanup(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        *,
+        dir_fd: int | None = None,
+    ) -> None:
+        if dir_fd is not None and os.fspath(path) == quarantine.name:
+            first_cleanup_state.append(
+                (target.read_bytes() if target.is_file() else None, pending.exists())
+            )
+        real_unlink(path, dir_fd=dir_fd)
+
+    with monkeypatch.context() as patch:
+        if target_content is None and has_quarantine:
+            patch.setattr(os, "unlink", observe_isolation_cleanup)
+        result = recover(operation_draft)
+    if target_content is None and has_quarantine:
+        assert first_cleanup_state == [(finish, False)]
+
+    assert result.operation_id == operation_id
+    assert result.phase is terminal
+    assert read_journal(journal_path).phase is terminal
+    assert target.read_bytes() == finish
+    assert not pending.exists()
+    assert not quarantine.exists()
+    assert read_lock(operation_draft) is None
+
+
+def _write_interrupted_mutation_journal(
+    root: Path,
+    op_id: str,
+    *,
+    relative: Path,
+    before: bytes | None,
+    after: bytes | None,
+    phase: OperationPhase = OperationPhase.PREPARED,
 ) -> Path:
-    """写入回滚意图已耐久、rewrite WRITE 的 ROLLING_BACK 日志（含 originals/staged）。"""
+    """写入中断前已经持久化的写入日志和恢复材料。"""
     import json as json_module
 
     journal_dir = root / ".draft/operations" / op_id
-    (journal_dir / "originals").mkdir(parents=True)
-    (journal_dir / "staged").mkdir()
-    (journal_dir / "originals" / "0000.bin").write_bytes(before)
-    (journal_dir / "staged" / "0000.bin").write_bytes(after)
+    journal_dir.mkdir(parents=True)
+    if before is not None:
+        (journal_dir / "originals").mkdir()
+        (journal_dir / "originals" / "0000.bin").write_bytes(before)
+    if after is not None:
+        (journal_dir / "staged").mkdir()
+        (journal_dir / "staged" / "0000.bin").write_bytes(after)
     mutations: list[dict[str, object]] = [
         {
-            "path": "pages/a.md",
-            "kind": "write",
-            "before_sha256": sha256_bytes(before),
-            "after_sha256": sha256_bytes(after),
-            "original": "originals/0000.bin",
-            "staged": "staged/0000.bin",
-            "applied": True,
+            "path": str(relative),
+            "kind": MutationKind.WRITE.value if after is not None else MutationKind.DELETE.value,
+            "before_sha256": sha256_bytes(before) if before is not None else None,
+            "after_sha256": sha256_bytes(after) if after is not None else None,
+            "original": "originals/0000.bin" if before is not None else None,
+            "staged": "staged/0000.bin" if after is not None else None,
+            "applied": phase is OperationPhase.ROLLING_BACK,
         }
     ]
     journal: dict[str, object] = {
         "journal_version": JOURNAL_VERSION,
         "operation_id": op_id,
         "kind": OperationKind.CREATE.value,
-        "phase": OperationPhase.ROLLING_BACK.value,
+        "phase": phase.value,
         "root_state": "registered",
         "observations": _graph_observations_payload(root),
         "mutations": mutations,
@@ -1351,101 +1764,304 @@ def _write_rolling_back_rewrite_journal(
     journal_path = journal_dir / "journal.json"
     journal_path.write_text(json_module.dumps(journal), encoding="utf-8")
     return journal_path
-
-
-def test_recover_rolls_back_interrupted_rewrite_from_artifacts(
-    operation_draft: Path,
-) -> None:
-    """回滚改写中断（quarantine=after、pending=before、target=missing）：方向感知收敛（回归 H3）。
-
-    正向与回滚共用 .pending/.quarantine 后缀但代表不同授权摘要；ROLLING_BACK 日志的
-    恢复必须按回滚方向把 pending 发布为 before、消费 quarantine（after），不得误报外部
-    变化，也不得把回滚 artifact 前向完成。
-    """
-    import draft.operations as ops_module
-    from draft.operations import acquire_lock, read_lock
-
-    root = operation_draft
-    old_a = (root / "pages/a.md").read_bytes()
-    new_a = old_a + b"\nrollback-a\n"
-    op_id = "f" * 32
-    _write_rolling_back_rewrite_journal(root, op_id, before=old_a, after=new_a)
-    acquire_lock(root, op_id)
-    # 构造回滚中断现场：after 已隔离、before 已写 pending、目标缺失。
-    (root / "pages/a.md").unlink()
-    (root / "pages/a.md.quarantine").write_bytes(new_a)
-    (root / "pages/a.md.pending").write_bytes(old_a)
-
-    result = ops_module.recover(root)
-
-    assert result.phase == OperationPhase.ROLLED_BACK
-    assert (root / "pages/a.md").read_bytes() == old_a  # before 恢复。
-    assert not (root / "pages/a.md.quarantine").exists()
-    assert not (root / "pages/a.md.pending").exists()
-    assert read_lock(root) is None
-
-
-def test_recover_forwards_interrupted_rewrite_from_artifacts(
-    operation_draft: Path,
-) -> None:
-    """正向改写中断（quarantine=before、pending=after、target=missing）：前向收敛（回归 H3）。"""
-    import draft.operations as ops_module
-    from draft.operations import acquire_lock, read_lock
-
-    root = operation_draft
-    old_a = (root / "pages/a.md").read_bytes()
-    new_a = old_a + b"\nforward-a\n"
-    op_id = "e" * 32
-    _write_prepared_rewrite_journal(root, op_id, before=old_a, after=new_a)
-    acquire_lock(root, op_id)
-    # 构造正向中断现场：before 已隔离、after 已写 pending、目标缺失。
-    (root / "pages/a.md").unlink()
-    (root / "pages/a.md.quarantine").write_bytes(old_a)
-    (root / "pages/a.md.pending").write_bytes(new_a)
-
-    result = ops_module.recover(root)
-
-    assert result.phase == OperationPhase.COMPLETED
-    assert (root / "pages/a.md").read_bytes() == new_a  # after 发布。
-    assert not (root / "pages/a.md.quarantine").exists()
-    assert not (root / "pages/a.md.pending").exists()
-    assert read_lock(root) is None
 
 
 def _write_prepared_rewrite_journal(root: Path, op_id: str, *, before: bytes, after: bytes) -> Path:
-    """写入 PREPARED、rewrite WRITE 的日志（含 originals/staged）；用于正向中断现场。"""
-    import json as json_module
+    return _write_interrupted_mutation_journal(
+        root, op_id, relative=Path("pages/a.md"), before=before, after=after
+    )
 
-    journal_dir = root / ".draft/operations" / op_id
-    (journal_dir / "originals").mkdir(parents=True)
-    (journal_dir / "staged").mkdir()
-    (journal_dir / "originals" / "0000.bin").write_bytes(before)
-    (journal_dir / "staged" / "0000.bin").write_bytes(after)
-    mutations: list[dict[str, object]] = [
-        {
-            "path": "pages/a.md",
-            "kind": "write",
-            "before_sha256": sha256_bytes(before),
-            "after_sha256": sha256_bytes(after),
-            "original": "originals/0000.bin",
-            "staged": "staged/0000.bin",
-            "applied": False,
-        }
-    ]
-    journal: dict[str, object] = {
-        "journal_version": JOURNAL_VERSION,
-        "operation_id": op_id,
-        "kind": OperationKind.CREATE.value,
-        "phase": OperationPhase.PREPARED.value,
-        "root_state": "registered",
-        "observations": _graph_observations_payload(root),
-        "mutations": mutations,
-        "remove_empty_directories": [],
-        "metadata": {},
-    }
-    journal_path = journal_dir / "journal.json"
-    journal_path.write_text(json_module.dumps(journal), encoding="utf-8")
-    return journal_path
+
+@pytest.mark.parametrize(
+    ("target_published", "temp_content", "allowed"),
+    [
+        (False, "absent", True),
+        (False, "exact", True),
+        (False, "different", False),
+        (True, "absent", True),
+        (True, "exact", False),
+        (False, "directory", False),
+        (False, "symlink", False),
+        (True, "different", False),
+        (True, "directory", False),
+        (True, "symlink", False),
+    ],
+    ids=[
+        "before-absent",
+        "before-exact",
+        "before-different",
+        "after-absent",
+        "after-exact",
+        "before-directory",
+        "before-symlink",
+        "after-different",
+        "after-directory",
+        "after-symlink",
+    ],
+)
+def test_recover_decides_registered_temp_from_target_state(
+    operation_draft: Path, target_published: bool, temp_content: str, allowed: bool
+) -> None:
+    root = operation_draft
+    relative = Path("pages/a.md")
+    target = root / relative
+    old = target.read_bytes()
+    new = old + b"\nrecovered content\n"
+    operation_id = "e" * 32
+    path = _write_prepared_rewrite_journal(root, operation_id, before=old, after=new)
+    acquire_lock(root, operation_id)
+    if target_published:
+        target.write_bytes(new)
+    # 按落盘命名协议构造第 0 个 mutation 的精确临时文件；不是 rename 的 .pending。
+    suffix = sha256_bytes(f"{operation_id}:0".encode())[:16]
+    temp = target.with_name(f"{target.name}.tmp-{suffix}")
+    if temp_content in {"exact", "different"}:
+        temp.write_bytes(new if temp_content == "exact" else b"unrelated content")
+    elif temp_content != "absent":
+        _set_recovery_leaf(temp, temp_content)
+    before = _recovery_tree_bytes(root)
+
+    if allowed:
+        result = recover(root)
+        assert result.operation_id == operation_id
+        assert result.phase is OperationPhase.COMPLETED
+        assert result.changed_paths == (relative,)
+        assert read_lock(root) is None
+        assert target.read_bytes() == new
+        assert not temp.exists()
+    else:
+        with pytest.raises(DraftError) as caught:
+            recover(root)
+        assert caught.value.code == OPERATION_EXTERNAL_CHANGE
+        assert caught.value.paths == (relative,)
+        assert read_lock(root) == operation_id
+        assert _recovery_tree_bytes(root) == before
+        if temp_content in {"directory", "symlink"}:
+            assert _recovery_leaf_state(temp) == temp_content
+    assert read_journal(path).phase is (
+        OperationPhase.COMPLETED if allowed else OperationPhase.PREPARED
+    )
+
+
+@pytest.mark.parametrize(
+    ("creating", "current", "temp_content", "allowed"),
+    [
+        pytest.param(True, None, None, True, id="new-write-replays-staged"),
+        pytest.param(True, None, "exact", True, id="new-write-with-registered-temp"),
+        pytest.param(True, "symlink", "exact", False, id="new-write-rejects-symlink"),
+        pytest.param(True, "different", None, False, id="new-write-rejects-unrelated-file"),
+        pytest.param(False, "directory", None, False, id="rewrite-rejects-directory"),
+        pytest.param(False, "different", None, False, id="rewrite-rejects-edit"),
+        pytest.param(False, None, None, False, id="rewrite-rejects-missing-target"),
+        pytest.param(False, "original", "fifo", False, id="rewrite-rejects-nonfile-temp"),
+    ],
+)
+def test_recover_validates_new_or_changed_write_target(
+    operation_draft: Path,
+    creating: bool,
+    current: str | None,
+    temp_content: str | None,
+    allowed: bool,
+) -> None:
+    import stat
+
+    root = operation_draft
+    relative = Path("pages/recovered.txt" if creating else "pages/a.md")
+    target = root / relative
+    original = None if creating else target.read_bytes()
+    after = b"recovered supporting material" if original is None else original + b"\nupdated\n"
+    operation_id = "e" * 32
+    journal_path = _write_interrupted_mutation_journal(
+        root, operation_id, relative=relative, before=original, after=after
+    )
+    acquire_lock(root, operation_id)
+    if current != "original":
+        target.unlink(missing_ok=True)
+        _set_recovery_leaf(target, current)
+    suffix = sha256_bytes(f"{operation_id}:0".encode())[:16]
+    temp = target.with_name(f"{target.name}.tmp-{suffix}")
+    if temp_content == "exact":
+        temp.write_bytes(after)
+    elif temp_content == "fifo":
+        os.mkfifo(temp)
+
+    before = _recovery_tree_bytes(root)
+    if allowed:
+        result = recover(root)
+        assert result.operation_id == operation_id
+        assert result.phase is OperationPhase.COMPLETED
+        assert result.changed_paths == (relative,)
+        assert target.read_bytes() == after
+        assert not temp.exists()
+        assert read_lock(root) is None
+        assert read_journal(journal_path).phase is OperationPhase.COMPLETED
+    else:
+        with pytest.raises(DraftError) as caught:
+            recover(root)
+        assert caught.value.code == OPERATION_EXTERNAL_CHANGE
+        assert caught.value.paths == (relative if temp_content == "fifo" else target,)
+        assert _recovery_tree_bytes(root) == before
+        assert read_lock(root) == operation_id
+        assert read_journal(journal_path).phase is OperationPhase.PREPARED
+        if current == "original":
+            assert target.read_bytes() == original
+        else:
+            assert _recovery_leaf_state(target) == current
+        if temp_content == "fifo":
+            assert stat.S_ISFIFO(temp.lstat().st_mode)
+
+
+def test_recover_publishes_pending_inside_two_planned_new_directories(
+    operation_draft: Path,
+) -> None:
+    root = operation_draft
+    relative = Path("pages/new/deeper/leaf.txt")
+    target = root / relative
+    content = b"authorized supporting material"
+    operation_id = "e" * 32
+    journal_path = _write_interrupted_mutation_journal(
+        root, operation_id, relative=relative, before=None, after=content
+    )
+    acquire_lock(root, operation_id)
+    assert not target.parent.parent.exists()
+    target.parent.mkdir(parents=True)
+    pending = target.with_suffix(".txt.pending")
+    pending.write_bytes(content)
+
+    result = recover(root)
+
+    assert result.operation_id == operation_id
+    assert result.phase is OperationPhase.COMPLETED
+    assert result.changed_paths == (relative,)
+    assert target.read_bytes() == content
+    assert not pending.exists()
+    assert read_lock(root) is None
+    assert read_journal(journal_path).phase is OperationPhase.COMPLETED
+
+
+@pytest.mark.parametrize(
+    ("creating", "rolling_back", "has_target", "artifact", "preexisting", "completes"),
+    [
+        pytest.param(True, False, False, "pending", False, True, id="create-publishes-pending"),
+        pytest.param(True, False, True, "pending", False, True, id="create-cleans-pending"),
+        pytest.param(True, False, True, "quarantine", False, False, id="create-rejects-quarantine"),
+        pytest.param(True, True, True, None, False, True, id="undo-create-deletes-target"),
+        pytest.param(True, True, True, "quarantine", False, True, id="undo-create-resumes-delete"),
+        pytest.param(True, True, False, "quarantine", False, True, id="undo-create-cleans"),
+        pytest.param(True, True, False, None, False, True, id="undo-create-already-done"),
+        pytest.param(
+            True, True, True, "quarantine", True, False, id="undo-create-preserves-preexisting"
+        ),
+        pytest.param(True, True, False, "pending", False, False, id="undo-create-rejects-pending"),
+        pytest.param(False, False, True, None, False, True, id="delete-retries"),
+        pytest.param(False, False, True, "quarantine", False, True, id="delete-resumes"),
+        pytest.param(False, False, False, "quarantine", False, True, id="delete-cleans"),
+        pytest.param(False, False, False, None, False, True, id="delete-already-done"),
+        pytest.param(False, False, True, "pending", False, False, id="delete-rejects-pending"),
+        pytest.param(
+            False, False, False, "quarantine", True, False, id="delete-preserves-preexisting"
+        ),
+        pytest.param(False, True, False, None, False, True, id="undo-delete-replays"),
+        pytest.param(False, True, False, "pending", False, True, id="undo-delete-publishes"),
+        pytest.param(False, True, True, None, False, True, id="undo-delete-already-done"),
+        pytest.param(False, True, True, "pending", False, True, id="undo-delete-cleans"),
+        pytest.param(
+            False, True, False, "pending", True, False, id="undo-delete-preserves-preexisting"
+        ),
+        pytest.param(
+            False, True, False, "quarantine", False, False, id="undo-delete-rejects-quarantine"
+        ),
+    ],
+)
+def test_recover_interrupted_create_or_delete(
+    operation_draft: Path,
+    creating: bool,
+    rolling_back: bool,
+    has_target: bool,
+    artifact: str | None,
+    preexisting: bool,
+    completes: bool,
+) -> None:
+    root = operation_draft
+    relative = Path("pages/support.txt")
+    target = root / relative
+    content = b"recorded supporting material"
+    artifact_path = target.with_name(f"{target.name}.{artifact}") if artifact else None
+    if not creating:
+        target.write_bytes(content)
+    if preexisting:
+        assert artifact_path is not None
+        artifact_path.write_bytes(content)
+    phase = OperationPhase.ROLLING_BACK if rolling_back else OperationPhase.PREPARED
+    operation_id = "e" * 32
+    journal_path = _write_interrupted_mutation_journal(
+        root,
+        operation_id,
+        relative=relative,
+        before=None if creating else content,
+        after=content if creating else None,
+        phase=phase,
+    )
+    acquire_lock(root, operation_id)
+    if has_target:
+        target.write_bytes(content)
+    else:
+        target.unlink(missing_ok=True)
+    if artifact_path is not None and not preexisting:
+        artifact_path.write_bytes(content)
+    before = _recovery_tree_bytes(root)
+
+    if not completes:
+        with pytest.raises(DraftError) as caught:
+            recover(root)
+        assert caught.value.code == OPERATION_EXTERNAL_CHANGE
+        assert caught.value.paths == (target,)
+        assert _recovery_tree_bytes(root) == before
+        assert read_lock(root) == operation_id
+        assert read_journal(journal_path).phase is phase
+        return
+
+    result = recover(root)
+
+    expected_phase = OperationPhase.ROLLED_BACK if rolling_back else OperationPhase.COMPLETED
+    assert result.operation_id == operation_id
+    assert result.phase is expected_phase
+    assert read_journal(journal_path).phase is expected_phase
+    assert read_lock(root) is None
+    if creating != rolling_back:
+        assert target.read_bytes() == content
+    else:
+        assert not target.exists()
+    if artifact_path is not None:
+        assert not artifact_path.exists()
+
+
+def test_recover_delete_preserves_directory_that_replaced_recorded_file(
+    operation_draft: Path,
+) -> None:
+    root = operation_draft
+    relative = Path("pages/support.txt")
+    target = root / relative
+    content = b"recorded supporting material"
+    target.write_bytes(content)
+    operation_id = "e" * 32
+    journal_path = _write_interrupted_mutation_journal(
+        root, operation_id, relative=relative, before=content, after=None
+    )
+    acquire_lock(root, operation_id)
+    target.unlink()
+    _set_recovery_leaf(target, "directory")
+    before = _recovery_tree_bytes(root)
+
+    with pytest.raises(DraftError) as caught:
+        recover(root)
+
+    assert caught.value.code == OPERATION_EXTERNAL_CHANGE
+    assert caught.value.paths == (target,)
+    assert _recovery_leaf_state(target) == "directory"
+    assert _recovery_tree_bytes(root) == before
+    assert read_lock(root) == operation_id
+    assert read_journal(journal_path).phase is OperationPhase.PREPARED
 
 
 def test_recover_stops_on_external_edit(
@@ -1768,6 +2384,67 @@ def test_recovery_entry_rejects_restore_without_forward_trash_link(
     assert _recovery_tree_bytes(journal_dir) == before
 
 
+@pytest.mark.parametrize(
+    "current_link",
+    ["valid", "missing", "non-string"],
+)
+def test_read_restore_trash_relations_checks_current_before_selecting_pending(
+    operation_draft: Path,
+    current_link: str,
+) -> None:
+    restore_id = "a" * 32
+    trash_id = "b" * 32
+    link = {"restores_trash_operation": trash_id}
+    restore_dir = write_restore_phase_journal(
+        operation_draft,
+        restore_id,
+        OperationPhase.ALLOCATING,
+        metadata=link if current_link == "valid" else {},
+    )
+    current = restore_dir / "journal.json"
+    payload = json.loads(current.read_text(encoding="utf-8"))
+    pending = restore_dir / "journal.json.pending"
+    pending_metadata = {**link, "pending_marker": "present"}
+    pending.write_text(json.dumps({**payload, "metadata": pending_metadata}), encoding="utf-8")
+    if current_link == "non-string":
+        current.write_text(
+            json.dumps({**payload, "metadata": {"restores_trash_operation": 1}}),
+            encoding="utf-8",
+        )
+    trash_dir = write_trash_journal(
+        operation_draft,
+        trash_id,
+        phase=OperationPhase.TRASH_RETAINED.value,
+        metadata={"restore_operation_id": restore_id},
+    )
+    before = (
+        _recovery_tree_bytes(restore_dir),
+        _recovery_tree_bytes(trash_dir),
+    )
+
+    if current_link == "valid":
+        facts = read_restore_trash_relations(operation_draft)
+        assert set(facts) == {restore_id, trash_id}
+        for fact in facts.values():
+            assert fact.relation is RestoreTrashRelation.MATCHED
+            assert fact.owner_id == restore_id
+            assert fact.participant_ids == (restore_id, trash_id)
+            assert fact.restore is not None
+            assert fact.restore.metadata == pending_metadata
+    else:
+        with pytest.raises(DraftError) as caught:
+            read_restore_trash_relations(operation_draft)
+        if current_link == "missing":
+            assert caught.value.code == OPERATION_PLAN_INVALID
+            assert caught.value.paths == (restore_dir,)
+        else:
+            assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
+            assert caught.value.paths == (current,)
+
+    assert read_lock(operation_draft) is None
+    assert (_recovery_tree_bytes(restore_dir), _recovery_tree_bytes(trash_dir)) == before
+
+
 @pytest.mark.parametrize("recovery_entry", [recover, recover_interrupted_operations])
 def test_recovery_entry_rejects_locked_restore_without_forward_trash_link(
     operation_draft: Path, recovery_entry: object
@@ -2046,9 +2723,7 @@ def test_no_lock_terminal_and_pending_journals_are_accepted(operation_draft: Pat
         "handoff_error_message": "handoff failed",
         "handoff_attempted_at": "2026-01-01T00:00:00+00:00",
     }
-    (pending / "journal.json").write_text(
-        json.dumps(pending_payload) + "\n", encoding="utf-8"
-    )
+    (pending / "journal.json").write_text(json.dumps(pending_payload) + "\n", encoding="utf-8")
 
     result = recover(root)
 
@@ -4735,16 +5410,13 @@ def test_apply_write_overwrite_preserves_unknown_quarantined_node(
     assert (root / "pages/a.md.quarantine").read_bytes() == original  # 隔离的原始节点保留。
 
 
+@pytest.mark.parametrize("fault", [errno.EACCES, errno.EIO], ids=["access-denied", "io-error"])
 def test_recover_artifact_identity_stat_failure_preserves_scene(
     operation_draft: Path,
     monkeypatch: pytest.MonkeyPatch,
+    fault: int,
 ) -> None:
-    """_consume_named_artifact 首次身份捕获 EACCES：recover 报 external_change（H4）。
-
-    修复前 EACCES 折叠为 None，消费点当作"artifact 已不存在、幂等"，恢复可能错误完成
-    并遗留未知 artifact；修复后身份读取失败按操作边界抛 external_change，锁与 artifact
-    保留；移除故障后前向收敛。
-    """
+    """制品身份读取失败时保留原内容与锁；故障消失后可继续恢复。"""
     import draft.operations as ops_module
     from draft.operations import acquire_lock, read_lock
 
@@ -4791,7 +5463,7 @@ def test_recover_artifact_identity_stat_failure_preserves_scene(
             fspath = ops_module.os.fspath(name)
             text = fspath if isinstance(fspath, str) else fspath.decode(errors="surrogateescape")
             if text.endswith((".pending", ".quarantine")):
-                raise PermissionError(13, "Permission denied")
+                raise OSError(fault, os.strerror(fault))
         return real_stat(name, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(ops_module.os, "stat", deny_artifact_identity_stat)
@@ -4799,8 +5471,13 @@ def test_recover_artifact_identity_stat_failure_preserves_scene(
     with pytest.raises(DraftError) as caught:
         ops_module.recover(root)
     assert caught.value.code == "operation.external_change"
-    assert read_lock(root) == op_id  # 锁保留，未错误完成/解锁。
-    assert (root / "pages/a.md.quarantine").exists()  # 未知节点不被删除。
+    assert caught.value.paths == (root / "pages/a.md",)
+    cause = caught.value.__cause__
+    assert isinstance(cause, OSError)
+    assert cause.errno == fault
+    assert read_lock(root) == op_id
+    assert read_journal(operation_journal_path(root, op_id)).phase is OperationPhase.PREPARED
+    assert (root / "pages/a.md.quarantine").read_bytes() == old_a
 
     # 移除故障后再次 recover 前向收敛。
     monkeypatch.undo()
@@ -4808,3 +5485,5 @@ def test_recover_artifact_identity_stat_failure_preserves_scene(
     assert result.phase == OperationPhase.COMPLETED
     assert read_lock(root) is None
     assert not (root / "pages/a.md.quarantine").exists()
+    assert not (root / "pages/a.md.pending").exists()
+    assert (root / "pages/a.md").read_bytes() == new_a
