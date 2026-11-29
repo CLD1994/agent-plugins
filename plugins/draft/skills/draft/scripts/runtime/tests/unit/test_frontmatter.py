@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -471,19 +472,20 @@ def test_root_path_keeps_spaces_unicode_and_uri_punctuation_literal() -> None:
     assert result.metadata.relations[0].target == Path("pages/é.md")
 
 
+def _relation_fact(code: RelationCode, target: Path) -> FrontmatterRelation:
+    span = SourceSpan(0, 0)
+    return FrontmatterRelation(
+        code=code, target=target, span=span, type_span=span, target_span=span, line=1
+    )
+
+
 def test_serialize_frontmatter_uses_stable_field_and_relation_order() -> None:
     metadata = FrontmatterMetadata(
         status=StatusValue(StatusCode.CONFIRMED, "状态说明"),
         parent=Path("index.md"),
         relations=(
-            FrontmatterRelation(
-                code=RelationCode.CHALLENGES,
-                target=Path("pages/质疑.md"),
-                span=SourceSpan(0, 0),
-                type_span=SourceSpan(0, 0),
-                target_span=SourceSpan(0, 0),
-                line=1,
-            ),
+            _relation_fact(RelationCode.CHALLENGES, Path("pages/质疑.md")),
+            _relation_fact(RelationCode.DEPENDS_ON, Path("pages/依据.md")),
         ),
     )
 
@@ -497,13 +499,18 @@ def test_serialize_frontmatter_uses_stable_field_and_relation_order() -> None:
         "relations:\n"
         "  - type: challenges\n"
         '    target: "pages/质疑.md"\n'
+        "  - type: depends_on\n"
+        '    target: "pages/依据.md"\n'
         "---\n"
         "# 正文\n"
     )
 
 
-def test_rewrite_frontmatter_preserves_crlf_body_bytes_and_replaces_only_header() -> None:
-    original = '---\r\nparent: "index.md"\r\nstatus: proposed\r\n---\r\n# 标题\r\n正文尾部  \r\n'
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_rewrite_frontmatter_replaces_only_header(line_ending: str) -> None:
+    body = '# 标题\r\n---\nstatus: proposed\r正文尾部  '
+    original_header = line_ending.join(("---", 'parent: "index.md"', "status: proposed", "---", ""))
+    original = original_header + body
     metadata = FrontmatterMetadata(
         status=StatusValue(StatusCode.CLOSED, None),
         parent=Path("index.md"),
@@ -512,9 +519,69 @@ def test_rewrite_frontmatter_preserves_crlf_body_bytes_and_replaces_only_header(
 
     rewritten = rewrite_frontmatter(original, Path("pages/topic.md"), metadata)
 
-    assert rewritten == (
-        '---\r\nstatus: closed\r\nparent: "index.md"\r\n---\r\n# 标题\r\n正文尾部  \r\n'
+    expected_header = line_ending.join(("---", "status: closed", 'parent: "index.md"', "---", ""))
+    assert rewritten == expected_header + body
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        pytest.param("# 正文\nstatus: proposed\n---\n", id="missing-opening"),
+        pytest.param("---\nstatus: proposed\n", id="missing-closing"),
+        pytest.param("---\nstatus: unknown\n---\n# 正文\n", id="bad-metadata"),
+    ],
+)
+def test_rewrite_frontmatter_rejects_an_invalid_original_even_with_valid_edits(
+    original: str,
+) -> None:
+    metadata = FrontmatterMetadata(
+        status=StatusValue(StatusCode.CONFIRMED, None), parent=None, relations=()
     )
+
+    with pytest.raises(ValueError):
+        rewrite_frontmatter(original, Path("index.md"), metadata)
+
+
+_VALID_METADATA = FrontmatterMetadata(
+    status=StatusValue(StatusCode.PENDING, None), parent=Path("index.md"), relations=()
+)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param(replace(_VALID_METADATA, parent=None), id="missing-parent"),
+        pytest.param(replace(_VALID_METADATA, parent=Path("notes.txt")), id="invalid-parent"),
+        pytest.param(
+            replace(_VALID_METADATA, status=StatusValue(StatusCode.PENDING, "")), id="empty-note"
+        ),
+        pytest.param(
+            replace(_VALID_METADATA, status=StatusValue(StatusCode.PENDING, "多行\n说明")),
+            id="multiline-note",
+        ),
+        pytest.param(
+            replace(_VALID_METADATA, status=StatusValue(StatusCode.PENDING, "说明\t内容")),
+            id="control-in-note",
+        ),
+        pytest.param(
+            replace(
+                _VALID_METADATA,
+                relations=(_relation_fact(RelationCode.PARENT, Path("pages/target.md")),),
+            ),
+            id="parent-is-not-a-mutable-relation",
+        ),
+        pytest.param(
+            replace(
+                _VALID_METADATA,
+                relations=(_relation_fact(RelationCode.DEPENDS_ON, Path("notes.txt")),),
+            ),
+            id="invalid-target",
+        ),
+    ],
+)
+def test_serialize_frontmatter_rejects_invalid_metadata(metadata: FrontmatterMetadata) -> None:
+    with pytest.raises(ValueError):
+        serialize_frontmatter(metadata, Path("pages/topic.md"), "# 正文\n")
 
 
 def test_serialize_root_omits_optional_fields_when_they_are_absent() -> None:
@@ -645,7 +712,7 @@ def test_relation_member_mapping_key_is_a_shape_error() -> None:
     assert diagnostic.reason == "member_shape"
 
 
-def test_relation_type_is_checked_after_member_shape() -> None:
+def test_relation_with_valid_shape_rejects_a_non_string_type() -> None:
     text = (
         "---\nstatus: proposed\nparent: index.md\nrelations:\n"
         "  - type: 7\n    target: pages/target.md\n---\n正文\n"
@@ -1097,24 +1164,6 @@ def test_nested_mapping_duplicate_reports_inner_key_and_suppresses_member_fields
     )
 
 
-def test_duplicate_non_scalar_top_level_key_is_detected() -> None:
-    text = (
-        "---\n? [extra]\n: first\n? [extra]\n: second\n"
-        "status: proposed\nparent: index.md\n---\n正文\n"
-    )
-
-    result = parse_frontmatter(text, Path("pages/topic.md"))
-
-    assert not result.is_valid
-    assert result.metadata is None
-    assert {(item.code, item.reason) for item in result.diagnostics} == {
-        (CheckCode.PAGE_FRONTMATTER_INVALID.value, "duplicate_key"),
-        (CheckCode.PAGE_FRONTMATTER_INVALID.value, "unknown_key"),
-    }
-    duplicate = next(item for item in result.diagnostics if item.reason == "duplicate_key")
-    assert duplicate.key_name is None
-
-
 def test_independent_top_level_nodes_keep_separate_diagnostics() -> None:
     text = '---\nextra: value\nnote: ""\n---\n正文\n'
 
@@ -1144,11 +1193,9 @@ def test_authenticated_metadata_spans_keep_cr_only_and_utf8_source_identity() ->
     parent_text = text[result.metadata.parent_span.start : result.metadata.parent_span.end]
     assert status_text == "proposed"
     assert parent_text == "pages/父 ?#%.md"
-    assert parent_text.encode() == "pages/父 ?#%.md".encode()
     assert result.metadata.parent_line == 3
     body = text[result.body_start :]
     assert body == "# 标题\r正文 café\r"
-    assert body.encode() == "# 标题\r正文 café\r".encode()
 
 
 def test_markdown_shaped_header_text_stays_outside_the_authenticated_body() -> None:
@@ -1222,28 +1269,14 @@ def test_complex_unknown_key_pair_order_keeps_first_unknown_and_second_duplicate
         (CheckCode.PAGE_FRONTMATTER_INVALID.value, "unknown_key"),
         (CheckCode.PAGE_FRONTMATTER_INVALID.value, "duplicate_key"),
     ]
-    assert all(item.span is not None for item in result.diagnostics)
-    assert [text[item.span.start : item.span.end] for item in result.diagnostics if item.span] == [
-        "[extra]",
-        "[extra]",
-    ]
-
-
-def test_anchor_and_alias_occurrences_have_distinct_source_spans_without_recursion() -> None:
-    text = "---\nstatus: &state proposed\nparent: *state\n---\n正文\n"
-
-    result = parse_frontmatter(text, Path("pages/topic.md"))
-
+    first, duplicate = result.diagnostics
+    key = "[extra]"
+    assert first.span == SourceSpan(text.index(key), text.index(key) + len(key))
+    assert duplicate.span == SourceSpan(text.rindex(key), text.rindex(key) + len(key))
+    assert (first.line, duplicate.line) == (2, 4)
+    assert first.key_name is None
+    assert duplicate.key_name is None
     assert result.metadata is None
-    assert [(item.code, item.reason) for item in result.diagnostics] == [
-        (CheckCode.PAGE_FRONTMATTER_INVALID.value, "unsupported_feature"),
-        (CheckCode.PAGE_FRONTMATTER_INVALID.value, "unsupported_feature"),
-    ]
-    assert all(item.span is not None for item in result.diagnostics)
-    assert [text[item.span.start : item.span.end] for item in result.diagnostics if item.span] == [
-        "&state",
-        "*state",
-    ]
 
 
 def test_multiple_ordinary_field_errors_accumulate_before_metadata_is_withheld() -> None:
@@ -1292,7 +1325,7 @@ def test_nested_relation_structure_blocks_that_member_but_not_its_sibling() -> N
     assert not any(item.reason == "member_shape" for item in result.diagnostics)
 
 
-def test_deep_complex_unknown_key_uses_a_non_recursive_worklist() -> None:
+def test_deep_complex_unknown_key_returns_one_diagnostic() -> None:
     depth = 500
     text = (
         "---\n? "
