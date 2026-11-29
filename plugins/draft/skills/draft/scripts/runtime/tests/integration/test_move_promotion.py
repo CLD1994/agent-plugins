@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 
 from draft.checker import check_draft
-from draft.diagnostic_codes import CheckCode
+from draft.diagnostic_codes import OPERATION_PLAN_INVALID, CheckCode
 from draft.errors import DraftError
 from draft.models import RootState
 from draft.structure import move_entries, move_page
-from tests.integration.support import DraftFactory
+from tests.integration.support import DraftFactory, snapshot_tree
 
 PAGE_INDEX = """# 根
 
@@ -35,7 +35,8 @@ def test_move_promotes_unmanaged_file_and_rewrites_all_linkers(
         root_state=RootState.CANDIDATE,
     )
     (root / "00-background.md").write_text(
-        "旧稿 [站内](pages/a.md) 与 [本地](sibling.md)。\n", encoding="utf-8"
+        "旧稿 [站内](pages/a.md)、[本地](sibling.md) 与 [外部](https://example.com/reference#section)。\n",
+        encoding="utf-8",
     )
     (root / "sibling.md").write_text("邻居 [旧稿](00-background.md)。\n", encoding="utf-8")
 
@@ -45,10 +46,37 @@ def test_move_promotes_unmanaged_file_and_rewrites_all_linkers(
     promoted = (root / "pages/00-background.md").read_text(encoding="utf-8")
     assert "[站内](a.md)" in promoted  # 出站：新基址下 pages 内相对
     assert "[本地](../sibling.md)" in promoted  # 出站：指向留下的未受管理文件
+    assert "[外部](https://example.com/reference#section)" in promoted
     page_a = (root / "pages/a.md").read_text(encoding="utf-8")
     assert "[旧稿](00-background.md)" in page_a  # 受管理链接者
     sibling = (root / "sibling.md").read_text(encoding="utf-8")
     assert "[旧稿](pages/00-background.md)" in sibling  # 未受管理链接者
+
+
+def test_move_rejects_unextractable_rebased_link_without_writing(
+    draft_factory: DraftFactory,
+) -> None:
+    root = draft_factory(
+        {
+            "index.md": PAGE_INDEX,
+            "pages/archive/index.md": _page("归档"),
+            "notes/source.md": r"引用 [同组资料](sub\other.md)。" + "\n",
+            "notes/sub/other.md": "同组资料。\n",
+        },
+        root_state=RootState.CANDIDATE,
+    )
+    source = Path("notes/source.md")
+    target = Path("pages/archive/source.md")
+    before = snapshot_tree(root)
+
+    # 原始反斜线目标能提取；跨两级重定位后的反斜线紧接点号，无法再由 Markdown 提取。
+    with pytest.raises(DraftError) as caught:
+        move_entries(root, [source.as_posix()], target.as_posix())
+
+    assert caught.value.code == OPERATION_PLAN_INVALID
+    assert caught.value.paths == (target,)
+    assert caught.value.details == (CheckCode.PAGE_PARSE_ERROR.value,)
+    assert snapshot_tree(root) == before
 
 
 def test_move_managed_page_rewrites_unmanaged_linkers(

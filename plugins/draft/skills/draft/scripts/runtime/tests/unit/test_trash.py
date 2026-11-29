@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import uuid as uuid_module
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -18,18 +18,13 @@ from draft.graph import (
     DraftGraph,
     MarkerSnapshot,
     MarkerState,
-    resolve_local_destination,
 )
-from draft.markdown import parse_page
 from draft.models import (
-    MarkdownLink,
     MutationKind,
     OperationKind,
     OperationPhase,
     OperationPlan,
-    PageDocument,
     RootState,
-    SourceSpan,
 )
 from draft.observations import EMPTY_OBSERVATIONS
 from draft.operations import (
@@ -38,9 +33,10 @@ from draft.operations import (
     RestoreTrashAction,
     RestoreTrashRelation,
     TrashDeadlines,
+    require_plan_operation_id,
     sha256_bytes,
 )
-from draft.resources import resolve_page_resources
+from draft.plan_effects import PlanAction, PlanEffect
 from draft.trash import (
     RestoreLinkState,
     RestoreRecoveryAction,
@@ -52,6 +48,7 @@ from draft.trash import (
 )
 from draft.trash_package import OUTGOING_RELATIVE, PACKAGE_VERSION
 from draft.vocabulary import ConclusionsState, RelationCode
+from tests.support.graphs import graph_from_texts
 
 ROOT = Path("/draft")
 
@@ -68,80 +65,6 @@ _REGISTERED_SNAPSHOT = MarkerSnapshot(
     raw_bytes=_REGISTERED_BYTES,
 )
 FIXED_OPERATION_ID = "12345678123456781234567812345678"
-FIXED_UUID = uuid_module.UUID("12345678-1234-5678-1234-567812345678")
-
-
-# ---------------------------------------------------------------------------
-# 局部内存图构造器：从 Markdown 文本构造一致的 DraftGraph，不访问文件系统。
-# ---------------------------------------------------------------------------
-
-
-def _graph_from_texts(
-    texts: Mapping[Path, str],
-    *,
-    root: Path = ROOT,
-) -> DraftGraph:
-    """从 Markdown 文本构造一致的内存 DraftGraph。
-
-    镜像 graph._load 的派生逻辑（解析页面、解析链接、派生父子与关系），
-    但不访问文件系统：页面文本即为唯一来源。
-    """
-    pages: dict[Path, PageDocument] = {}
-    for path in sorted(texts):
-        pages[path] = parse_page(path, texts[path])
-
-    managed_set = set(pages)
-    inbound: dict[Path, list[tuple[Path, MarkdownLink]]] = {}
-    relation_edges: dict[RelationCode, list[tuple[Path, Path, int]]] = {
-        label: [] for label in RelationCode
-    }
-
-    for source in sorted(pages):
-        page = pages[source]
-        resolved_links: dict[SourceSpan, Path | None] = {}
-        for link in page.links:
-            try:
-                target, _anchor = resolve_local_destination(source, link.destination, root)
-            except DraftError:
-                resolved_links[link.whole_span] = None
-                continue
-            resolved_links[link.whole_span] = target
-            if target in managed_set:
-                inbound.setdefault(target, []).append((source, link))
-        for relation in page.relations:
-            target = resolved_links.get(relation.link.whole_span)
-            if target is None or target not in managed_set:
-                continue
-            relation_edges[relation.code].append((source, target, relation.link.line))
-
-    parents: dict[Path, Path] = {}
-    for source in sorted(pages):
-        declared = [r for r in pages[source].relations if r.code is RelationCode.PARENT]
-        if len(declared) != 1:
-            continue
-        matches = [
-            target for src, target, _line in relation_edges[RelationCode.PARENT] if src == source
-        ]
-        if len(matches) == 1:
-            parents[source] = matches[0]
-
-    children: dict[Path, list[Path]] = {}
-    for child, parent in parents.items():
-        children.setdefault(parent, []).append(child)
-
-    body_resources = {path: resolve_page_resources(root, pages[path]) for path in sorted(pages)}
-    return DraftGraph(
-        root=root,
-        pages={path: pages[path] for path in sorted(pages)},
-        parents={path: parents[path] for path in sorted(parents)},
-        children={parent: tuple(sorted(entries)) for parent, entries in sorted(children.items())},
-        inbound_links={
-            target: tuple(sorted(entries, key=lambda entry: (entry[0], entry[1].whole_span.start)))
-            for target, entries in sorted(inbound.items())
-        },
-        relations={label: tuple(sorted(edges)) for label, edges in relation_edges.items()},
-        body_resources=body_resources,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -401,9 +324,9 @@ def _trash_plan(graph: DraftGraph, page: Path) -> tuple[OperationPlan, Path]:
     )
 
 
-def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> None:
+def test_trash_plan_valid_leaf_produces_complete_plan() -> None:
     """合法叶页回收：生成完整删除包、父导航移除、页面删除，比较完整 OperationPlan。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -411,36 +334,36 @@ def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> 
         }
     )
 
-    mocker.patch("draft.trash.uuid.uuid4", autospec=True, return_value=FIXED_UUID)
     plan, package_relative = _trash_plan(graph, Path("pages/a.md"))
 
     assert plan.kind is OperationKind.TRASH
     assert plan.root == ROOT
     assert plan.root_state is RootState.REGISTERED
-    assert plan.metadata == {"operation_id": FIXED_OPERATION_ID}
+    operation_id = require_plan_operation_id(plan)
     assert plan.remove_empty_directories == ()
-
-    # 变更项先写后删，各自按路径排序
-    kinds = [m.kind for m in plan.mutations]
+    assert package_relative == OUTGOING_RELATIVE / operation_id
+    package_path = package_relative / "package.json"
+    payload_path = package_relative / "payload" / "pages/a.md"
+    assert [(mutation.kind, mutation.path) for mutation in plan.mutations] == [
+        (MutationKind.WRITE, package_path),
+        (MutationKind.WRITE, payload_path),
+        (MutationKind.WRITE, Path("index.md")),
+        (MutationKind.DELETE, Path("pages/a.md")),
+    ]
+    assert plan.effects == (
+        PlanEffect(PlanAction.REMOVE, path=Path("pages/a.md")),
+        PlanEffect(PlanAction.MODIFY, path=Path("index.md")),
+    )
     writes = [m for m in plan.mutations if m.kind is MutationKind.WRITE]
     deletes = [m for m in plan.mutations if m.kind is MutationKind.DELETE]
-    write_count = len(writes)
-    assert kinds[:write_count] == [MutationKind.WRITE] * write_count
-    assert kinds[write_count:] == [MutationKind.DELETE] * len(deletes)
-    assert [str(m.path) for m in writes] == sorted(str(m.path) for m in writes)
-    assert [str(m.path) for m in deletes] == sorted(str(m.path) for m in deletes)
-
-    # package_relative 指向权威删除包目录
-    assert package_relative == OUTGOING_RELATIVE / FIXED_OPERATION_ID
 
     # 验证 package.json 内容
-    package_path = OUTGOING_RELATIVE / FIXED_OPERATION_ID / "package.json"
     package_mutation = next(m for m in writes if m.path == package_path)
     assert package_mutation.before_sha256 is None
     assert package_mutation.content is not None
     package_json = json.loads(package_mutation.content.decode("utf-8"))
     assert package_json["version"] == PACKAGE_VERSION
-    assert package_json["operation_id"] == FIXED_OPERATION_ID
+    assert package_json["operation_id"] == operation_id
     assert package_json["page_path"] == "pages/a.md"
     assert package_json["parent_path"] == "index.md"
     assert package_json["collapsed"] is False
@@ -449,7 +372,6 @@ def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> 
     assert package_json["page_sha256"] == sha256_bytes(_A.encode("utf-8"))
 
     # 验证 payload 写入
-    payload_path = OUTGOING_RELATIVE / FIXED_OPERATION_ID / "payload" / "pages/a.md"
     payload_mutation = next(m for m in writes if m.path == payload_path)
     assert payload_mutation.content == _A.encode("utf-8")
     assert payload_mutation.before_sha256 is None
@@ -460,6 +382,7 @@ def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> 
     assert index_mutation.content == expected_index.encode("utf-8")
     assert index_mutation.before_sha256 == sha256_bytes(_INDEX.encode("utf-8"))
     assert index_mutation.after_sha256 == sha256_bytes(expected_index.encode("utf-8"))
+    assert package_json["parent_sha256"] == index_mutation.after_sha256
 
     # 验证页面删除
     assert len(deletes) == 1
@@ -474,9 +397,9 @@ def test_trash_plan_valid_leaf_produces_complete_plan(mocker: MockerFixture) -> 
 # ===========================================================================
 
 
-def test_trash_plan_last_child_collapses_single_child_hub(mocker: MockerFixture) -> None:
+def test_trash_plan_last_child_collapses_single_child_hub() -> None:
     """回收最后一个子页时，单人枢纽折叠为叶页，其他页链接重定向。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _SOLO_INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -485,87 +408,34 @@ def test_trash_plan_last_child_collapses_single_child_hub(mocker: MockerFixture)
         }
     )
 
-    mocker.patch("draft.trash.uuid.uuid4", autospec=True, return_value=FIXED_UUID)
-    plan, _ = _trash_plan(graph, Path("pages/solo/only.md"))
+    plan, package_relative = _trash_plan(graph, Path("pages/solo/only.md"))
 
-    mutation_paths = {m.path for m in plan.mutations}
-    # 折叠后的叶页写入
-    assert Path("pages/solo.md") in mutation_paths
-    # 旧枢纽删除
-    assert Path("pages/solo/index.md") in mutation_paths
-    # 被回收页删除
-    assert Path("pages/solo/only.md") in mutation_paths
-    # 权威删除包写入
-    package_path = OUTGOING_RELATIVE / FIXED_OPERATION_ID / "package.json"
-    assert package_path in mutation_paths
-    # 空目录清理
-    assert Path("pages/solo") in plan.remove_empty_directories
+    package_path = package_relative / "package.json"
+    payload_path = package_relative / "payload/pages/solo/only.md"
+    assert [(m.kind, m.path) for m in plan.mutations] == [
+        (MutationKind.WRITE, package_path),
+        (MutationKind.WRITE, payload_path),
+        (MutationKind.WRITE, Path("index.md")),
+        (MutationKind.WRITE, Path("pages/solo.md")),
+        (MutationKind.DELETE, Path("pages/solo/index.md")),
+        (MutationKind.DELETE, Path("pages/solo/only.md")),
+    ]
+    assert plan.remove_empty_directories == (Path("pages/solo"),)
 
-    # package.json 记录折叠信息
-    writes = [m for m in plan.mutations if m.kind is MutationKind.WRITE]
-    package_mutation = next(m for m in writes if m.path == package_path)
+    by_path = {mutation.path: mutation for mutation in plan.mutations}
+    assert by_path[Path("index.md")].content == _SOLO_INDEX.replace(
+        "pages/solo/index.md", "pages/solo.md"
+    ).encode("utf-8")
+    assert by_path[Path("pages/solo.md")].content == _SOLO_HUB.replace(
+        "(../../index.md)", "(../index.md)"
+    ).replace("- [唯一](only.md)\n", "").encode("utf-8")
+    assert by_path[payload_path].content == _SOLO_ONLY.encode("utf-8")
+    package_mutation = by_path[package_path]
     assert package_mutation.content is not None
-    package_json = json.loads(package_mutation.content.decode("utf-8"))
+    package_json = json.loads(package_mutation.content)
     assert package_json["collapsed"] is True
     assert package_json["hub_path"] == "pages/solo/index.md"
     assert package_json["parent_path"] == "pages/solo.md"
-
-
-# ===========================================================================
-# trash_plan: 导航和链接重写
-# ===========================================================================
-
-
-def test_trash_plan_navigation_removal_removes_canonical_parent_link(
-    mocker: MockerFixture,
-) -> None:
-    """回收移除父页中的规范导航项（整行独占则去整行）。"""
-    graph = _graph_from_texts(
-        {
-            Path("index.md"): _INDEX,
-            Path("conclusions.md"): _CONCLUSIONS,
-            Path("pages/a.md"): _A,
-        }
-    )
-
-    mocker.patch("draft.trash.uuid.uuid4", autospec=True, return_value=FIXED_UUID)
-    plan, _ = _trash_plan(graph, Path("pages/a.md"))
-
-    writes = [m for m in plan.mutations if m.kind is MutationKind.WRITE]
-    index_mutation = next(m for m in writes if m.path == Path("index.md"))
-    # 导航项整行被移除（- [甲](pages/a.md)\n 消失）
-    assert index_mutation.content is not None
-    index_text = index_mutation.content.decode("utf-8")
-    assert "- [甲](pages/a.md)" not in index_text
-    assert "- [结论汇总](conclusions.md)" in index_text
-
-
-# ===========================================================================
-# trash_plan: 确定排序
-# ===========================================================================
-
-
-def test_trash_plan_deterministic_mutation_ordering(mocker: MockerFixture) -> None:
-    """变更项先写后删，各自按路径字典序排序。"""
-    graph = _graph_from_texts(
-        {
-            Path("index.md"): _INDEX,
-            Path("conclusions.md"): _CONCLUSIONS,
-            Path("pages/a.md"): _A,
-        }
-    )
-
-    mocker.patch("draft.trash.uuid.uuid4", autospec=True, return_value=FIXED_UUID)
-    plan, _ = _trash_plan(graph, Path("pages/a.md"))
-
-    kinds = [m.kind for m in plan.mutations]
-    writes = [m for m in plan.mutations if m.kind is MutationKind.WRITE]
-    deletes = [m for m in plan.mutations if m.kind is MutationKind.DELETE]
-    write_count = len(writes)
-    assert kinds[:write_count] == [MutationKind.WRITE] * write_count
-    assert kinds[write_count:] == [MutationKind.DELETE] * len(deletes)
-    assert [str(m.path) for m in writes] == sorted(str(m.path) for m in writes)
-    assert [str(m.path) for m in deletes] == sorted(str(m.path) for m in deletes)
 
 
 # ===========================================================================
@@ -574,7 +444,7 @@ def test_trash_plan_deterministic_mutation_ordering(mocker: MockerFixture) -> No
 
 
 def test_trash_plan_protected_root_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -587,7 +457,7 @@ def test_trash_plan_protected_root_raises() -> None:
 
 
 def test_trash_plan_protected_conclusions_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -600,7 +470,7 @@ def test_trash_plan_protected_conclusions_raises() -> None:
 
 
 def test_trash_plan_unknown_page_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -618,7 +488,7 @@ def test_trash_plan_unknown_page_raises() -> None:
 
 
 def test_trash_plan_has_children_raises() -> None:
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_HUB,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -638,7 +508,7 @@ def test_trash_plan_has_children_raises() -> None:
 
 def test_trash_plan_parent_non_canonical_link_blocks() -> None:
     """父页有非规范导航链接到被回收页时，该入站引用阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_EXTRA_LINK,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -654,7 +524,7 @@ def test_trash_plan_parent_non_canonical_link_blocks() -> None:
 
 def test_trash_plan_other_page_inbound_link_blocks() -> None:
     """其他页有正文链接到被回收页时，入站引用阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -671,7 +541,7 @@ def test_trash_plan_other_page_inbound_link_blocks() -> None:
 
 def test_trash_plan_dependency_relation_blocks() -> None:
     """其他页有依赖关系指向被回收页时，关系阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -682,13 +552,13 @@ def test_trash_plan_dependency_relation_blocks() -> None:
     with pytest.raises(DraftError) as caught:
         _trash_plan(graph, Path("pages/a.md"))
     assert caught.value.code == "trash.inbound_reference"
-    details = " ".join(caught.value.details)
-    assert "pages/b.md" in details
+    assert caught.value.paths == (Path("pages/a.md"),)
+    assert f"pages/b.md({RelationCode.DEPENDS_ON.value})@0" in caught.value.details
 
 
 def test_trash_plan_supersede_relation_blocks() -> None:
     """其他页有取代关系指向被回收页时，关系阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -699,13 +569,13 @@ def test_trash_plan_supersede_relation_blocks() -> None:
     with pytest.raises(DraftError) as caught:
         _trash_plan(graph, Path("pages/a.md"))
     assert caught.value.code == "trash.inbound_reference"
-    details = " ".join(caught.value.details)
-    assert "pages/b.md" in details
+    assert caught.value.paths == (Path("pages/a.md"),)
+    assert f"pages/b.md({RelationCode.SUPERSEDES.value})@0" in caught.value.details
 
 
 def test_trash_plan_challenge_relation_blocks() -> None:
     """其他页有质疑关系指向被回收页时，关系阻碍回收。"""
-    graph = _graph_from_texts(
+    graph = graph_from_texts(
         {
             Path("index.md"): _INDEX_WITH_B,
             Path("conclusions.md"): _CONCLUSIONS,
@@ -716,26 +586,33 @@ def test_trash_plan_challenge_relation_blocks() -> None:
     with pytest.raises(DraftError) as caught:
         _trash_plan(graph, Path("pages/a.md"))
     assert caught.value.code == "trash.inbound_reference"
-    details = " ".join(caught.value.details)
-    assert "pages/b.md" in details
+    assert caught.value.paths == (Path("pages/a.md"),)
+    assert f"pages/b.md({RelationCode.CHALLENGES.value})@0" in caught.value.details
 
 
 def test_trash_plan_blocker_details_are_deterministic_and_sorted() -> None:
     """多个阻碍来源按确定顺序排列，错误码稳定。"""
-    graph = _graph_from_texts(
+    source_b = _B_LINKS_A + "随后 [同页](a.md)。\n"
+    source_c = _B_LINKS_A.replace("# 乙", "# 丙")
+    graph = graph_from_texts(
         {
-            Path("index.md"): _INDEX_WITH_B,
+            Path("index.md"): _INDEX_WITH_B + "- [丙](pages/c.md)\n",
             Path("conclusions.md"): _CONCLUSIONS,
             Path("pages/a.md"): _A,
-            Path("pages/b.md"): _B_LINKS_A,
+            Path("pages/c.md"): source_c,
+            Path("pages/b.md"): source_b,
         }
     )
     with pytest.raises(DraftError) as caught:
         _trash_plan(graph, Path("pages/a.md"))
+
     assert caught.value.code == "trash.inbound_reference"
-    # 阻碍详情按 (source, offset) 排序
-    details = caught.value.details
-    assert details == tuple(sorted(details))
+    assert caught.value.paths == (Path("pages/a.md"),)
+    assert caught.value.details == (
+        f"pages/b.md@{source_b.index('[甲](a.md)')}",
+        f"pages/b.md@{source_b.index('[同页](a.md)')}",
+        f"pages/c.md@{source_c.index('[甲](a.md)')}",
+    )
 
 
 # ===========================================================================
@@ -862,7 +739,7 @@ def _valid_package_auth_mutations() -> tuple[JournalMutation, ...]:
         _auth_mutation(
             Path("index.md"),
             before="f" * 64,
-            after="g" * 64,
+            after="a" * 64,
             original=Path("originals/0002.bin"),
             staged=Path("staged/0002.bin"),
         ),
@@ -894,21 +771,21 @@ def test_package_authorization_accepts_collapsed_hub_deletes_and_leaf_write() ->
 
     pkg = OUTGOING_RELATIVE / FIXED_OPERATION_ID
     mutations = (
-        _auth_mutation(pkg / "package.json", after="b" * 64, staged=Path("staged/0.bin")),
-        _auth_mutation(pkg / "payload/pages/x.md", after="c" * 64, staged=Path("staged/1.bin")),
+        _auth_mutation(pkg / "package.json", after="b" * 64, staged=Path("staged/0000.bin")),
+        _auth_mutation(pkg / "payload/pages/x.md", after="c" * 64, staged=Path("staged/0001.bin")),
         # 折叠集线叶：包外 before=None WRITE 恰好一个。
-        _auth_mutation(Path("pages.md"), after="g" * 64, staged=Path("staged/2.bin")),
+        _auth_mutation(Path("pages/topic.md"), after="a" * 64, staged=Path("staged/0002.bin")),
         _auth_mutation(
             Path("pages/x.md"),
             kind=MutationKind.DELETE,
             before="d" * 64,
-            original=Path("originals/3.bin"),
+            original=Path("originals/0003.bin"),
         ),
         _auth_mutation(
             Path("pages/topic/index.md"),
             kind=MutationKind.DELETE,
             before="e" * 64,
-            original=Path("originals/4.bin"),
+            original=Path("originals/0004.bin"),
         ),
     )
     auth = parse_package_authorization(_package_auth_journal(*mutations), Path("/draft"))
@@ -1020,16 +897,38 @@ def test_package_authorization_rejects_third_or_illegal_package_mutation(
         parse_package_authorization(_package_auth_journal(*mutations), Path("/draft"))
 
 
+@pytest.mark.parametrize("replacement", ["unexpected.txt", "payload/other.md"])
+def test_package_authorization_rejects_wrong_roles_with_two_package_writes(
+    replacement: str,
+) -> None:
+    from draft.trash_package import parse_package_authorization
+
+    package_document, payload, *outside = _valid_package_auth_mutations()
+    package_directory = package_document.path.parent
+    mutations = (
+        dataclasses.replace(package_document, path=package_directory / replacement),
+        payload,
+        *outside,
+    )
+    code_path = ROOT / package_document.path
+
+    with pytest.raises(DraftError) as caught:
+        parse_package_authorization(_package_auth_journal(*mutations), code_path)
+
+    assert caught.value.code == CheckCode.TRASH_PACKAGE_CORRUPT.value
+    assert caught.value.paths == (code_path,)
+
+
 def test_package_authorization_rejects_two_outside_new_writes() -> None:
     """两个包外 before=None WRITE（合法折叠集线只允许一个）→ 损坏。"""
     from draft.trash_package import parse_package_authorization
 
     mutations = list(_valid_package_auth_mutations())
     mutations.append(
-        _auth_mutation(Path("other.md"), after="h" * 64, staged=Path("staged/0100.bin"))
+        _auth_mutation(Path("other.md"), after="2" * 64, staged=Path("staged/0100.bin"))
     )
     mutations.append(
-        _auth_mutation(Path("another.md"), after="i" * 64, staged=Path("staged/0101.bin"))
+        _auth_mutation(Path("another.md"), after="3" * 64, staged=Path("staged/0101.bin"))
     )
     with pytest.raises(DraftError, match=CheckCode.TRASH_PACKAGE_CORRUPT.value):
         parse_package_authorization(_package_auth_journal(*mutations), Path("/draft"))
@@ -1069,23 +968,6 @@ def test_package_authorization_rejects_non_trash_kind() -> None:
         parse_package_authorization(journal, Path("/draft"))
 
 
-def _restore_decision(
-    restore_phase: OperationPhase,
-    trash_phase: OperationPhase,
-    *,
-    link_state: RestoreLinkState = RestoreLinkState.MATCHED,
-    preclaim_bootstrap: bool = False,
-    proven_unapplied: bool = False,
-) -> RestoreRecoveryAction:
-    return restore_recovery_decision(
-        restore_phase=restore_phase,
-        trash_phase=trash_phase,
-        link_state=link_state,
-        preclaim_bootstrap=preclaim_bootstrap,
-        proven_unapplied=proven_unapplied,
-    )
-
-
 @pytest.mark.parametrize(
     ("facts", "expected"),
     [
@@ -1117,10 +999,43 @@ def _restore_decision(
     ],
 )
 def test_restore_recovery_decision_from_facts_consumes_capability_action(
+    mocker: MockerFixture,
     facts: RestoreRecoveryFacts,
     expected: RestoreRecoveryAction,
 ) -> None:
+    proof = mocker.patch("draft.trash.restore_unapplied_fact", autospec=True, return_value=True)
+
     assert restore_recovery_decision_from_facts(ROOT, facts) is expected
+
+    if facts.restore.phase is OperationPhase.ALLOCATING:
+        proof.assert_called_once_with(ROOT, facts.restore)
+    else:
+        proof.assert_not_called()
+
+
+@pytest.mark.parametrize("proven", [True, False], ids=["before-state", "not-proven"])
+def test_restore_recovery_decision_from_facts_gates_prepared_restore_on_proof(
+    mocker: MockerFixture, proven: bool
+) -> None:
+    facts = _restore_recovery_facts(
+        restore_phase=OperationPhase.PREPARED,
+        relation=RestoreTrashRelation.MATCHED,
+        ownership_action=RestoreTrashAction.RECOVER_MATCHED,
+        trash_metadata={"restore_operation_id": "a" * 32},
+    )
+    proof = mocker.patch("draft.trash.restore_unapplied_fact", autospec=True, return_value=proven)
+
+    if proven:
+        assert (
+            restore_recovery_decision_from_facts(ROOT, facts)
+            is RestoreRecoveryAction.ABANDON_UNAPPLIED
+        )
+    else:
+        with pytest.raises(DraftError) as caught:
+            restore_recovery_decision_from_facts(ROOT, facts)
+        assert caught.value.code == CheckCode.OPERATION_INCONSISTENT_STATE.value
+        assert caught.value.paths == (facts.restore.directory,)
+    proof.assert_called_once_with(ROOT, facts.restore)
 
 
 @pytest.mark.parametrize(
@@ -1132,6 +1047,7 @@ def test_restore_recovery_decision_from_facts_consumes_capability_action(
     ],
 )
 def test_restore_recovery_decision_from_facts_rejects_mismatched_capability_action(
+    mocker: MockerFixture,
     relation: RestoreTrashRelation,
     ownership_action: RestoreTrashAction,
 ) -> None:
@@ -1148,10 +1064,13 @@ def test_restore_recovery_decision_from_facts_rejects_mismatched_capability_acti
         else None,
     )
 
+    proof = mocker.patch("draft.trash.restore_unapplied_fact", autospec=True)
     with pytest.raises(DraftError) as caught:
         restore_recovery_decision_from_facts(ROOT, facts)
 
     assert caught.value.code == CheckCode.OPERATION_INCONSISTENT_STATE.value
+    assert caught.value.paths == (facts.restore.directory,)
+    proof.assert_not_called()
 
 
 # 权威期望分区（计划"行为契约一"，第十二轮 H1/H2 扩展）：关联从布尔提升为三值状态，
@@ -1230,203 +1149,33 @@ _PROVEN_GATED_TRIPLES = frozenset(
 )
 
 
-@pytest.mark.parametrize(
-    ("restore_phase", "trash_phase", "link_state", "proven", "expected"),
-    [
-        (
-            OperationPhase.COMPLETED,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            False,
-            RestoreRecoveryAction.VERIFY_AND_COMMIT_CLEANUP,
-        ),
-        (
-            OperationPhase.COMPLETED,
-            OperationPhase.ROLLED_BACK,
-            RestoreLinkState.MATCHED,
-            False,
-            RestoreRecoveryAction.RESUME_COMMITTED_CLEANUP,
-        ),
-        (
-            OperationPhase.APPLYING,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            False,
-            RestoreRecoveryAction.RESUME_FORWARD,
-        ),
-        (
-            OperationPhase.VALIDATING,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            False,
-            RestoreRecoveryAction.RESUME_FORWARD,
-        ),
-        (
-            OperationPhase.ROLLING_BACK,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            False,
-            RestoreRecoveryAction.RESUME_ROLLBACK,
-        ),
-        (
-            OperationPhase.ROLLED_BACK,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            False,
-            RestoreRecoveryAction.ABANDON_UNAPPLIED,
-        ),
-        (
-            OperationPhase.ROLLED_BACK,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            False,
-            RestoreRecoveryAction.FINISH_ABANDON_CLEANUP,
-        ),
-        (
-            OperationPhase.ALLOCATING,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            True,
-            RestoreRecoveryAction.ABANDON_UNAPPLIED,
-        ),
-        (
-            OperationPhase.PREPARED,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.MATCHED,
-            True,
-            RestoreRecoveryAction.ABANDON_UNAPPLIED,
-        ),
-    ],
-)
-def test_restore_recovery_decision_valid_partitions(
-    restore_phase: OperationPhase,
-    trash_phase: OperationPhase,
-    link_state: RestoreLinkState,
-    proven: bool,
-    expected: RestoreRecoveryAction,
-) -> None:
-    """行为契约一的合法分区逐项成立（第十二轮 H1/H2 扩展）。"""
-    assert (
-        restore_recovery_decision(
-            restore_phase=restore_phase,
-            trash_phase=trash_phase,
-            link_state=link_state,
-            preclaim_bootstrap=False,
-            proven_unapplied=proven,
-        )
-        is expected
-    ), f"{(restore_phase, trash_phase, link_state, proven)} 期望 {expected}"
-
-
-def test_restore_recovery_decision_exhaustive_link_state_matrix() -> None:
-    """穷举 R phase × T phase × link_state：未列组合一律 INCONSISTENT（proven=False 基线）。
-
-    覆盖第十一轮 M1：R=rolled_back,T=rolled_back 与 R=prepared,T=rolled_back 等先前
-    误判为可放弃/可提交的组合必须先报 INCONSISTENT，不得在后续 journal 写入时才失败。
-    覆盖第十二轮 H1：unclaimed 只在 rolled_back/trash_retained 下进入
-    FINISH_ABANDON_CLEANUP，其他任何 unclaimed 组合都不得猜测。
-    """
-    for restore_phase in OperationPhase:
-        for trash_phase in OperationPhase:
-            for link_state in RestoreLinkState:
-                expected = _VALID_RESTORE_TRIPLES.get(
-                    (restore_phase, trash_phase, link_state),
-                    RestoreRecoveryAction.INCONSISTENT,
-                )
-                assert (
-                    _restore_decision(restore_phase, trash_phase, link_state=link_state) is expected
-                ), f"{(restore_phase, trash_phase, link_state)} 期望 {expected}"
-
-
-def test_restore_recovery_decision_counterexamples_inconsistent() -> None:
-    """评审给出的反例组合必须仍为零写入 INCONSISTENT（第十二轮 H1/H2）。"""
-    # 终态 + 终态：T 已 rolled_back 时 R 不能单方面放弃。
-    assert (
-        _restore_decision(OperationPhase.ROLLED_BACK, OperationPhase.ROLLED_BACK)
-        is RestoreRecoveryAction.INCONSISTENT
+def test_restore_recovery_decision_matches_contract_for_all_facts() -> None:
+    """独立协议表覆盖 R/T 阶段、关联和两项证明的每个组合。"""
+    bootstrap_row = (
+        OperationPhase.ALLOCATING,
+        OperationPhase.TRASH_RETAINED,
+        RestoreLinkState.TRASH_UNCLAIMED,
     )
-    assert (
-        _restore_decision(OperationPhase.PREPARED, OperationPhase.ROLLED_BACK)
-        is RestoreRecoveryAction.INCONSISTENT
-    )
-    assert (
-        _restore_decision(OperationPhase.COMPLETED, OperationPhase.ALLOCATING)
-        is RestoreRecoveryAction.INCONSISTENT
-    )
-    # CONFLICT（T 指向其他 R / 身份不可证明）一律零写入失败，不得误归 unclaimed/matched。
-    for restore_phase in OperationPhase:
-        for trash_phase in OperationPhase:
-            assert (
-                _restore_decision(
-                    restore_phase,
-                    trash_phase,
-                    link_state=RestoreLinkState.CONFLICT,
-                )
-                is RestoreRecoveryAction.INCONSISTENT
-            ), f"conflict {(restore_phase, trash_phase)}"
+    for phase_r, phase_t, link_state, bootstrap, proven in product(
+        OperationPhase, OperationPhase, RestoreLinkState, (False, True), (False, True)
+    ):
+        row = (phase_r, phase_t, link_state)
+        expected = _VALID_RESTORE_TRIPLES.get(row, RestoreRecoveryAction.INCONSISTENT)
+        if bootstrap and row == bootstrap_row:
+            expected = RestoreRecoveryAction.ABANDON_UNCLAIMED_BOOTSTRAP
+        if proven and row in _PROVEN_GATED_TRIPLES:
+            expected = RestoreRecoveryAction.ABANDON_UNAPPLIED
 
-
-def test_restore_recovery_decision_unclaimed_only_rolled_back_retained() -> None:
-    """TRASH_UNCLAIMED 只对 rolled_back/trash_retained 合法，其他组合不得用 FINISH 掩盖。"""
-    for restore_phase in OperationPhase:
-        for trash_phase in OperationPhase:
-            if (restore_phase, trash_phase) == (
-                OperationPhase.ROLLED_BACK,
-                OperationPhase.TRASH_RETAINED,
-            ):
-                continue
-            assert (
-                _restore_decision(
-                    restore_phase,
-                    trash_phase,
-                    link_state=RestoreLinkState.TRASH_UNCLAIMED,
-                )
-                is RestoreRecoveryAction.INCONSISTENT
-            ), f"unclaimed {(restore_phase, trash_phase)}"
-
-
-def test_restore_recovery_decision_proven_only_gates_allocating_prepared() -> None:
-    """proven_unapplied 只改变 allocating/prepared × trash_retained × matched。"""
-    for restore_phase in OperationPhase:
-        for trash_phase in OperationPhase:
-            for link_state in RestoreLinkState:
-                if (restore_phase, trash_phase, link_state) in _PROVEN_GATED_TRIPLES:
-                    continue
-                base = _restore_decision(restore_phase, trash_phase, link_state=link_state)
-                assert (
-                    _restore_decision(
-                        restore_phase,
-                        trash_phase,
-                        link_state=link_state,
-                        proven_unapplied=True,
-                    )
-                    is base
-                ), f"{(restore_phase, trash_phase, link_state)}"
-
-
-def test_restore_recovery_decision_not_proven_unapplied_is_inconsistent() -> None:
-    """R=allocating/prepared 但不能证明未应用：不猜测，保留现场。"""
-    for triple in _PROVEN_GATED_TRIPLES:
-        restore_phase, trash_phase, link_state = triple
         assert (
-            _restore_decision(restore_phase, trash_phase, link_state=link_state)
-            is RestoreRecoveryAction.INCONSISTENT
-        ), str(triple)
-
-
-def test_restore_recovery_decision_proven_gates_abandon() -> None:
-    """allocating/prepared × trash_retained × matched 且 proven 时进入 ABANDON。"""
-    for triple in _PROVEN_GATED_TRIPLES:
-        restore_phase, trash_phase, link_state = triple
-        assert (
-            _restore_decision(
-                restore_phase,
-                trash_phase,
+            restore_recovery_decision(
+                restore_phase=phase_r,
+                trash_phase=phase_t,
                 link_state=link_state,
-                proven_unapplied=True,
+                preclaim_bootstrap=bootstrap,
+                proven_unapplied=proven,
             )
-            is RestoreRecoveryAction.ABANDON_UNAPPLIED
-        ), str(triple)
+            is expected
+        ), (row, bootstrap, proven, expected)
 
 
 # ---------------------------------------------------------------------------
@@ -1461,11 +1210,15 @@ def _restore_bootstrap_journal(*, change: str = "none") -> tuple[Journal, str]:
     )
     if change == "none":
         return journal, trash_id
+    if change == "wrong_kind":
+        return dataclasses.replace(journal, kind=OperationKind.TRASH), trash_id
     if change == "prepared":
         return dataclasses.replace(journal, phase=OperationPhase.PREPARED), trash_id
     if change == "observation":
         manifest = ObservationManifest(
-            entries=(Observation(path=Path("pages/obsolete.md"), kind=EntryKind.FILE, sha256="x"),)
+            entries=(
+                Observation(path=Path("pages/obsolete.md"), kind=EntryKind.FILE, sha256="f" * 64),
+            )
         )
         return dataclasses.replace(journal, observations=manifest), trash_id
     if change == "mutation":
@@ -1475,6 +1228,8 @@ def _restore_bootstrap_journal(*, change: str = "none") -> tuple[Journal, str]:
                 mutations=(
                     _auth_mutation(
                         Path("pages/obsolete.md"),
+                        after="f" * 64,
+                        staged=Path("staged/0000.bin"),
                     )
                 ),
             ),
@@ -1505,6 +1260,7 @@ def _restore_bootstrap_journal(*, change: str = "none") -> tuple[Journal, str]:
     [
         ("none", True),
         ("prepared", False),
+        ("wrong_kind", False),
         ("observation", False),
         ("mutation", False),
         ("remove_dir", False),
@@ -1519,106 +1275,3 @@ def test_restore_preclaim_bootstrap_shape(change: str, expected: bool) -> None:
 
     restore, trash_id = _restore_bootstrap_journal(change=change)
     assert is_restore_preclaim_bootstrap(restore, trash_id) is expected
-
-
-def test_restore_recovery_decision_preclaim_bootstrap_rows() -> None:
-    """决策表新增 preclaim_bootstrap 维度的合法/拒绝行（round-13 H1）。"""
-    cases = [
-        # 新合法行：R 仍是严格前认领初始日志。
-        (
-            OperationPhase.ALLOCATING,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            True,
-            False,
-            RestoreRecoveryAction.ABANDON_UNCLAIMED_BOOTSTRAP,
-        ),
-        # 同 phase/link 但不再是 bootstrap，必须拒绝（不猜测）。
-        (
-            OperationPhase.ALLOCATING,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            False,
-            True,
-            RestoreRecoveryAction.INCONSISTENT,
-        ),
-        # 既有放弃后半段不变。
-        (
-            OperationPhase.ROLLED_BACK,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            False,
-            False,
-            RestoreRecoveryAction.FINISH_ABANDON_CLEANUP,
-        ),
-        # prepared/mid/completed unclaimed 均拒绝。
-        (
-            OperationPhase.PREPARED,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            False,
-            True,
-            RestoreRecoveryAction.INCONSISTENT,
-        ),
-        (
-            OperationPhase.APPLYING,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            False,
-            False,
-            RestoreRecoveryAction.INCONSISTENT,
-        ),
-        (
-            OperationPhase.COMPLETED,
-            OperationPhase.TRASH_RETAINED,
-            RestoreLinkState.TRASH_UNCLAIMED,
-            False,
-            False,
-            RestoreRecoveryAction.INCONSISTENT,
-        ),
-    ]
-    for restore_phase, trash_phase, link_state, bootstrap, proven, expected in cases:
-        assert (
-            _restore_decision(
-                restore_phase,
-                trash_phase,
-                link_state=link_state,
-                preclaim_bootstrap=bootstrap,
-                proven_unapplied=proven,
-            )
-            is expected
-        ), f"{(restore_phase, trash_phase, link_state, bootstrap, proven)} 期望 {expected}"
-
-
-def test_restore_recovery_decision_preclaim_bootstrap_only_affects_one_row() -> None:
-    """新维度只改变 allocating × trash_retained × unclaimed 一行，其余全表不变。"""
-    for restore_phase in OperationPhase:
-        for trash_phase in OperationPhase:
-            for link_state in RestoreLinkState:
-                base = _restore_decision(
-                    restore_phase,
-                    trash_phase,
-                    link_state=link_state,
-                    preclaim_bootstrap=False,
-                    proven_unapplied=True,
-                )
-                with_bootstrap = _restore_decision(
-                    restore_phase,
-                    trash_phase,
-                    link_state=link_state,
-                    preclaim_bootstrap=True,
-                    proven_unapplied=True,
-                )
-                if (
-                    restore_phase,
-                    trash_phase,
-                    link_state,
-                ) == (
-                    OperationPhase.ALLOCATING,
-                    OperationPhase.TRASH_RETAINED,
-                    RestoreLinkState.TRASH_UNCLAIMED,
-                ):
-                    assert base is RestoreRecoveryAction.INCONSISTENT
-                    assert with_bootstrap is RestoreRecoveryAction.ABANDON_UNCLAIMED_BOOTSTRAP
-                else:
-                    assert with_bootstrap is base, f"{(restore_phase, trash_phase, link_state)}"

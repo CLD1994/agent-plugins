@@ -172,13 +172,15 @@ def test_inbound_references_block_trash(draft_factory: DraftFactory) -> None:
         encoding="utf-8",
     )
 
+    before = snapshot_tree(root)
     with pytest.raises(DraftError, match="trash.inbound_reference") as captured:
         trash_page(root, Path("pages/obsolete.md"), now=datetime(2026, 7, 21, tzinfo=UTC))
 
     details = " ".join(captured.value.details)
     assert "pages/blocker.md" in details
     assert "pages/other.md" in details
-    assert (root / "pages/obsolete.md").exists()
+    assert snapshot_tree(root) == before
+    assert not (root / ".draft/trash").exists()
 
 
 def test_trash_last_child_collapses_hub_in_same_operation(
