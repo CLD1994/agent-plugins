@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from adapter.bindings import Binding, binding_path
+from adapter.bindings import Binding, binding_path, load_binding
 from adapter.bridge import bridge_paths, publish_context
 from adapter.errors import EXIT_RUNTIME, EXIT_USAGE
 from tests.support.paths import ENTRY_FILE
@@ -181,13 +181,15 @@ def test_bind_with_last_page_hint_succeeds(
 ) -> None:
     page = setup.root / "page.md"
     page.write_text("# page\n", encoding="utf-8")
-    code, out, _ = call_main(
+    code, out, err = call_main(
         ["bind", str(setup.root), "--session", "s", "--last-page-hint", "page.md"],
         setup,
         capsys,
     )
     assert code == 0
     assert out == f"绑定成功 {setup.root}\n"
+    assert err == ""
+    assert load_binding(setup.data_dir, "s") == Binding("s", setup.root, Path("page.md"))
 
 
 @pytest.mark.parametrize(
@@ -201,12 +203,14 @@ def test_bind_with_last_page_hint_succeeds(
 def test_bind_json_all_positions_equivalent(
     setup: Setup, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    args = [a.replace("ROOT", str(setup.root)) for a in argv]
+    requested = setup.root / ".." / setup.root.name
+    args = [str(requested) if token == "ROOT" else token for token in argv]
     code, out, err = call_main(args, setup, capsys)
     assert code == 0
     assert err == ""
     payload = json.loads(out)
     assert payload == {"ok": True, "result_type": "bind", "root": str(setup.root)}
+    assert load_binding(setup.data_dir, "s") == Binding("s", setup.root, None)
 
 
 def test_bind_nonexistent_root_is_root_unavailable(

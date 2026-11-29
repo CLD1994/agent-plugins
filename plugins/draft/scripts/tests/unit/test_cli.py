@@ -9,7 +9,6 @@ bridge/bindings/hook 协作者以受真实接口约束的 autospec 替身替换�
 
 from __future__ import annotations
 
-import argparse
 import io
 import json
 from collections.abc import Iterator, Mapping, Sequence
@@ -44,17 +43,6 @@ class _EntryModule(Protocol):
         entry_path: Path,
         environ: Mapping[str, str],
         stdin: BinaryIO,
-        runtime_dir: Path | None,
-    ) -> int: ...
-
-    def _extract_json_for_ordinary(self, args: list[str]) -> tuple[bool, list[str]]: ...
-
-    def _dispatch_ordinary(
-        self,
-        args: list[str],
-        *,
-        entry_path: Path,
-        json_mode: bool,
         runtime_dir: Path | None,
     ) -> int: ...
 
@@ -118,53 +106,47 @@ def entry_doubles(mocker: MockerFixture) -> Iterator[_EntryDoubles]:
 
 
 # ---------------------------------------------------------------------------
-# --json 归一化（仅 bind/unbind）：纯函数直接验证，不触达任何协作者
+# --json 等价位置通过公开命令验证
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("argv", "expected_json", "expected_cleaned"),
-    [
-        # --json 在子命令紧前
-        (["--json", "bind", "/r", "--session", "s"], True, ["bind", "/r", "--session", "s"]),
-        (["--json", "unbind", "--session", "s"], True, ["unbind", "--session", "s"]),
-        # --json 在子命令紧后
-        (["bind", "--json", "/r", "--session", "s"], True, ["bind", "/r", "--session", "s"]),
-        (["unbind", "--json", "--session", "s"], True, ["unbind", "--session", "s"]),
-        # --json 在 argv 末尾
-        (["bind", "/r", "--session", "s", "--json"], True, ["bind", "/r", "--session", "s"]),
-        (["unbind", "--session", "s", "--json"], True, ["unbind", "--session", "s"]),
-        # 仅有子命令与标志
-        (["bind", "--json"], True, ["bind"]),
-        # 三处等价位置重复出现：全部移除
-        (
-            ["--json", "bind", "--json", "/r", "--session", "s", "--json"],
-            True,
-            ["bind", "/r", "--session", "s"],
-        ),
-        # 非法位置：不提取，原样交由 argparse 拒绝
-        (
-            ["bind", "/r", "--session", "--json", "s"],
-            False,
-            ["bind", "/r", "--session", "--json", "s"],
-        ),
-        # 非 bind/unbind 子命令不归一化
-        (
-            ["--json", "plugin-context", "reset"],
-            False,
-            ["--json", "plugin-context", "reset"],
-        ),
-        # 空 argv
-        ([], False, []),
-    ],
-)
-def test_extract_json_for_ordinary_normalizes_equivalent_positions(
-    argv: list[str], expected_json: bool, expected_cleaned: list[str]
+@pytest.mark.parametrize("command", ["bind", "unbind"])
+@pytest.mark.parametrize("position", ["before", "after", "end", "all"])
+def test_json_flag_positions_preserve_arguments_and_output(
+    entry_doubles: _EntryDoubles,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    position: str,
 ) -> None:
-    entry = _cli(load_plugin_entry())
-    json_mode, cleaned = entry._extract_json_for_ordinary(argv)  # pyright: ignore[reportPrivateUsage]  # 直接验证 --json 归一化的独立行为契约
-    assert json_mode is expected_json
-    assert cleaned == expected_cleaned
+    doubles = entry_doubles
+    operand = [str(_ROOT)] if command == "bind" else []
+    doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
+    binding = Binding(session_id="s1", root=_ROOT, last_page_hint=None)
+    doubles.bind.return_value = binding
+    doubles.unbind.return_value = True
+    flag = ["--json"]
+    argv = [
+        *(flag if position in {"before", "all"} else []),
+        command,
+        *(flag if position in {"after", "all"} else []),
+        *operand,
+        "--session",
+        "s1",
+        *(flag if position in {"end", "all"} else []),
+    ]
+
+    code, out, err = _run_cli(doubles.module, argv, capsys)
+
+    assert code == 0
+    assert err == ""
+    if command == "bind":
+        assert json.loads(out) == {"ok": True, "result_type": "bind", "root": str(_ROOT)}
+        doubles.bind.assert_called_once_with(_DATA_DIR, binding)
+        doubles.unbind.assert_not_called()
+    else:
+        assert json.loads(out) == {"ok": True, "result_type": "unbind", "removed": True}
+        doubles.unbind.assert_called_once_with(_DATA_DIR, "s1")
+        doubles.bind.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +184,8 @@ def test_hook_session_start_forwards_context_to_hook_layer_once(
     )
     doubles.load_context.assert_not_called()
     doubles.reset_context.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 @pytest.mark.parametrize("rest", [[], ["codex", "claude"], ["--json", "codex"]])
@@ -252,6 +236,9 @@ def test_reset_rejects_extra_arguments_before_any_collaborator(
     assert "plugin.invalid_arguments" in err
     doubles.reset_context.assert_not_called()
     doubles.load_context.assert_not_called()
+    doubles.run_session_start.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 def test_reset_maps_adapter_error_to_its_exit_code(
@@ -278,11 +265,15 @@ def test_bind_routes_to_bind_with_context_data_dir(
     entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     doubles = entry_doubles
+    requested_root = _ROOT / ".." / _ROOT.name
     doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
     doubles.bind.return_value = Binding(session_id="s1", root=_ROOT, last_page_hint=None)
 
     code, out, err = _run_cli(
-        doubles.module, ["bind", str(_ROOT), "--session", "s1"], capsys, runtime_dir=_RUNTIME_DIR
+        doubles.module,
+        ["bind", str(requested_root), "--session", "s1"],
+        capsys,
+        runtime_dir=_RUNTIME_DIR,
     )
 
     assert code == 0
@@ -291,7 +282,7 @@ def test_bind_routes_to_bind_with_context_data_dir(
     # bridge 加载恰好一次；重复加载会重复读取外部持久状态
     doubles.load_context.assert_called_once_with(_ENTRY_PATH, _RUNTIME_DIR)
     doubles.bind.assert_called_once_with(
-        _DATA_DIR, Binding(session_id="s1", root=_ROOT, last_page_hint=None)
+        _DATA_DIR, Binding(session_id="s1", root=requested_root, last_page_hint=None)
     )
     doubles.unbind.assert_not_called()
 
@@ -315,22 +306,6 @@ def test_bind_forwards_last_page_hint(
     )
 
 
-def test_bind_json_output_selection(
-    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str]
-) -> None:
-    doubles = entry_doubles
-    doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
-    doubles.bind.return_value = Binding(session_id="s1", root=_ROOT, last_page_hint=None)
-
-    code, out, err = _run_cli(
-        doubles.module, ["--json", "bind", str(_ROOT), "--session", "s1"], capsys
-    )
-
-    assert code == 0
-    assert err == ""
-    assert json.loads(out) == {"ok": True, "result_type": "bind", "root": str(_ROOT)}
-
-
 @pytest.mark.parametrize("removed", [True, False])
 def test_unbind_routes_to_unbind_and_selects_text_output(
     entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str], removed: bool
@@ -349,19 +324,20 @@ def test_unbind_routes_to_unbind_and_selects_text_output(
     doubles.bind.assert_not_called()
 
 
-@pytest.mark.parametrize("removed", [True, False])
-def test_unbind_json_output_selection(
-    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str], removed: bool
+def test_unbind_json_reports_an_absent_binding_as_not_removed(
+    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str]
 ) -> None:
     doubles = entry_doubles
     doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
-    doubles.unbind.return_value = removed
+    doubles.unbind.return_value = False
 
     code, out, err = _run_cli(doubles.module, ["unbind", "--session", "s1", "--json"], capsys)
 
     assert code == 0
     assert err == ""
-    assert json.loads(out) == {"ok": True, "result_type": "unbind", "removed": removed}
+    assert json.loads(out) == {"ok": True, "result_type": "unbind", "removed": False}
+    doubles.unbind.assert_called_once_with(_DATA_DIR, "s1")
+    doubles.bind.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -529,6 +505,8 @@ def test_argument_errors_exit_2_without_loading_collaborators(
     doubles.load_context.assert_not_called()
     doubles.reset_context.assert_not_called()
     doubles.run_session_start.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 def test_help_exits_zero_without_loading_bridge(
@@ -536,56 +514,35 @@ def test_help_exits_zero_without_loading_bridge(
 ) -> None:
     doubles = entry_doubles
 
-    code, _, _ = _run_cli(doubles.module, ["--help"], capsys)
+    code, out, err = _run_cli(doubles.module, ["--help"], capsys)
 
     assert code == 0
+    assert out.startswith("usage:")
+    assert err == ""
     doubles.load_context.assert_not_called()
+    doubles.reset_context.assert_not_called()
+    doubles.run_session_start.assert_not_called()
+    doubles.bind.assert_not_called()
+    doubles.unbind.assert_not_called()
 
 
 @pytest.mark.parametrize("json_mode", [False, True])
-def test_dispatch_ordinary_selects_error_stream_by_json_mode(
-    capsys: pytest.CaptureFixture[str], json_mode: bool
+def test_invalid_bind_uses_selected_error_stream(
+    entry_doubles: _EntryDoubles, capsys: pytest.CaptureFixture[str], json_mode: bool
 ) -> None:
-    """json_mode 直接决定错误输出流向：人类可读走 stderr，JSON 走 stdout。"""
-    entry = _cli(load_plugin_entry())
-
-    code = entry._dispatch_ordinary(  # pyright: ignore[reportPrivateUsage]  # 直接验证 json_mode 驱动错误输出选择的独立契约
-        ["bogus"], entry_path=_ENTRY_PATH, json_mode=json_mode, runtime_dir=None
-    )
-
-    captured = capsys.readouterr()
-    assert code == EXIT_USAGE
+    argv = ["bind", str(_ROOT)]  # 缺少必填的 --session。
     if json_mode:
-        assert captured.err == ""
-        payload = json.loads(captured.out)
-        assert payload["error"]["code"] == "plugin.invalid_arguments"
-    else:
-        assert captured.out == ""
-        assert "plugin.invalid_arguments" in captured.err
+        argv.append("--json")
 
-
-# ---------------------------------------------------------------------------
-# 防御性未知路由：argparse 只允许 bind/unbind，该分支防御未来解析器变更
-# ---------------------------------------------------------------------------
-
-
-def test_unknown_command_after_parse_is_defensive_usage_error(
-    mocker: MockerFixture,
-    entry_doubles: _EntryDoubles,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    doubles = entry_doubles
-    parser = mocker.create_autospec(argparse.ArgumentParser, instance=True, spec_set=True)
-    parser.parse_args.return_value = argparse.Namespace(command="bogus")
-    doubles.load_context.return_value = PluginContext(data_dir=_DATA_DIR)
-
-    mocker.patch.object(
-        doubles.module, "_build_ordinary_parser", autospec=True, return_value=parser
-    )
-    code, out, err = _run_cli(doubles.module, ["bind", str(_ROOT), "--session", "s"], capsys)
+    code, out, err = _run_cli(entry_doubles.module, argv, capsys)
 
     assert code == EXIT_USAGE
-    assert out == ""
-    assert "plugin.invalid_arguments" in err
-    doubles.bind.assert_not_called()
-    doubles.unbind.assert_not_called()
+    entry_doubles.load_context.assert_not_called()
+    entry_doubles.bind.assert_not_called()
+    entry_doubles.unbind.assert_not_called()
+    if json_mode:
+        assert err == ""
+        assert json.loads(out)["error"]["code"] == "plugin.invalid_arguments"
+    else:
+        assert out == ""
+        assert "plugin.invalid_arguments" in err
