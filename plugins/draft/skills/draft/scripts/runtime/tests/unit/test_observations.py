@@ -3,6 +3,10 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
+
+from draft.diagnostic_codes import OPERATION_PLAN_INVALID
+from draft.errors import DraftError
 from draft.graph import MARKER_PATH, MarkerSnapshot, MarkerState
 from draft.models import RootState
 from draft.observations import (
@@ -13,6 +17,7 @@ from draft.observations import (
     directory_observation,
     file_observation,
     marker_observation,
+    merge_observations,
     missing_observation,
     observation_shape_error,
     verify_observations,
@@ -28,9 +33,11 @@ class FakeProbe:
 
     def __init__(self, states: dict[Path, Observation]) -> None:
         self.states = states
+        self.read_paths: list[Path] = []
 
     def observe(self, path: Path) -> Observation:
-        return self.states.get(path, Observation(path=path, kind=EntryKind.MISSING))
+        self.read_paths.append(path)
+        return self.states[path]
 
 
 def _file(path: str, data: str) -> Observation:
@@ -77,6 +84,7 @@ def test_verify_ignores_unobserved_file_change() -> None:
         }
     )
     assert verify_observations(probe, manifest) == ()
+    assert probe.read_paths == [Path("pages/a.md")]
 
 
 def test_verify_excludes_explained_mutation_paths() -> None:
@@ -92,6 +100,7 @@ def test_verify_excludes_explained_mutation_paths() -> None:
         "乙".encode(),
     )
     assert verify_observations(probe, manifest, explained_mutations=(mutation,)) == ()
+    assert probe.read_paths == []
 
 
 def test_verify_returns_sorted_changed_paths() -> None:
@@ -105,14 +114,16 @@ def test_verify_returns_sorted_changed_paths() -> None:
 def test_file_observation_computes_digest_from_provided_bytes() -> None:
     data = "正文".encode()
     observation = file_observation(Path("pages/a.md"), data)
-    assert observation.sha256 == sha256_bytes(data)
+    assert observation == Observation(
+        path=Path("pages/a.md"), kind=EntryKind.FILE, sha256=hashlib.sha256(data).hexdigest()
+    )
 
 
 def test_manifest_for_path_returns_matching_entry() -> None:
     manifest = ObservationManifest(
         entries=(_file("pages/a.md", "甲"), directory_observation(PAGES, ("a.md",)))
     )
-    assert manifest.for_path(Path("pages/a.md")) is not None
+    assert manifest.for_path(Path("pages/a.md")) == _file("pages/a.md", "甲")
     assert manifest.for_path(Path("pages/missing.md")) is None
 
 
@@ -135,8 +146,50 @@ def test_marker_observation_uses_snapshot() -> None:
     assert observation.sha256 == hashlib.sha256(raw).hexdigest()
 
 
-def test_empty_manifest_is_defined() -> None:
-    assert EMPTY_OBSERVATIONS.entries == ()
+def test_verify_empty_manifest_does_not_probe() -> None:
+    probe = FakeProbe({})
+
+    assert verify_observations(probe, EMPTY_OBSERVATIONS) == ()
+    assert probe.read_paths == []
+
+
+@pytest.mark.parametrize("track_types", [False, True], ids=["legacy-members", "typed-members"])
+def test_verify_directory_member_type_change_depends_on_recorded_facts(track_types: bool) -> None:
+    before = directory_observation(
+        PAGES, ("a.md",), (("a.md", EntryKind.FILE.value),) if track_types else ()
+    )
+    after = directory_observation(PAGES, ("a.md",), (("a.md", EntryKind.DIRECTORY.value),))
+    probe = FakeProbe({PAGES: after})
+
+    expected = (PAGES,) if track_types else ()
+    assert verify_observations(probe, ObservationManifest(entries=(before,))) == expected
+    assert probe.read_paths == [PAGES]
+
+
+@pytest.mark.parametrize("typed_first", [False, True], ids=["typed-second", "typed-first"])
+def test_merge_observations_keeps_typed_directory_fact(typed_first: bool) -> None:
+    legacy = directory_observation(PAGES, ("a.md",))
+    typed = directory_observation(PAGES, ("a.md",), (("a.md", EntryKind.FILE.value),))
+    page = _file("pages/a.md", "正文")
+    observations = (
+        ObservationManifest(entries=(page, legacy)),
+        ObservationManifest(entries=(typed,)),
+    )
+    if typed_first:
+        observations = observations[::-1]
+
+    assert merge_observations(*observations).entries == (typed, page)
+
+
+def test_merge_observations_rejects_two_different_facts_for_same_file() -> None:
+    first = ObservationManifest(entries=(_file("pages/a.md", "原稿"),))
+    second = ObservationManifest(entries=(_file("pages/a.md", "另一稿"),))
+
+    with pytest.raises(DraftError) as caught:
+        merge_observations(first, second)
+
+    assert caught.value.code == OPERATION_PLAN_INVALID
+    assert caught.value.paths == (Path("pages/a.md"),)
 
 
 def test_observation_shape_error_accepts_canonical_shapes() -> None:

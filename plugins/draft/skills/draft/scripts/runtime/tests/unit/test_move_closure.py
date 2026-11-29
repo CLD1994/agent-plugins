@@ -23,8 +23,11 @@ def test_decode_and_extract_returns_text_and_links() -> None:
     parsed = decode_and_extract(raw)
 
     assert parsed is not None
-    _text, links = parsed
-    assert [link.destination for link in links] == ["00-bg.md"]
+    text, links = parsed
+    assert text == "看 [旧稿](00-bg.md)。\n"
+    assert [(link.label, link.destination, link.line) for link in links] == [
+        ("旧稿", "00-bg.md", 1)
+    ]
 
 
 def test_merged_blocking_unions_and_sorts() -> None:
