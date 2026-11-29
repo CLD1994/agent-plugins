@@ -332,6 +332,12 @@ def test_build_index_content_single_change_parses_only_one() -> None:
     assert new_a.sha256 == sha256_bytes(changed_a)
     assert new_a.outbound == (OutboundEdge(identity_c, LinkSpan(4, 8)),)
     assert scan.content.files[Path("pages/c.md")].outbound == c_file.outbound
+    assert scan.content.backlinks == {
+        identity_c: (
+            Backlink(Path("pages/a.md"), LinkSpan(4, 8)),
+            Backlink(c_file.path, LinkSpan(4, 8)),
+        )
+    }
     assert scan.changed is True
 
 
@@ -363,17 +369,26 @@ def test_build_index_content_addition_adds_record() -> None:
 
 def test_build_index_content_same_sha256_new_path_reparses() -> None:
     raw = b"[b](b.md)\n"
+    moved_path = Path("pages/sub/moved.md")
+    new_target = ResourceIdentity(ResourceKind.PAGE, "pages/sub/b.md")
+    span = LinkSpan(4, 8)
+
     scan = build_index_content(
-        documents={Path("pages/moved.md"): raw},
-        directories={Path("."): (DirectoryMember("pages", "directory"),)},
+        documents={moved_path: raw},
+        directories={
+            Path("."): (DirectoryMember("pages", "directory"),),
+            Path("pages"): (DirectoryMember("sub", "directory"),),
+            Path("pages/sub"): (DirectoryMember("moved.md", "file"),),
+        },
         baseline=_baseline_with_a(),
     )
-    assert Path("pages/a.md") not in scan.content.files
-    moved = scan.content.files[Path("pages/moved.md")]
+
+    assert set(scan.content.files) == {moved_path}
+    moved = scan.content.files[moved_path]
     assert moved.sha256 == sha256_bytes(raw)
     assert scan.stats.parsed_files == 1
-    # 同摘要新路径必须按新来源重新解析资源身份
-    assert moved.outbound == (OutboundEdge(_b_identity(), LinkSpan(4, 8)),)
+    assert moved.outbound == (OutboundEdge(new_target, span),)
+    assert scan.content.backlinks == {new_target: (Backlink(moved_path, span),)}
     assert scan.changed is True
 
 

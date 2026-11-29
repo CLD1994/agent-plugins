@@ -1703,10 +1703,10 @@ def test_recover_maintenance_rebuild_required_completes(
     assert read_lock(root) is None
 
 
-def test_recover_maintenance_completed_releases_lock_and_cleans_staging(
+def test_recover_maintenance_completed_releases_lock_without_republishing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """completed 中断于释放锁前：recover 幂等清理锁和已知 staging（spec §12）。"""
+    """发布已完成、只剩操作锁时，恢复不能重新发布制品。"""
     root = _maintenance_root(tmp_path, {"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
@@ -1715,22 +1715,24 @@ def test_recover_maintenance_completed_releases_lock_and_cleans_staging(
             CheckCode.OPERATION_DURABILITY_FAILED.value, root / ".draft" / "operation.lock"
         )
 
-    monkeypatch.setattr(maintenance, "release_lock", fail_release)
-    with pytest.raises(DraftError):
-        maintain_link_index(root)
-    monkeypatch.undo()
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(maintenance, "release_lock", fail_release)
+        with pytest.raises(DraftError) as caught:
+            maintain_link_index(root)
+    assert caught.value.code == CheckCode.OPERATION_DURABILITY_FAILED.value
     assert _journal_phase(root) == "completed"
     op_id = read_lock(root)
     assert op_id is not None
-    op_dir = root / ".draft/operations" / op_id
-    (op_dir / LINK_INDEX_STAGED_FILE_NAME).write_text("{}", encoding="utf-8")
+    journal_path = root / ".draft/operations" / op_id / "journal.json"
+    index = root / INDEX_RELATIVE_PATH
+    before_journal = journal_path.read_bytes()
+    before_index = index.read_bytes()
+    assert not (journal_path.parent / LINK_INDEX_STAGED_FILE_NAME).exists()
 
     result = _recover_maintenance(root)
 
     assert result.phase is OperationPhase.COMPLETED
-    journal = _operation_journal(root, op_id)
-    assert journal.phase is OperationPhase.COMPLETED
-    assert not (op_dir / LINK_INDEX_STAGED_FILE_NAME).exists()
+    assert (journal_path.read_bytes(), index.read_bytes()) == (before_journal, before_index)
     assert read_lock(root) is None
 
 
