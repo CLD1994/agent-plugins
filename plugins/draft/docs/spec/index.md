@@ -31,3 +31,8 @@
 - [生命周期与 handoff](runtime/lifecycle-and-handoff.md)
 - [恢复](runtime/recovery.md)
 - [错误与可观测性](runtime/errors-and-observability.md)
+
+## 架构决策与文档试用
+
+- [架构决策记录](../adr/index.md)解释设计取舍，不替代上面的行为规格。
+- 在独立的 Draft 工作区试用本目录文档时，先按[迁移参考](../../skills/draft/references/migration.md#迁移参考)建立候选根，再复制所需文档，补齐页面头部、父级和导航。迁入范围内的相对链接应指向对应的副本；指向范围外的链接保留可验证的原始来源。完成检查后再登记候选根，仓库中的规格正文及现行入口仍按仓库规则维护。
