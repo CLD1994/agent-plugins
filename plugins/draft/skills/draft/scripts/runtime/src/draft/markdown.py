@@ -389,6 +389,10 @@ class _TokenLink:
     label: str
 
 
+def _label_text(tokens: Sequence[Token]) -> str:
+    return "".join(token.content for token in tokens if token.type in ("text", "code_inline"))
+
+
 def _token_links(tokens: Sequence[Token]) -> list[_TokenLink]:
     links: list[_TokenLink] = []
     for token in tokens:
@@ -406,18 +410,16 @@ def _token_links(tokens: Sequence[Token]) -> list[_TokenLink]:
                         details=(ParseErrorReason.LINK_DESTINATION_MISSING.value,),
                     )
                 depth = 1
-                label_parts: list[str] = []
                 index += 1
+                label_start = index
                 while index < len(children) and depth > 0:
                     inner = children[index]
                     if inner.type == "link_open":
                         depth += 1
                     elif inner.type == "link_close":
                         depth -= 1
-                    elif inner.type in ("text", "code_inline"):
-                        label_parts.append(inner.content)
                     index += 1
-                links.append(_TokenLink(False, href, "".join(label_parts)))
+                links.append(_TokenLink(False, href, _label_text(children[label_start:index])))
             elif child.type == "image":
                 source = child.attrGet("src")
                 if not isinstance(source, str):
@@ -425,11 +427,7 @@ def _token_links(tokens: Sequence[Token]) -> list[_TokenLink]:
                         CheckCode.PAGE_PARSE_ERROR.value,
                         details=(ParseErrorReason.IMAGE_DESTINATION_MISSING.value,),
                     )
-                label = "".join(
-                    part.content
-                    for part in (child.children or [])
-                    if part.type in ("text", "code_inline")
-                )
+                label = _label_text(child.children or [])
                 links.append(_TokenLink(True, source, label))
                 index += 1
             else:
@@ -438,13 +436,12 @@ def _token_links(tokens: Sequence[Token]) -> list[_TokenLink]:
 
 
 def _labels_match(raw: str, rendered: str) -> bool:
-    if raw == rendered or not raw or not rendered:
+    if raw == rendered:
         return True
-    unescaped = _ESCAPED_PUNCT.sub(r"\1", raw)
-    if unescaped == rendered:
-        return True
-    simplified = re.sub(r"[*_`~]", "", unescaped)
-    return simplified == rendered
+    # Project the candidate with the same inline rules as the parsed link.
+    # Removing punctuation would also remove literal characters in code spans.
+    (inline,) = COMMONMARK.parseInline(raw)
+    return _label_text(inline.children or []) == rendered
 
 
 def _align_candidates(

@@ -745,3 +745,27 @@ def test_move_closure_extension_does_not_leak_to_promote(draft_factory: DraftFac
 
     assert (root / "pages/topic/index.md").is_file()
     assert (root / "pages/topic/child.md").is_file()
+
+
+def test_move_cli_preserves_code_labels_and_rebases_source_links(
+    draft_factory: DraftFactory,
+) -> None:
+    from draft.cli import main
+
+    relative = "legacy.md"
+    text = "诊断见 [`resource.link_invalid`](pages/a.md#诊断)。\n"
+    root = draft_factory(
+        {
+            "index.md": PAGE_INDEX,
+            "pages/a.md": _page("页面 A"),
+            relative: text,
+        },
+        root_state=RootState.CANDIDATE,
+    )
+    before = snapshot_tree(root)
+    args = ["move", "--root", str(root), "pages/a.md", "pages/b.md"]
+
+    assert main([*args, "--dry-run"]) == 0
+    assert snapshot_tree(root) == before
+    assert main(args) == 0
+    assert (root / relative).read_text(encoding="utf-8") == text.replace("pages/a.md", "pages/b.md")

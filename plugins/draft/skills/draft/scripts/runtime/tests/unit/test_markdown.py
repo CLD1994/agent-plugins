@@ -437,3 +437,23 @@ def test_extract_body_links_alignment_failure_raises_parse_error() -> None:
 
     with pytest.raises(DraftError, match=CheckCode.PAGE_PARSE_ERROR.value):
         extract_body_links(text)
+
+
+@pytest.mark.parametrize(
+    "source_label",
+    [
+        "`relation.endpoint_invalid`",
+        "公共结果、\n错误与可观测性",
+        "参数 &amp; **更多**",
+    ],
+)
+def test_extract_body_links_aligns_commonmark_labels(source_label: str) -> None:
+    destination = "query-check-and-output.md#诊断-code-登记"
+    text = f"参考 [{source_label}]({destination})。\n"
+
+    (link,) = extract_body_links(text)
+
+    assert link.label == source_label
+    assert link.destination == destination
+    assert text[link.destination_span.start : link.destination_span.end] == destination
+    assert text[link.whole_span.start : link.whole_span.end] == f"[{source_label}]({destination})"
