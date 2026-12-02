@@ -65,3 +65,9 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
     uv run --locked pyright
 )
 ```
+
+
+## 优质的可参考项目
+
+- [git](https://github.com/git/git) : 类似功能需要参考实现时，先在本机查找 Git 源码树。找不到源码时，不要自行克隆而是向用户申请提供源码。不得以未经核验的记忆替代源码结论。
+

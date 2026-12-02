@@ -1,0 +1,17 @@
+{
+  "name": "sword",
+  "version": "0.1.0",
+  "description": "",
+  "author": {"name": "CLD"},
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Sword",
+    "shortDescription": "",
+    "longDescription": "",
+    "developerName": "CLD",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "defaultPrompt": [
+    ]
+  }
+}

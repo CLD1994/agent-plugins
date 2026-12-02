@@ -1,0 +1,7 @@
+{
+  "name": "sword",
+  "version": "0.1.0",
+  "description": "",
+  "author": {"name": "CLD"},
+  "skills": "./skills/"
+}
