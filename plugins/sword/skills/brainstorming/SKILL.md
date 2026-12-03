@@ -135,21 +135,21 @@ description: 指导如何进行构思与方案讨论。在开展任何创意工�
 ```text
 wiki/
 ├── discussions/
-│   ├── 会话超时/
-│   │   ├── index.md          # 主讨论；原先是「会话超时.md」
-│   │   └── 长表单.md          # 为回答主问题而拆出的子讨论
-│   └── 登录提示.md            # 独立话题，仍是单文件
+│   ├── session-timeout/
+│   │   ├── index.md                       # 主讨论；原先是「session-timeout.md」
+│   │   └── long-forms.md                  # 为回答主问题而拆出的子讨论
+│   └── login-prompt.md                    # 独立话题，仍是单文件
 ├── proposals/
-│   └── 缩短会话超时/
-│       ├── proposal.md       # 本次为何改、改什么
-│       ├── design.md         # 有独立技术方案需要说明时才建
+│   └── shorten-session-timeout/
+│       ├── proposal.md                    # 本次为何改、改什么
+│       ├── design.md                      # 有独立技术方案需要说明时才建
 │       └── specs/
-│           └── 会话管理.md    # 本次变更的目标规格
+│           └── session-management.md      # 本次变更的目标规格
 └── specs/
-    └── 会话管理.md            # 指定版本或基线的现行规格
+    └── session-management.md              # 指定版本或基线的现行规格
 ```
 
-示例中的两个 `会话管理.md` 都在各自的 `specs/` 目录内。`wiki/proposals/缩短会话超时/specs/会话管理.md` 是本次提案的目标规格；`wiki/specs/会话管理.md` 是按能力长期维护的现行规格。两份文件同名，是因为都描述「会话管理」这项能力，但适用范围不同。
+示例中的两个 `session-management.md` 都在各自的 `specs/` 目录内。`wiki/proposals/shorten-session-timeout/specs/session-management.md` 是本次提案的目标规格；`wiki/specs/session-management.md` 是按能力长期维护的现行规格。两份文件同名，是因为都描述「会话管理」这项能力，但适用范围不同。
 
 有了第一个子讨论，才把原来的叶子页升级为目录入口；跨主题关联用链接，不为了归类而复制文件。
 
