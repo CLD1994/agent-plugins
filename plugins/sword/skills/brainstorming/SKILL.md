@@ -130,6 +130,8 @@ discussions/
 没有既定做法时，检查当前环境是否能使用 Obsidian CLI。
 如果没有可用的 Obsidian CLI，就主动询问你的人类伙伴是否同意进行安装。并用通俗易懂的话简要说明为什么需要 Obsidian CLI。
 
+如果决定使用 Obsidian CLI，而你支持插件，就使用 [Obsidian 官方 Agent 插件](https://github.com/obsidianmd/obsidian-skills)。已安装就直接使用；尚未安装就先询问你的人类伙伴，获得同意后再安装。插件提供操作指导，Obsidian CLI 仍需在当前环境中可用。不支持插件时，先使用已经安装的技能。缺少所需技能时，征得同意后，用 [Skills CLI](https://www.skills.sh/) 从 `obsidianmd/obsidian-skills` 安装所需的官方技能，例如 `obsidian-cli` 或 `obsidian-markdown`。
+
 就算没有可用的维护工具，依然可以在获授权的位置自行进行维护，不必因此而中断讨论。
 
 移动主讨论时，用能同时更新链接的工具，确保原有引用仍指向正文，而不是 `index.md`，正文里的链接也仍能找到原来的目标。如果工具做不到，就保留正文原路径，通过链接组织主讨论与子讨论。如果无法确认移动和链接更新成功，按工具的恢复指引处理；没有安全指引就报告阻碍，不猜测该改哪些链接。
