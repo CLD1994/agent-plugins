@@ -1,13 +1,11 @@
 ---
 name: obsidian-setup
-description: 指导如何安装 Obsidian 并启用 Obsidian CLI。当需要安装 Obsidian 或启用 Obsidian CLI 时使用。
+description: 当需要安装 Obsidian 或检查当前环境是否能使用 Obsidian CLI 时使用
 ---
 
 # Obsidian 与 CLI
 
-Obsidian CLI 随 Obsidian Desktop 提供，并依赖 Desktop 运行。不要用同名的第三方命令行工具或用于同步的 Obsidian Headless（`ob`）替代它。Obsidian 提供的 Agent Plugin 目前只包括了 Agent Skills，并没有直接提供 Obsidian 本身。
-
-**注意：一定要先保持 Obsidian Desktop 运行，然后才能使用 Obsidian CLI。**
+Obsidian CLI 随 Obsidian Desktop 提供，并依赖 Desktop 运行。不要用同名的第三方命令行工具或用于同步的 Obsidian Headless（`ob`）替代它。Obsidian 提供的 Agent Plugin 目前只包括了 Agent Skills，它们只是提供了操作指导，并没有直接提供 Obsidian 本身。
 
 ## 安装 Obsidian
 
@@ -73,3 +71,10 @@ Obsidian 将全局设置存储在系统文件夹中。系统文件夹的位置�
 ```
 
 上述 `unique-id` 的示例值为 `fc53c801ed69b668`
+
+## 使用 Obsidian CLI 前的准备
+
+**一定要先保持 Obsidian Desktop 运行，然后才能使用 Obsidian CLI。**
+
+如果支持 Agent Plugin，就需要安装 [Obsidian Agent Plugin](https://github.com/obsidianmd/obsidian-skills)。已安装就直接使用；尚未安装就先询问你的人类伙伴，获得同意后再安装。
+不支持插件时，则回退到直接安装 Agent Skills。征得同意后，用 [Skills CLI](https://www.skills.sh) 从 `obsidianmd/obsidian-skills` 检索可用的技能列表并安装所需的技能。
