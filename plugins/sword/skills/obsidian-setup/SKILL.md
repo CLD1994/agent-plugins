@@ -74,7 +74,7 @@ Obsidian 将全局设置存储在系统文件夹中。系统文件夹的位置�
 
 ## 使用 Obsidian CLI 前的准备
 
-**一定要先保持 Obsidian Desktop 运行，然后才能使用 Obsidian CLI。**
+**一定要先运行 Obsidian Desktop ，然后才能使用 Obsidian CLI。**
 
 如果支持 Agent Plugin，就需要安装 [Obsidian Agent Plugin](https://github.com/obsidianmd/obsidian-skills)。已安装就直接使用；尚未安装就先询问你的人类伙伴，获得同意后再安装。
 不支持插件时，则回退到直接安装 Agent Skills。征得同意后，用 [Skills CLI](https://www.skills.sh) 从 `obsidianmd/obsidian-skills` 检索可用的技能列表并安装所需的技能。
