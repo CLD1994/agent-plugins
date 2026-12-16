@@ -78,6 +78,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wiki_check.add_argument("directory", type=Path, metavar="ROOT", help="待检查的 Wiki 目录")
     for name, help_text in (
+        ("read", "按路径读取单篇 Markdown 正文"),
+        ("search", "在普通 Wiki 的 Markdown 中按行查找文本"),
+    ):
+        note_command = wiki_commands.add_parser(name, parents=[shared], help=help_text)
+        note_command.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
+        if name == "read":
+            note_command.add_argument("note", metavar="NOTE", help="相对于 Wiki 根的 Markdown 路径")
+        else:
+            note_command.add_argument("query", metavar="TEXT", help="区分大小写的原文")
+            note_command.add_argument("--note", metavar="NOTE", help="只搜索这一篇 Markdown")
+    for name, help_text in (
+        ("create", "创建单篇 Markdown，不覆盖已有笔记"),
+        ("update", "仅在旧正文摘要匹配时更新笔记"),
+    ):
+        writer = wiki_commands.add_parser(name, parents=[shared], help=help_text)
+        writer.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
+        writer.add_argument("note", metavar="NOTE", help="相对于 Wiki 根的 Markdown 路径")
+        writer.add_argument(
+            "--from-file", required=True, type=Path, metavar="FILE", help="完整 UTF-8 正文"
+        )
+        if name == "update":
+            writer.add_argument(
+                "--expect-sha256", required=True, metavar="SHA", help="原正文的 SHA-256"
+            )
+    for name, help_text in (
         ("move-plan", "只读预演单篇 Markdown 的移动和链接更新"),
         ("move", "移动单篇 Markdown 并更新链接"),
     ):
@@ -1326,6 +1351,70 @@ def _run_wiki_move_write(root: Path, operands: tuple[str, str] | None, *, json_m
     return 0
 
 
+def _run_wiki_note(root: Path, note: str | None, query: str | None, *, json_mode: bool) -> int:
+    from draft.wiki_notes import read_note, search_notes
+
+    try:
+        if query is None:
+            result = read_note(root, cast(str, note))
+            payload = {"result_type": ResultType.WIKI_READ.value, "ok": True, **asdict(result)}
+            if json_mode:
+                _emit(payload, True, "")
+            else:
+                print(result.content, end="")
+        else:
+            matches = search_notes(root, query, note=note)
+            if json_mode or matches.matches:
+                output = "\n".join(
+                    f"{match.path}:{match.line}: {match.text}" for match in matches.matches
+                )
+                _emit(
+                    {"result_type": ResultType.WIKI_SEARCH.value, "ok": True, **asdict(matches)},
+                    json_mode,
+                    output,
+                )
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(
+            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+            json_mode,
+        )
+        return _EXIT_RUNTIME
+    return 0
+
+
+def _run_wiki_note_write(
+    root: Path, note: str, content_file: Path, digest: str | None, *, json_mode: bool
+) -> int:
+    from draft.wiki_write import create_wiki_page, update_wiki_page
+
+    try:
+        try:
+            content = content_file.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise DraftError("wiki.write_invalid_utf8", content_file) from error
+        if digest is None:
+            result_type = ResultType.WIKI_CREATE
+            sha256 = create_wiki_page(root, note, content)
+        else:
+            result_type = ResultType.WIKI_UPDATE
+            sha256 = update_wiki_page(root, note, content, expected_sha256=digest)
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(DraftError("runtime.os_error", content_file, details=(str(error),)), json_mode)
+        return _EXIT_RUNTIME
+    _emit(
+        {"result_type": result_type.value, "ok": True, "path": note, "sha256": sha256},
+        json_mode,
+        f"{note}: {sha256}",
+    )
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1350,6 +1439,18 @@ def main(
     cwd = Path(os.getcwd()) if get_cwd is None else get_cwd()
     if command == "wiki":
         wiki_root = cwd / cast(Path, args.directory)
+        if args.wiki_command in ("read", "search"):
+            return _run_wiki_note(
+                wiki_root, args.note, getattr(args, "query", None), json_mode=json_mode
+            )
+        if args.wiki_command in ("create", "update"):
+            return _run_wiki_note_write(
+                wiki_root,
+                args.note,
+                cwd / cast(Path, args.from_file),
+                getattr(args, "expect_sha256", None),
+                json_mode=json_mode,
+            )
         if args.wiki_command == "move-plan":
             return _run_wiki_move_plan(
                 wiki_root, args.source, args.destination, json_mode=json_mode
