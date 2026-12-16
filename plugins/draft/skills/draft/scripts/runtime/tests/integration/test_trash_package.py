@@ -393,18 +393,15 @@ def test_cleanup_rejects_third_package_write(
     draft_factory: DraftFactory,
 ) -> None:
     """T 日志出现第三个包内 WRITE：清理必须判损坏，不得删除任何授权叶节点（回归 H1）。"""
-    from draft.operations import operation_journal_path
-
     root = build_trashable_draft(draft_factory)
     pending = _retained_trash(root)
     package = root / ".draft/trash/outgoing" / pending.operation_id
     journal_path = operation_journal_path(root, pending.operation_id)
-    read_journal(journal_path)
+    before = _leaf_snapshot(package)
+    assert set(before) == {"package.json", "payload/pages/obsolete.md"}
     # 追加第三个包内 WRITE（恶意日志）。
     # 形状合法（H5）但构成第三个包内 WRITE：read_journal 接受，包授权解析器必须拒绝。
-    import json as json_module
-
-    raw = json_module.loads(journal_path.read_text(encoding="utf-8"))
+    raw = json.loads(journal_path.read_text(encoding="utf-8"))
     forged = {
         "path": (package.relative_to(root) / "payload/extra.md").as_posix(),
         "kind": "write",
@@ -415,14 +412,14 @@ def test_cleanup_rejects_third_package_write(
         "applied": False,
     }
     raw["mutations"].append(forged)
-    journal_path.write_text(json_module.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    journal_path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
 
-    with pytest.raises(DraftError, match=CheckCode.TRASH_PACKAGE_CORRUPT.value):
+    assert read_journal(journal_path).mutations[-1].path.as_posix() == forged["path"]
+
+    with pytest.raises(DraftError) as caught:
         _clean_with_authorization(root, pending.operation_id)
-
-    # 合法叶节点与未知内容都保留。
-    before = _leaf_snapshot(package)
-    assert before["package.json"] == (package / "package.json").read_bytes()
+    assert caught.value.code == CheckCode.TRASH_PACKAGE_CORRUPT.value
+    assert _leaf_snapshot(package) == before
 
 
 def test_cleanup_leaf_removal_is_anchored_to_dir_fd(
@@ -862,7 +859,7 @@ def test_restore_fails_before_first_leaf_write_on_later_entry_corrupt(
     draft_factory: DraftFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """后一个证据条目损坏：首次受管写入前整体失败，不得先恢复前一个叶（回归 H4）。"""
-    from draft.operations import acquire_lock
+    from draft.operations import _AnchoredLeaf, acquire_lock  # pyright: ignore[reportPrivateUsage]
     from draft.trash_package import clean_authoritative_package, cleanup_authorization
 
     root = build_trashable_draft(draft_factory)
@@ -872,35 +869,39 @@ def test_restore_fails_before_first_leaf_write_on_later_entry_corrupt(
     _commit_phase(root, pending.operation_id, "trash_handoff_succeeded")
     payload = _valid_evidence_payload(root, pending.operation_id)
     leaves = cast("list[dict[str, object]]", payload["leaves"])
-    # 把第一个叶的内容也替换成错误摘要：无论排序，损坏都必须先于任何写入被整体拒绝。
+    # 保持第一个叶的证据有效，只损坏第二个叶的摘要。
     leaves[1]["sha256"] = "0" * 64
     evidence = _write_evidence(root, pending.operation_id, payload)
-    # 删除两个叶：让恢复需要重建。
-    (root / OUTGOING_RELATIVE / pending.operation_id / "package.json").unlink()
-    (root / OUTGOING_RELATIVE / pending.operation_id / "payload" / "pages" / "obsolete.md").unlink()
+    evidence_before = evidence.read_bytes()
+    first = package / "package.json"
+    second = package / "payload/pages/obsolete.md"
+    # 两个叶原来都有内容，模拟中断后均缺失，需要恢复。
+    first.unlink()
+    second.unlink()
+    assert _leaf_snapshot(package) == {}
 
-    write_spy = {"writes": 0}
-    from draft.operations import durable_write
+    attempted_writes: list[Path] = []
+    original_write = _AnchoredLeaf.write
 
-    original_durable = durable_write
+    def record_write(leaf: _AnchoredLeaf, content: bytes) -> None:
+        attempted_writes.append(leaf.display)
+        original_write(leaf, content)
 
-    def counting_durable(path: object, value: object) -> None:
-        write_spy["writes"] += 1
-        original_durable(path, value)  # type: ignore[arg-type]
-
-    monkeypatch.setattr("draft.operations.durable_write", counting_durable)
-    with pytest.raises(DraftError, match=CheckCode.TRASH_PACKAGE_CORRUPT.value):
+    monkeypatch.setattr(_AnchoredLeaf, "write", record_write)
+    with pytest.raises(DraftError) as caught:
         clean_authoritative_package(
             root,
             cleanup_authorization(
                 root, pending.operation_id, lock_operation_id=pending.operation_id
             ),
         )
-    monkeypatch.undo()
-
-    # 证据文件在操作目录中，两个叶都未恢复写入。
-    assert evidence.is_file()
-    assert not (package / "package.json").exists()
+    assert caught.value.code == CheckCode.TRASH_PACKAGE_CORRUPT.value
+    assert attempted_writes == []
+    assert not os.path.lexists(first)
+    assert not os.path.lexists(second)
+    assert package.is_dir()
+    assert _leaf_snapshot(package) == {}
+    assert evidence.read_bytes() == evidence_before
 
 
 def test_cleanup_evidence_node_directory_or_link_is_corrupt(
