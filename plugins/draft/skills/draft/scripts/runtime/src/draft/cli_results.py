@@ -24,6 +24,8 @@ class ResultType(StrEnum):
     CHECK = "check"
     WIKI_CHECK = "wiki.check"
     WIKI_MOVE_PLAN = "wiki.move-plan"
+    WIKI_MOVE = "wiki.move"
+    WIKI_MOVE_RECOVER = "wiki.move-recover"
     MOVE = "move"
     PROMOTE = "promote"
     COLLAPSE = "collapse"

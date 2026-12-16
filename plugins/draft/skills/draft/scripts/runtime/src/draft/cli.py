@@ -77,14 +77,20 @@ def build_parser() -> argparse.ArgumentParser:
         "check", parents=[shared], help="只读检查普通 Wiki 的相对链接"
     )
     wiki_check.add_argument("directory", type=Path, metavar="ROOT", help="待检查的 Wiki 目录")
-    wiki_move = wiki_commands.add_parser(
-        "move-plan", parents=[shared], help="只读预演单篇 Markdown 的移动和链接更新"
+    for name, help_text in (
+        ("move-plan", "只读预演单篇 Markdown 的移动和链接更新"),
+        ("move", "移动单篇 Markdown 并更新链接"),
+    ):
+        wiki_move = wiki_commands.add_parser(name, parents=[shared], help=help_text)
+        wiki_move.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
+        wiki_move.add_argument("source", metavar="SOURCE", help="原 Markdown 路径，相对于 Wiki 根")
+        wiki_move.add_argument(
+            "destination", metavar="DESTINATION", help="新 Markdown 路径，相对于 Wiki 根"
+        )
+    wiki_recover = wiki_commands.add_parser(
+        "move-recover", parents=[shared], help="恢复普通 Wiki 中断的移动"
     )
-    wiki_move.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
-    wiki_move.add_argument("source", metavar="SOURCE", help="原 Markdown 路径，相对于 Wiki 根")
-    wiki_move.add_argument(
-        "destination", metavar="DESTINATION", help="新 Markdown 路径，相对于 Wiki 根"
-    )
+    wiki_recover.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
 
     init = subparsers.add_parser(
         "init",
@@ -1286,6 +1292,40 @@ def _run_wiki_move_plan(root: Path, source: str, destination: str, *, json_mode:
     return 0
 
 
+def _run_wiki_move_write(root: Path, operands: tuple[str, str] | None, *, json_mode: bool) -> int:
+    from draft.wiki_move_apply import apply_move, recover_move
+
+    try:
+        if operands is None:
+            outcome = recover_move(root)
+            result_type = ResultType.WIKI_MOVE_RECOVER
+            verb = "恢复移动"
+        else:
+            outcome = apply_move(root, *operands)
+            result_type = ResultType.WIKI_MOVE
+            verb = "移动"
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(
+            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+            json_mode,
+        )
+        return _EXIT_RUNTIME
+    output = (
+        "没有待恢复的移动。"
+        if outcome.status == "no_pending"
+        else f"{verb}完成：{outcome.source} → {outcome.destination}。"
+    )
+    _emit(
+        {"result_type": result_type.value, "ok": True, **asdict(outcome)},
+        json_mode,
+        output,
+    )
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1314,6 +1354,12 @@ def main(
             return _run_wiki_move_plan(
                 wiki_root, args.source, args.destination, json_mode=json_mode
             )
+        if args.wiki_command == "move":
+            return _run_wiki_move_write(
+                wiki_root, (args.source, args.destination), json_mode=json_mode
+            )
+        if args.wiki_command == "move-recover":
+            return _run_wiki_move_write(wiki_root, None, json_mode=json_mode)
         return _run_wiki_check(wiki_root, json_mode=json_mode)
 
     # 只解析一次受管根：init 不用选择器（位置 ROOT）；其余命令统一经 select_managed_root

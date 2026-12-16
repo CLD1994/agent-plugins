@@ -151,9 +151,9 @@ def _decode(data: bytes, path: Path) -> AcceptedMove:
         raise DraftError("wiki.move_intent_invalid", path, details=(str(error),)) from error
 
 
-def load_accepted_move(workspace: Path) -> LoadedIntent | None:
+def load_accepted_move(workspace: Path, *, completed: bool = False) -> LoadedIntent | None:
     """Return None only if the workspace exists and its intent entry is absent."""
-    path = workspace / ACCEPTED_INTENT
+    path = workspace / ("completed.json" if completed else ACCEPTED_INTENT)
     with open_wiki_directory(workspace) as directory:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         try:
