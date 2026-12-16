@@ -28,6 +28,7 @@ class ResultType(StrEnum):
     WIKI_SEARCH = "wiki.search"
     WIKI_CREATE = "wiki.create"
     WIKI_UPDATE = "wiki.update"
+    WIKI_APPEND = "wiki.append"
     WIKI_MOVE_PLAN = "wiki.move-plan"
     WIKI_MOVE = "wiki.move"
     WIKI_MOVE_RECOVER = "wiki.move-recover"

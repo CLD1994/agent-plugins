@@ -101,3 +101,28 @@ def test_pending_move_blocks_writes_until_recovered(
     assert recover_move(tmp_path).status == "completed"
     create_wiki_page(tmp_path, "note.md", "body")
     assert (tmp_path / "note.md").read_bytes() == b"body"
+
+
+def test_cli_append_exact_bytes_and_stale_retry(tmp_path: Path) -> None:
+    from draft.cli import main
+
+    page = tmp_path / "note.md"
+    old = "# 初稿\r\n".encode()
+    page.write_bytes(old)
+    page.chmod(0o640)
+    suffix = tmp_path / "suffix.txt"
+    suffix.write_bytes("\r\n第二段\r\n".encode())
+    args = [
+        "wiki",
+        "append",
+        str(tmp_path),
+        "note.md",
+        "--from-file",
+        str(suffix),
+        "--expect-sha256",
+        hashlib.sha256(old).hexdigest(),
+    ]
+    assert main(args) == 0
+    assert main(args) != 0
+    assert page.read_bytes() == old + suffix.read_bytes()
+    assert page.stat().st_mode & 0o777 == 0o640

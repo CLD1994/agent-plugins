@@ -96,14 +96,19 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("create", "创建单篇 Markdown，不覆盖已有笔记"),
         ("update", "仅在旧正文摘要匹配时更新笔记"),
+        ("append", "仅在旧正文摘要匹配时追加 UTF-8 文本"),
     ):
         writer = wiki_commands.add_parser(name, parents=[shared], help=help_text)
         writer.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
         writer.add_argument("note", metavar="NOTE", help="相对于 Wiki 根的 Markdown 路径")
         writer.add_argument(
-            "--from-file", required=True, type=Path, metavar="FILE", help="完整 UTF-8 正文"
+            "--from-file",
+            required=True,
+            type=Path,
+            metavar="FILE",
+            help="UTF-8 正文或追加片段，不自动补换行",
         )
-        if name == "update":
+        if name in ("update", "append"):
             writer.add_argument(
                 "--expect-sha256", required=True, metavar="SHA", help="原正文的 SHA-256"
             )
@@ -1391,9 +1396,15 @@ def _run_wiki_note(root: Path, note: str | None, query: str | None, *, json_mode
 
 
 def _run_wiki_note_write(
-    root: Path, note: str, content_file: Path, digest: str | None, *, json_mode: bool
+    root: Path,
+    note: str,
+    content_file: Path,
+    digest: str | None,
+    *,
+    json_mode: bool,
+    append: bool = False,
 ) -> int:
-    from draft.wiki_write import create_wiki_page, update_wiki_page
+    from draft.wiki_write import append_wiki_page, create_wiki_page, update_wiki_page
 
     try:
         try:
@@ -1403,6 +1414,9 @@ def _run_wiki_note_write(
         if digest is None:
             result_type = ResultType.WIKI_CREATE
             sha256 = create_wiki_page(root, note, content)
+        elif append:
+            result_type = ResultType.WIKI_APPEND
+            sha256 = append_wiki_page(root, note, content, expected_sha256=digest)
         else:
             result_type = ResultType.WIKI_UPDATE
             sha256 = update_wiki_page(root, note, content, expected_sha256=digest)
@@ -1473,13 +1487,14 @@ def main(
             return _run_wiki_note(
                 wiki_root, args.note, getattr(args, "query", None), json_mode=json_mode
             )
-        if args.wiki_command in ("create", "update"):
+        if args.wiki_command in ("create", "update", "append"):
             return _run_wiki_note_write(
                 wiki_root,
                 args.note,
                 cwd / cast(Path, args.from_file),
                 getattr(args, "expect_sha256", None),
                 json_mode=json_mode,
+                append=args.wiki_command == "append",
             )
         if args.wiki_command == "move-plan":
             return _run_wiki_move_plan(

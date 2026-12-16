@@ -19,7 +19,9 @@ from draft.wiki_move_intent import load_accepted_move
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
-def _observe(directory: int, page: Path) -> tuple[FileEvidence, int]:
+def _read_evidence(
+    directory: int, page: Path, *, include_bytes: bool = False
+) -> tuple[FileEvidence, int, bytes | None]:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
         descriptor = os.open(page.name, flags, dir_fd=directory)
@@ -29,7 +31,10 @@ def _observe(directory: int, page: Path) -> tuple[FileEvidence, int]:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode):
             raise DraftError("wiki.write_path_unverified", page)
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        data = stream.read() if include_bytes else None
+        digest = (
+            hashlib.sha256(data) if data is not None else hashlib.file_digest(stream, "sha256")
+        ).hexdigest()
         current = os.stat(page.name, dir_fd=directory, follow_symlinks=False)
         if (
             not os.path.samestat(before, current)
@@ -38,7 +43,16 @@ def _observe(directory: int, page: Path) -> tuple[FileEvidence, int]:
             or before.st_ctime_ns != current.st_ctime_ns
         ):
             raise DraftError("wiki.write_path_unverified", page)
-    return FileEvidence(before.st_dev, before.st_ino, digest), stat.S_IMODE(before.st_mode) & 0o777
+    return (
+        FileEvidence(before.st_dev, before.st_ino, digest),
+        stat.S_IMODE(before.st_mode) & 0o777,
+        data,
+    )
+
+
+def _observe(directory: int, page: Path) -> tuple[FileEvidence, int]:
+    evidence, mode, _ = _read_evidence(directory, page)
+    return evidence, mode
 
 
 def _publish(directory: int, page: Path, data: bytes, expected_sha256: str | None) -> None:
@@ -70,7 +84,9 @@ def _publish(directory: int, page: Path, data: bytes, expected_sha256: str | Non
             os.unlink(stage, dir_fd=directory)
 
 
-def _write(root: Path, path: str, content: str, expected_sha256: str | None) -> str:
+def _write(
+    root: Path, path: str, content: str, expected_sha256: str | None, *, append: bool = False
+) -> str:
     relative = _page_path(path)
     if expected_sha256 is not None and _SHA256.fullmatch(expected_sha256) is None:
         raise DraftError("wiki.write_digest_invalid", relative)
@@ -94,6 +110,15 @@ def _write(root: Path, path: str, content: str, expected_sha256: str | None) -> 
             ):
                 raise DraftError("wiki.move_recovery_required", workspace)
             with open_wiki_directory(page.parent) as directory:
+                if append:
+                    evidence, _, original = _read_evidence(directory, page, include_bytes=True)
+                    if evidence.sha256 != expected_sha256 or original is None:
+                        raise DraftError("wiki.write_digest_mismatch", page)
+                    try:
+                        original.decode("utf-8", errors="strict")
+                    except UnicodeDecodeError as error:
+                        raise DraftError("wiki.write_invalid_utf8", page) from error
+                    data = original + data
                 _publish(directory, page, data, expected_sha256)
     except OSError as error:
         raise DraftError("wiki.write_filesystem_error", relative, details=(str(error),)) from error
@@ -108,3 +133,8 @@ def create_wiki_page(root: Path, path: str, content: str) -> str:
 def update_wiki_page(root: Path, path: str, content: str, *, expected_sha256: str) -> str:
     """Replace an existing page only if its byte digest matches the caller's read."""
     return _write(root, path, content, expected_sha256)
+
+
+def append_wiki_page(root: Path, path: str, suffix: str, *, expected_sha256: str) -> str:
+    """Append exact UTF-8 bytes only if the current page matches the supplied digest."""
+    return _write(root, path, suffix, expected_sha256, append=True)
