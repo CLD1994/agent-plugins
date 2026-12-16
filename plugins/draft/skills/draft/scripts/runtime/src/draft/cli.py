@@ -77,6 +77,14 @@ def build_parser() -> argparse.ArgumentParser:
         "check", parents=[shared], help="只读检查普通 Wiki 的相对链接"
     )
     wiki_check.add_argument("directory", type=Path, metavar="ROOT", help="待检查的 Wiki 目录")
+    wiki_move = wiki_commands.add_parser(
+        "move-plan", parents=[shared], help="只读预演单篇 Markdown 的移动和链接更新"
+    )
+    wiki_move.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
+    wiki_move.add_argument("source", metavar="SOURCE", help="原 Markdown 路径，相对于 Wiki 根")
+    wiki_move.add_argument(
+        "destination", metavar="DESTINATION", help="新 Markdown 路径，相对于 Wiki 根"
+    )
 
     init = subparsers.add_parser(
         "init",
@@ -1254,6 +1262,30 @@ def _run_wiki_check(root: Path, *, json_mode: bool) -> int:
     return 1 if result.issues else 0
 
 
+def _run_wiki_move_plan(root: Path, source: str, destination: str, *, json_mode: bool) -> int:
+    from draft.wiki_move import preview_move
+
+    try:
+        move = preview_move(root, source, destination)
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(
+            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+            json_mode,
+        )
+        return _EXIT_RUNTIME
+    lines = [f"预演：{move.source} → {move.destination}，{len(move.edits)} 处链接改写；未写入。"]
+    lines.extend(f"{e.path}:{e.line}: {e.before} → {e.after}" for e in move.edits)
+    _emit(
+        {"result_type": ResultType.WIKI_MOVE_PLAN.value, "ok": True, **asdict(move)},
+        json_mode,
+        "\n".join(lines),
+    )
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1277,7 +1309,12 @@ def main(
     env = os.environ if environ is None else environ
     cwd = Path(os.getcwd()) if get_cwd is None else get_cwd()
     if command == "wiki":
-        return _run_wiki_check(cwd / cast(Path, args.directory), json_mode=json_mode)
+        wiki_root = cwd / cast(Path, args.directory)
+        if args.wiki_command == "move-plan":
+            return _run_wiki_move_plan(
+                wiki_root, args.source, args.destination, json_mode=json_mode
+            )
+        return _run_wiki_check(wiki_root, json_mode=json_mode)
 
     # 只解析一次受管根：init 不用选择器（位置 ROOT）；其余命令统一经 select_managed_root
     # 定位并验证 marker，规范绝对根传给后续层。

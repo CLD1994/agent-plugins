@@ -15,8 +15,8 @@ from urllib.parse import unquote
 from draft.errors import DraftError
 from draft.markdown import extract_body_links
 
-_URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-_BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
+URI_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 
 
 class WikiIssueCode(StrEnum):
@@ -43,13 +43,15 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
-def _markdown_pages(root: Path) -> Iterator[Path]:
+def iter_markdown_pages(root: Path) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(root, onerror=_raise_walk_error):
         directory = Path(dirpath)
         dirnames[:] = sorted(
             name
             for name in dirnames
-            if not name.startswith(".") and not (directory / name).is_symlink()
+            if not name.startswith(".")
+            and not (directory / name).is_symlink()
+            and not (directory / name).is_junction()
         )
         for name in sorted(filenames):
             path = directory / name
@@ -61,15 +63,15 @@ def _markdown_pages(root: Path) -> Iterator[Path]:
 
 def _check_link(root: Path, source: Path, destination: str) -> WikiIssueCode | None:
     raw = destination.partition("#")[0].partition("?")[0]
-    if not raw or raw.startswith("/") or _URI_SCHEME.match(raw):
+    if not raw or raw.startswith("/") or URI_SCHEME.match(raw):
         return None
-    if _BAD_PERCENT_ESCAPE.search(raw):
+    if BAD_PERCENT_ESCAPE.search(raw):
         return WikiIssueCode.INVALID
     try:
         decoded = unquote(raw, errors="strict")
     except UnicodeDecodeError:
         return WikiIssueCode.INVALID
-    if decoded.startswith("/") or _URI_SCHEME.match(decoded):
+    if decoded.startswith("/") or URI_SCHEME.match(decoded):
         return None
     if "\\" in decoded or "\0" in decoded:
         return WikiIssueCode.INVALID
@@ -97,7 +99,7 @@ def check_wiki(root: Path) -> WikiCheck:
     root = root.resolve()
     issues: list[WikiIssue] = []
     pages_checked = 0
-    for page in _markdown_pages(root):
+    for page in iter_markdown_pages(root):
         source = page.relative_to(root)
         try:
             body = page.read_text(encoding="utf-8")
