@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 import stat
+from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -14,6 +15,7 @@ from markdown_it.common.utils import unescapeAll
 
 from draft.errors import DraftError
 from draft.markdown import extract_body_links
+from draft.models import SourceSpan
 from draft.wiki import BAD_PERCENT_ESCAPE, URI_SCHEME, iter_markdown_pages
 
 _SUFFIX = re.compile(r"[?#]")
@@ -102,23 +104,27 @@ def _target(parent: Path, decoded: str) -> Path:
     return Path(posixpath.normpath(posixpath.join(parent.as_posix(), decoded)))
 
 
-def _rebase(
-    root: Path, page: Path, new_page: Path, source: Path, destination: Path, raw: str
-) -> str | None:
+def _decode_relative_link(raw: str) -> tuple[str, str, str] | None:
     semantic = unescapeAll(raw)
     suffix = _SUFFIX.search(semantic)
     raw_path = semantic[: suffix.start()] if suffix else semantic
     if not raw_path or raw_path.startswith("/") or URI_SCHEME.match(raw_path):
         return None
     if BAD_PERCENT_ESCAPE.search(raw_path) or _ENCODED_SEPARATOR.search(raw_path):
-        if page == source:
-            raise ValueError("unsupported URI escape")
-        return None
+        raise ValueError("unsupported URI escape")
     decoded = unquote(raw_path, errors="strict")
-    if "\\" in decoded or "\0" in decoded or ":" in decoded:
-        if page == source:
-            raise ValueError("unsupported relative path")
+    if "\\\\" in decoded or "\0" in decoded or ":" in decoded:
+        raise ValueError("unsupported relative path")
+    return decoded, semantic, raw_path
+
+
+def _rebase(
+    root: Path, page: Path, new_page: Path, source: Path, destination: Path, raw: str
+) -> str | None:
+    relative = _decode_relative_link(raw)
+    if relative is None:
         return None
+    decoded, semantic, raw_path = relative
 
     target = _target(page.parent, decoded)
     if target.parts and target.parts[0] == "..":
@@ -147,18 +153,21 @@ def _rebase(
     return replacement if replacement != raw else None
 
 
-def preview_move(root: Path, source: str, destination: str) -> WikiMove:
+def _wiki_root(root: Path) -> Path:
     if not root.is_dir() or root.is_symlink() or root.is_junction():
         raise DraftError("wiki.root_unavailable", root)
-    root = root.resolve()
-    old, new = _page_path(source), _page_path(destination)
-    _check_move_paths(root, old, new)
-    edits: list[WikiMoveEdit] = []
+    return root.resolve()
+
+
+def _scan_destinations(
+    root: Path, *, skip: Path | None = None
+) -> Iterator[tuple[Path, int, SourceSpan, str]]:
     for file in sorted(
         iter_markdown_pages(root), key=lambda path: path.relative_to(root).as_posix()
     ):
         page = file.relative_to(root)
-        new_page = new if page == old else page
+        if page == skip:
+            continue
         try:
             text = file.read_bytes().decode("utf-8")
         except (OSError, UnicodeError) as error:
@@ -171,18 +180,63 @@ def preview_move(root: Path, source: str, destination: str) -> WikiMove:
         for link in links:
             span = link.destination_span
             key = span.start, span.end
-            if key in seen:
+            if key not in seen:
+                seen.add(key)
+                yield page, link.line, span, text[span.start : span.end]
+
+
+def scan_move_inbound_pages(root: Path, source: str) -> tuple[str, ...]:
+    """Read the remaining visible Markdown references to a still-present source page."""
+    root = _wiki_root(root)
+    old = _page_path(source)
+    try:
+        _verify_link_target(root, Path(), old.as_posix())
+        if not stat.S_ISREG(_path_mode(root / old)):
+            raise ValueError("not a regular file")
+    except (OSError, ValueError) as error:
+        raise DraftError("wiki.move_path_unverified", old, details=(str(error),)) from error
+
+    inbound: set[str] = set()
+    for page, line, _, raw in _scan_destinations(root, skip=old):
+        try:
+            relative = _decode_relative_link(raw)
+            if relative is None:
                 continue
-            seen.add(key)
-            raw = text[span.start : span.end]
-            try:
-                after = _rebase(root, page, new_page, old, new, raw)
-            except (OSError, ValueError) as error:
-                raise DraftError(
-                    "wiki.move_link_unverified", page, line=link.line, details=(raw, str(error))
-                ) from error
-            if after is not None:
-                edits.append(
-                    WikiMoveEdit(page.as_posix(), new_page.as_posix(), link.line, *key, raw, after)
+            decoded, _, _ = relative
+            target = _target(page.parent, decoded)
+            if target.parts and target.parts[0] == "..":
+                continue
+            if target == old:
+                _verify_link_target(root, page.parent, decoded)
+                inbound.add(page.as_posix())
+            else:
+                # Do not follow an alias which might lead to the source.
+                with suppress(FileNotFoundError, NotADirectoryError):
+                    _verify_link_target(root, page.parent, decoded)
+        except (OSError, ValueError) as error:
+            raise DraftError(
+                "wiki.move_link_unverified", page, line=line, details=(raw, str(error))
+            ) from error
+    return tuple(sorted(inbound))
+
+
+def preview_move(root: Path, source: str, destination: str) -> WikiMove:
+    root = _wiki_root(root)
+    old, new = _page_path(source), _page_path(destination)
+    _check_move_paths(root, old, new)
+    edits: list[WikiMoveEdit] = []
+    for page, line, span, raw in _scan_destinations(root):
+        new_page = new if page == old else page
+        try:
+            after = _rebase(root, page, new_page, old, new, raw)
+        except (OSError, ValueError) as error:
+            raise DraftError(
+                "wiki.move_link_unverified", page, line=line, details=(raw, str(error))
+            ) from error
+        if after is not None:
+            edits.append(
+                WikiMoveEdit(
+                    page.as_posix(), new_page.as_posix(), line, span.start, span.end, raw, after
                 )
+            )
     return WikiMove(old.as_posix(), new.as_posix(), tuple(edits))

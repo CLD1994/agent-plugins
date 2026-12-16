@@ -27,7 +27,7 @@ def _require_linux() -> None:
 
 
 @contextmanager
-def _open_directory(path: Path) -> Generator[int]:
+def open_wiki_directory(path: Path) -> Generator[int]:
     """Pin each directory without following symlinks, including ancestors."""
     _require_linux()
     if not path.is_absolute() or ".." in path.parts:
@@ -51,7 +51,7 @@ def wiki_write_lock(path: Path) -> Generator[None]:
     import fcntl
 
     flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-    with _open_directory(path.parent) as directory:
+    with open_wiki_directory(path.parent) as directory:
         fd = os.open(path.name, flags, 0o600, dir_fd=directory)
         try:
             st = os.fstat(fd)
@@ -91,7 +91,7 @@ def _inspect(directory: int, path: Path) -> FileEvidence:
 
 def inspect_wiki_file(path: Path) -> FileEvidence:
     """Read an existing regular file's inode identity and content digest."""
-    with _open_directory(path.parent) as directory:
+    with open_wiki_directory(path.parent) as directory:
         return _inspect(directory, path)
 
 
@@ -102,8 +102,8 @@ def publish_wiki_file(stage: Path, destination: Path, expected: FileEvidence) ->
     This protects cooperating writers, not against arbitrary concurrent edits.
     """
     with (
-        _open_directory(stage.parent) as from_dir,
-        _open_directory(destination.parent) as to_dir,
+        open_wiki_directory(stage.parent) as from_dir,
+        open_wiki_directory(destination.parent) as to_dir,
     ):
         if _inspect(from_dir, stage) != expected:
             raise DraftError("wiki.move_stage_mismatch", stage)
