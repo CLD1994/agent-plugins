@@ -18,7 +18,8 @@ def test_entry_reachability_excludes_island_and_resolves_path_identity(
     for path, text in {
         "README.md": "[A](topic/A.md#outside-scope) [X](gone.md) [outside](../else.md)",
         "topic/A.md": "[home](../README.md) [leaf](./%42.md?x=1)",
-        "topic/B.md": "",
+        "topic/B.md": "![aside](aside.md)",
+        "topic/aside.md": "",
         "A.md": "",
         "island/a.md": "[b](b.md)",
         "island/b.md": "[a](a.md)",
@@ -44,14 +45,21 @@ def test_entry_reachability_excludes_island_and_resolves_path_identity(
         "result_type": "wiki.reachability",
         "ok": True,
         "entries": ["README.md"],
-        "reachable": ["README.md", "topic/A.md", "topic/B.md"],
+        "reachable": ["README.md", "topic/A.md", "topic/B.md", "topic/aside.md"],
         "unreachable": ["A.md", "island/a.md", "island/b.md", "other.md"],
         "missing_links": expected_missing,
     }
     assert main([*prefix, "README.md", "other.md", "README.md", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["entries"] == ["README.md", "other.md"]
-    assert report["reachable"] == ["A.md", "README.md", "other.md", "topic/A.md", "topic/B.md"]
+    assert report["reachable"] == [
+        "A.md",
+        "README.md",
+        "other.md",
+        "topic/A.md",
+        "topic/B.md",
+        "topic/aside.md",
+    ]
     assert report["unreachable"] == ["island/a.md", "island/b.md"]
     assert report["missing_links"] == expected_missing
     assert snapshot() == before
