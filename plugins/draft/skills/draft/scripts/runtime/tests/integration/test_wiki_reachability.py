@@ -1,11 +1,11 @@
 import json
-import os
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from draft.cli import main
+from draft.cli_results import ResultType
+from draft.wiki import WikiIssueCode
 
 
 def _write(root: Path, rel: str, body: str) -> None:
@@ -39,15 +39,23 @@ def test_entry_reachability_excludes_island_and_resolves_path_identity(
     prefix = ["wiki", "reachability", str(tmp_path)]
     assert main([*prefix, "README.md", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["reachable"] == ["README.md", "topic/A.md", "topic/B.md"]
-    assert report["unreachable"] == ["A.md", "island/a.md", "island/b.md", "other.md"]
-    assert report["missing_links"] == [
-        {"path": "README.md", "line": 1, "destination": "gone.md", "code": "wiki.link_missing"}
+    expected_missing = [
+        {"path": "README.md", "line": 1, "destination": "gone.md", "code": WikiIssueCode.MISSING}
     ]
+    assert report == {
+        "result_type": ResultType.WIKI_REACHABILITY.value,
+        "ok": True,
+        "entries": ["README.md"],
+        "reachable": ["README.md", "topic/A.md", "topic/B.md"],
+        "unreachable": ["A.md", "island/a.md", "island/b.md", "other.md"],
+        "missing_links": expected_missing,
+    }
     assert main([*prefix, "README.md", "other.md", "README.md", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["entries"] == ["README.md", "other.md"]
+    assert report["reachable"] == ["A.md", "README.md", "other.md", "topic/A.md", "topic/B.md"]
     assert report["unreachable"] == ["island/a.md", "island/b.md"]
+    assert report["missing_links"] == expected_missing
     assert snapshot() == before
 
 
@@ -98,17 +106,20 @@ def test_out_of_scope_and_dangling_entries_do_not_classify_pages(
     assert "unreachable" not in json.loads(captured.out or captured.err)
 
 
-def test_directory_walk_failure_does_not_classify_pages(
+def test_cli_reports_scan_io_error_without_reachability(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _write(tmp_path, "README.md", "")
+    from draft import wiki_move
 
-    def fail_walk(*_args: object, onerror: Callable[[OSError], None], **_kwargs: object) -> None:
-        onerror(PermissionError("simulated inaccessible subtree"))
+    def fail_scan(root: Path, entries: tuple[str, ...]) -> wiki_move.WikiReachability:
+        assert root == tmp_path
+        assert entries == ("README.md",)
+        raise PermissionError("simulated scanner IO failure")
 
-    monkeypatch.setattr(os, "walk", fail_walk)
+    monkeypatch.setattr(wiki_move, "scan_reachability", fail_scan)
     assert main(["wiki", "reachability", str(tmp_path), "README.md", "--json"]) != 0
     captured = capsys.readouterr()
-    report = json.loads(captured.out or captured.err)
+    assert not captured.err
+    report = json.loads(captured.out)
     assert report["error"]["code"] == "runtime.os_error"
     assert "unreachable" not in report

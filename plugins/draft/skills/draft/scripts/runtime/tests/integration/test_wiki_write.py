@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from draft import wiki_move_apply
+from draft.cli_results import ResultType
 from draft.errors import DraftError
 from draft.wiki_move_apply import apply_move, recover_move
 from draft.wiki_move_fs import wiki_write_lock
@@ -103,7 +105,9 @@ def test_pending_move_blocks_writes_until_recovered(
     assert (tmp_path / "note.md").read_bytes() == b"body"
 
 
-def test_cli_append_exact_bytes_and_stale_retry(tmp_path: Path) -> None:
+def test_cli_append_exact_bytes_and_stale_retry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     from draft.cli import main
 
     page = tmp_path / "note.md"
@@ -111,7 +115,8 @@ def test_cli_append_exact_bytes_and_stale_retry(tmp_path: Path) -> None:
     page.write_bytes(old)
     page.chmod(0o640)
     suffix = tmp_path / "suffix.txt"
-    suffix.write_bytes("\r\n第二段\r\n".encode())
+    added = "第二段\r\n".encode()
+    suffix.write_bytes(added)
     args = [
         "wiki",
         "append",
@@ -121,8 +126,24 @@ def test_cli_append_exact_bytes_and_stale_retry(tmp_path: Path) -> None:
         str(suffix),
         "--expect-sha256",
         hashlib.sha256(old).hexdigest(),
+        "--json",
     ]
     assert main(args) == 0
-    assert main(args) != 0
-    assert page.read_bytes() == old + suffix.read_bytes()
+    first = capsys.readouterr()
+    assert not first.err
+    assert json.loads(first.out) == {
+        "result_type": ResultType.WIKI_APPEND.value,
+        "ok": True,
+        "path": "note.md",
+        "sha256": hashlib.sha256(old + added).hexdigest(),
+    }
+    assert page.read_bytes() == old + added
     assert page.stat().st_mode & 0o777 == 0o640
+
+    assert main(args) != 0
+    retry = capsys.readouterr()
+    assert not retry.err
+    error = json.loads(retry.out)
+    assert error["ok"] is False
+    assert error["error"]["code"] == "wiki.write_digest_mismatch"
+    assert page.read_bytes() == old + added
