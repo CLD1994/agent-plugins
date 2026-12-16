@@ -22,6 +22,7 @@ class ResultType(StrEnum):
     INIT = "init"
     ADOPT = "adopt"
     CHECK = "check"
+    WIKI_CHECK = "wiki.check"
     MOVE = "move"
     PROMOTE = "promote"
     COLLAPSE = "collapse"

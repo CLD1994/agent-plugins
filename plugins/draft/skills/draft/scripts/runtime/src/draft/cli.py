@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -69,6 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.set_defaults(advance_lifecycle=True)
     parser.add_argument("--version", action="store_true", help="显示版本号后退出")
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    wiki = subparsers.add_parser("wiki", parents=[shared], help="维护普通 Markdown Wiki")
+    wiki_commands = wiki.add_subparsers(dest="wiki_command", required=True)
+    wiki_check = wiki_commands.add_parser(
+        "check", parents=[shared], help="只读检查普通 Wiki 的相对链接"
+    )
+    wiki_check.add_argument("directory", type=Path, metavar="ROOT", help="待检查的 Wiki 目录")
 
     init = subparsers.add_parser(
         "init",
@@ -1213,6 +1221,39 @@ def _advance_for_command(root: Path, *, now: datetime | None = None) -> None:
     prepare_managed_command(root, now=now)
 
 
+def _run_wiki_check(root: Path, *, json_mode: bool) -> int:
+    from draft.wiki import check_wiki
+
+    try:
+        result = check_wiki(root)
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(
+            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+            json_mode,
+        )
+        return _EXIT_RUNTIME
+    output = f"检查 {result.pages_checked} 篇 Markdown，发现 {len(result.issues)} 条诊断。"
+    if result.issues:
+        output += "\n" + "\n".join(
+            f"{issue.path}:{issue.line}: {issue.code}: {issue.destination}"
+            for issue in result.issues
+        )
+    _emit(
+        {
+            "result_type": ResultType.WIKI_CHECK.value,
+            "ok": not result.issues,
+            "pages_checked": result.pages_checked,
+            "issues": [asdict(issue) for issue in result.issues],
+        },
+        json_mode,
+        output,
+    )
+    return 1 if result.issues else 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1235,6 +1276,8 @@ def main(
     captured_now = datetime.now(UTC)
     env = os.environ if environ is None else environ
     cwd = Path(os.getcwd()) if get_cwd is None else get_cwd()
+    if command == "wiki":
+        return _run_wiki_check(cwd / cast(Path, args.directory), json_mode=json_mode)
 
     # 只解析一次受管根：init 不用选择器（位置 ROOT）；其余命令统一经 select_managed_root
     # 定位并验证 marker，规范绝对根传给后续层。
