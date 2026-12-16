@@ -628,9 +628,21 @@ def test_check_path_prefix_matches_path_segments_not_substrings() -> None:
 
 
 def test_check_repeated_filters_are_idempotent() -> None:
-    report = CheckReport(issues=(_check_issue(CheckCode.PARENT_MISSING, "pages/a.md"),))
+    match = _check_issue(CheckCode.PARENT_MISSING, "pages/a.md")
+    report = CheckReport(
+        issues=(
+            match,
+            _check_issue(CheckCode.PARENT_MISSING, "elsewhere/a.md"),
+            _check_issue(CheckCode.DEPENDENCY_SELF, "pages/b.md"),
+        )
+    )
     single = project_check(
-        report, codes=(CheckCode.PARENT_MISSING,), offset=0, limit=20, count_only=False
+        report,
+        codes=(CheckCode.PARENT_MISSING,),
+        path_prefixes=(Path("pages"),),
+        offset=0,
+        limit=20,
+        count_only=False,
     )
     repeated = project_check(
         report,
@@ -641,6 +653,7 @@ def test_check_repeated_filters_are_idempotent() -> None:
         count_only=False,
     )
     assert single.filtered_total == repeated.filtered_total == 1
+    assert _grouped(single) == _grouped(repeated) == [match]
 
 
 def test_check_root_diagnostic_does_not_match_any_path_prefix() -> None:

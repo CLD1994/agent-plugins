@@ -120,7 +120,7 @@ def test_absent_when_no_link_index_results() -> None:
 
 
 def test_compares_huge_revision_numerically_not_lexicographically() -> None:
-    big = "9" * 100
+    big = "1" + "0" * 99
     authority = select_link_index_authority((_published("99"), _published(big)))
     assert authority.revision == big
 

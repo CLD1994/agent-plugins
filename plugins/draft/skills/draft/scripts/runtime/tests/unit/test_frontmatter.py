@@ -211,8 +211,11 @@ def test_unknown_status_string_is_reported_as_an_invalid_value() -> None:
     assert diagnostic.reason == "invalid_value"
 
 
-def test_empty_note_is_rejected_without_returning_status_metadata() -> None:
-    text = '---\nstatus: proposed\nnote: ""\nparent: index.md\n---\n正文\n'
+@pytest.mark.parametrize(
+    "value", [pytest.param('""', id="empty-string"), pytest.param("null", id="null")]
+)
+def test_empty_note_is_rejected_without_returning_status_metadata(value: str) -> None:
+    text = f"---\nstatus: proposed\nnote: {value}\nparent: index.md\n---\n正文\n"
 
     result = parse_frontmatter(text, Path("pages/topic.md"))
 
@@ -508,7 +511,7 @@ def test_serialize_frontmatter_uses_stable_field_and_relation_order() -> None:
 
 @pytest.mark.parametrize("line_ending", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
 def test_rewrite_frontmatter_replaces_only_header(line_ending: str) -> None:
-    body = '# 标题\r\n---\nstatus: proposed\r正文尾部  '
+    body = "# 标题\r\n---\nstatus: proposed\r正文尾部  "
     original_header = line_ending.join(("---", 'parent: "index.md"', "status: proposed", "---", ""))
     original = original_header + body
     metadata = FrontmatterMetadata(
