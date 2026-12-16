@@ -22,6 +22,8 @@ BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 class WikiIssueCode(StrEnum):
     MISSING = "wiki.link_missing"
     INVALID = "wiki.link_invalid"
+    ANCHOR_MISSING = "wiki.anchor_missing"
+    ANCHOR_UNVERIFIED = "wiki.anchor_unverified"
     UNCHECKED_SYMLINK = "wiki.link_unchecked_symlink"
 
 
@@ -93,11 +95,18 @@ def _check_link(root: Path, source: Path, destination: str) -> WikiIssueCode | N
     return None
 
 
-def check_wiki(root: Path) -> WikiCheck:
+def check_wiki(root: Path, *, anchors: bool = False) -> WikiCheck:
     if not root.is_dir():
         raise DraftError("wiki.root_unavailable", root)
     root = root.resolve()
+    if anchors:
+        from draft.wiki_anchors import WikiAnchorCheck
+
+        anchor_check = WikiAnchorCheck(root)
+    else:
+        anchor_check = None
     issues: list[WikiIssue] = []
+    pending: list[tuple[Path, int, str, WikiIssueCode | None]] = []
     pages_checked = 0
     for page in iter_markdown_pages(root):
         source = page.relative_to(root)
@@ -109,9 +118,19 @@ def check_wiki(root: Path) -> WikiCheck:
             links = extract_body_links(body)
         except DraftError as error:
             raise DraftError("wiki.source_unparseable", source, details=(error.code,)) from error
+        if anchor_check is not None:
+            anchor_check.remember(source, body)
         pages_checked += 1
         for link in links:
             code = _check_link(root, source, link.destination)
-            if code:
+            if anchor_check is not None:
+                pending.append((source, link.line, link.destination, code))
+            elif code is not None:
                 issues.append(WikiIssue(code, source.as_posix(), link.line, link.destination))
+    if anchor_check is not None:
+        for source, line, destination, code in pending:
+            if code is None:
+                code = anchor_check.check(source, destination)
+            if code is not None:
+                issues.append(WikiIssue(code, source.as_posix(), line, destination))
     return WikiCheck(pages_checked, tuple(issues))

@@ -78,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
         "check", parents=[shared], help="只读检查普通 Wiki 的相对链接"
     )
     wiki_check.add_argument("directory", type=Path, metavar="ROOT", help="待检查的 Wiki 目录")
+    wiki_check.add_argument("--anchors", action="store_true", help="按精确标题文本检查片段")
     wiki_backlinks = wiki_commands.add_parser(
         "backlinks", parents=[shared], help="查找其他 Markdown 笔记指向指定笔记的链接"
     )
@@ -1276,11 +1277,11 @@ def _advance_for_command(root: Path, *, now: datetime | None = None) -> None:
     prepare_managed_command(root, now=now)
 
 
-def _run_wiki_check(root: Path, *, json_mode: bool) -> int:
+def _run_wiki_check(root: Path, *, json_mode: bool, anchors: bool = False) -> int:
     from draft.wiki import check_wiki
 
     try:
-        result = check_wiki(root)
+        result = check_wiki(root, anchors=anchors)
     except DraftError as error:
         _emit_error(error, json_mode)
         return _exit_for_error(error)
@@ -1537,7 +1538,7 @@ def main(
             )
         if args.wiki_command == "move-recover":
             return _run_wiki_move_write(wiki_root, None, json_mode=json_mode)
-        return _run_wiki_check(wiki_root, json_mode=json_mode)
+        return _run_wiki_check(wiki_root, json_mode=json_mode, anchors=args.anchors)
 
     # 只解析一次受管根：init 不用选择器（位置 ROOT）；其余命令统一经 select_managed_root
     # 定位并验证 marker，规范绝对根传给后续层。
