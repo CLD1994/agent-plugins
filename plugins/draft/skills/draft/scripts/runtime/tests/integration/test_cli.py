@@ -1050,20 +1050,27 @@ def test_move_dry_run_reports_effects_without_writing(
     draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = draft_factory({"index.md": PAGE_INDEX}, root_state=RootState.CANDIDATE)
-    (root / "stray.md").write_text("正文。\n", encoding="utf-8")
+    source = root / "stray.md"
+    source.write_text("正文。\n", encoding="utf-8")
+    before = snapshot_tree(root)
+    move = ["move", "stray.md", "pages", "--root", str(root), "--json"]
 
-    code, _payload = run_json(
-        ["move", "stray.md", "pages", "--root", str(root), "--dry-run", "--json"],
-        capsys,
-    )
+    code, preview = run_json([*move, "--dry-run"], capsys)
 
     assert code == 0
-    assert (root / "stray.md").is_file()  # 预演零写入
-    assert not (root / "pages/stray.md").exists()
+    assert preview["result_type"] == "plan"
+    assert preview["operation"] == "move"
+    assert preview["effects"] == [{"action": "move", "from": "stray.md", "to": "pages/stray.md"}]
+    assert "changed_paths" not in preview
+    assert snapshot_tree(root) == before
 
-    code, _payload = run_json(["move", "stray.md", "pages", "--root", str(root), "--json"], capsys)
+    code, applied = run_json(move, capsys)
+
     assert code == 0
-    assert (root / "pages/stray.md").is_file()  # 正式执行后就位
+    assert applied["result_type"] == "move"
+    assert set(cast("list[str]", applied["changed_paths"])) == {"stray.md", "pages/stray.md"}
+    assert not source.exists()
+    assert "正文。" in (root / "pages/stray.md").read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -1384,9 +1391,7 @@ def test_check_reports_corrupted_restore_claim_without_lifecycle_preflight(
     assert code == 1
     assert payload["ok"] is False
     errors = as_dicts(payload["errors"])
-    assert any(
-        issue["code"] == CheckCode.OPERATION_INCONSISTENT_STATE.value for issue in errors
-    )
+    assert any(issue["code"] == CheckCode.OPERATION_INCONSISTENT_STATE.value for issue in errors)
     assert "lifecycle_results" not in payload
 
 
@@ -1490,6 +1495,7 @@ def test_dry_run_trash_paths_never_include_dot_draft(
     root = tmp_path / "topic"
     build_draft(root)
     capsys.readouterr()
+    before = snapshot_tree(root)
 
     code, payload = run_json(
         ["trash", "--root", str(root), "pages/a.md", "--dry-run", "--json"], capsys
@@ -1504,13 +1510,14 @@ def test_dry_run_trash_paths_never_include_dot_draft(
         for p in (e.get("path"), e.get("from"), e.get("to"))
         if p is not None
     }
-    assert all(not path.startswith(".draft/") for path in changed)
-    assert (root / "pages/a.md").is_file()
+    assert changed == {"index.md", "pages/a.md"}
+    assert snapshot_tree(root) == before
     # 正式回收也不暴露 .draft 路径。
     code, formal = run_json(["trash", "--root", str(root), "pages/a.md", "--json"], capsys)
     assert code == 0
     formal_changed = cast("list[str]", formal["changed_paths"])
-    assert all(not path.startswith(".draft/") for path in formal_changed)
+    assert set(formal_changed) == {"index.md", "pages/a.md"}
+    assert not (root / "pages/a.md").exists()
 
 
 def test_dry_run_with_existing_lock_fails_recovery_required(

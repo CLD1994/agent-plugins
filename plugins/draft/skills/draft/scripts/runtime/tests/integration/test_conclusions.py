@@ -380,24 +380,34 @@ def test_generate_conclusions_dry_run_idempotent_is_empty_effects(
 def test_generate_conclusions_dry_run_matches_real_on_damaged_page(
     draft_factory: DraftFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """已生成态损坏结论页时，预演与正式执行调用同一计划构造边界（规格 §13）。"""
-    root = build_conc_draft(draft_factory)
-    assert main(["generate-conclusions", "--root", str(root)]) == 0
-    (root / "conclusions.md").write_text("损坏\n", encoding="utf-8")
-    capsys.readouterr()
+    """损坏已生成的结论页后，预演与正式修复报告相同的修改。"""
+    from tests.integration.support import snapshot_tree
 
-    code, payload = run_json(
-        ["generate-conclusions", "--root", str(root), "--dry-run", "--json"], capsys
-    )
+    root = build_conc_draft(draft_factory)
+    generate = ["generate-conclusions", "--root", str(root), "--json"]
+    assert run_json(generate, capsys)[0] == 0
+    conclusions = root / "conclusions.md"
+    expected = conclusions.read_bytes()
+    conclusions.write_bytes("损坏\n".encode())
+    before = snapshot_tree(root)
+
+    code, preview = run_json([*generate, "--dry-run"], capsys)
 
     assert code == 0
-    assert payload["result_type"] == "plan"
-    assert payload["operation"] == "generate-conclusions"
-    effects = cast("list[dict[str, object]]", payload["effects"])
-    assert any(e.get("path") == "conclusions.md" for e in effects)
-    assert "changed_paths" not in payload
-    # 预演不执行写入：损坏文件保持原样。
-    assert (root / "conclusions.md").read_text(encoding="utf-8") == "损坏\n"
+    assert preview["result_type"] == "plan"
+    assert preview["operation"] == "generate-conclusions"
+    assert preview["effects"] == [{"action": "modify", "path": "conclusions.md"}]
+    assert "changed_paths" not in preview
+    assert snapshot_tree(root) == before
+
+    code, applied = run_json(generate, capsys)
+
+    assert code == 0
+    assert applied["result_type"] == "generate-conclusions"
+    assert applied["generated"] is True
+    assert applied["changed_paths"] == ["conclusions.md"]
+    assert conclusions.read_bytes() == expected
+    assert (root / "index.md").read_bytes() == before["index.md"]
 
 
 def test_generate_conclusions_handles_bracket_titles(
