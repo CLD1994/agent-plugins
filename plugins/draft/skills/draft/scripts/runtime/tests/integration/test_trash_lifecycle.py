@@ -331,19 +331,42 @@ def test_purge_deadline_forces_final_attempt_despite_throttle(
     root = build_trashable_draft(draft_factory)
     pending = trash_page(root, Path("pages/obsolete.md"), now=CREATED)
 
+    calls: list[str] = []
+
     def fail(path: str) -> None:
+        calls.append(path)
         raise OSError("recycle bin unavailable")
 
-    advance_trash_lifecycle(root, now=EXPIRY, handoff=fail)
-    next_attempt = _deadlines(root, pending.operation_id).next_handoff_attempt_at
+    # A genuine failed handoff shortly before purge puts the next retry past the deadline.
+    failed_at = PURGE - timedelta(hours=1)
+    first = advance_trash_lifecycle(root, now=failed_at, handoff=fail)
+    assert first.error is None
+    assert [result.operation_id for result in first.results] == [pending.operation_id]
+    assert len(calls) == 1
+    assert _phase(root, pending.operation_id) == OperationPhase.TRASH_HANDOFF_PENDING.value
+    assert _package_exists(root, pending.operation_id)
+    retry_at = _deadlines(root, pending.operation_id).next_handoff_attempt_at
+    assert retry_at == failed_at + timedelta(hours=24)
+    assert retry_at > PURGE
 
-    # 推进到清理期限之后、但人为把 next_attempt 调到更晚：清理期限仍强制最后一次投递。
-    later = next_attempt + timedelta(days=30)
-    assert later >= PURGE
-    advance_trash_lifecycle(root, now=later, handoff=fail)
+    before_purge = advance_trash_lifecycle(
+        root, now=PURGE - timedelta(microseconds=1), handoff=fail
+    )
+    assert before_purge.error is None
+    assert before_purge.results == ()
+    assert len(calls) == 1
+    assert _phase(root, pending.operation_id) == OperationPhase.TRASH_HANDOFF_PENDING.value
+    assert _package_exists(root, pending.operation_id)
+    assert _deadlines(root, pending.operation_id).next_handoff_attempt_at == retry_at
 
-    assert _phase(root, pending.operation_id) == "completed"
+    at_purge = advance_trash_lifecycle(root, now=PURGE, handoff=fail)
+
+    assert at_purge.error is None
+    assert [result.operation_id for result in at_purge.results] == [pending.operation_id]
+    assert len(calls) == 2
+    assert _phase(root, pending.operation_id) == OperationPhase.COMPLETED.value
     assert not _package_exists(root, pending.operation_id)
+    assert not (root / ".draft/operation.lock").exists()
 
 
 def test_crash_during_final_attempt_never_commits_purge(
