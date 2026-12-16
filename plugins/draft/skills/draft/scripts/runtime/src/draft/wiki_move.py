@@ -17,6 +17,7 @@ from draft.errors import DraftError
 from draft.markdown import extract_body_links
 from draft.models import SourceSpan
 from draft.wiki import BAD_PERCENT_ESCAPE, URI_SCHEME, iter_markdown_pages
+from draft.wiki_notes import read_note
 
 _SUFFIX = re.compile(r"[?#]")
 _ENCODED_SEPARATOR = re.compile(r"%2f", re.IGNORECASE)
@@ -38,6 +39,19 @@ class WikiMove:
     source: str
     destination: str
     edits: tuple[WikiMoveEdit, ...]
+
+
+@dataclass(frozen=True)
+class WikiBacklink:
+    path: str
+    line: int
+    destination: str
+
+
+@dataclass(frozen=True)
+class WikiBacklinks:
+    note: str
+    backlinks: tuple[WikiBacklink, ...]
 
 
 def _page_path(value: str) -> Path:
@@ -160,7 +174,7 @@ def _wiki_root(root: Path) -> Path:
 
 
 def _scan_destinations(
-    root: Path, *, skip: Path | None = None
+    root: Path, *, skip: Path | None = None, deduplicate: bool = True
 ) -> Iterator[tuple[Path, int, SourceSpan, str]]:
     for file in sorted(
         iter_markdown_pages(root), key=lambda path: path.relative_to(root).as_posix()
@@ -180,9 +194,40 @@ def _scan_destinations(
         for link in links:
             span = link.destination_span
             key = span.start, span.end
-            if key not in seen:
+            if not deduplicate or key not in seen:
                 seen.add(key)
                 yield page, link.line, span, text[span.start : span.end]
+
+
+def _scan_inbound(
+    root: Path, target_page: Path, *, deduplicate: bool, error_code: str
+) -> Iterator[WikiBacklink]:
+    for page, line, _, raw in _scan_destinations(root, skip=target_page, deduplicate=deduplicate):
+        try:
+            relative = _decode_relative_link(raw)
+            if relative is None:
+                continue
+            decoded, _, _ = relative
+            target = _target(page.parent, decoded)
+            if target.parts and target.parts[0] == "..":
+                continue
+            if target == target_page:
+                _verify_link_target(root, page.parent, decoded)
+                yield WikiBacklink(page.as_posix(), line, raw)
+            else:
+                # Do not follow an alias which might lead to the source.
+                with suppress(FileNotFoundError, NotADirectoryError):
+                    _verify_link_target(root, page.parent, decoded)
+        except (OSError, ValueError) as error:
+            raise DraftError(error_code, page, line=line, details=(raw, str(error))) from error
+
+
+def read_backlinks(root: Path, note: str) -> WikiBacklinks:
+    target = read_note(root, note).path
+    links = _scan_inbound(
+        root, Path(target), deduplicate=False, error_code="wiki.backlink_unverified"
+    )
+    return WikiBacklinks(target, tuple(links))
 
 
 def scan_move_inbound_pages(root: Path, source: str) -> tuple[str, ...]:
@@ -196,28 +241,8 @@ def scan_move_inbound_pages(root: Path, source: str) -> tuple[str, ...]:
     except (OSError, ValueError) as error:
         raise DraftError("wiki.move_path_unverified", old, details=(str(error),)) from error
 
-    inbound: set[str] = set()
-    for page, line, _, raw in _scan_destinations(root, skip=old):
-        try:
-            relative = _decode_relative_link(raw)
-            if relative is None:
-                continue
-            decoded, _, _ = relative
-            target = _target(page.parent, decoded)
-            if target.parts and target.parts[0] == "..":
-                continue
-            if target == old:
-                _verify_link_target(root, page.parent, decoded)
-                inbound.add(page.as_posix())
-            else:
-                # Do not follow an alias which might lead to the source.
-                with suppress(FileNotFoundError, NotADirectoryError):
-                    _verify_link_target(root, page.parent, decoded)
-        except (OSError, ValueError) as error:
-            raise DraftError(
-                "wiki.move_link_unverified", page, line=line, details=(raw, str(error))
-            ) from error
-    return tuple(sorted(inbound))
+    links = _scan_inbound(root, old, deduplicate=True, error_code="wiki.move_link_unverified")
+    return tuple(sorted({link.path for link in links}))
 
 
 def preview_move(root: Path, source: str, destination: str) -> WikiMove:

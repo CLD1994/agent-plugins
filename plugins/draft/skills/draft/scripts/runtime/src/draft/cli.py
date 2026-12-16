@@ -77,6 +77,11 @@ def build_parser() -> argparse.ArgumentParser:
         "check", parents=[shared], help="只读检查普通 Wiki 的相对链接"
     )
     wiki_check.add_argument("directory", type=Path, metavar="ROOT", help="待检查的 Wiki 目录")
+    wiki_backlinks = wiki_commands.add_parser(
+        "backlinks", parents=[shared], help="查找其他 Markdown 笔记指向指定笔记的链接"
+    )
+    wiki_backlinks.add_argument("directory", type=Path, metavar="ROOT", help="Wiki 根目录")
+    wiki_backlinks.add_argument("note", metavar="NOTE", help="相对于 Wiki 根的 Markdown 路径")
     for name, help_text in (
         ("read", "按路径读取单篇 Markdown 正文"),
         ("search", "在普通 Wiki 的 Markdown 中按行查找文本"),
@@ -1415,6 +1420,29 @@ def _run_wiki_note_write(
     return 0
 
 
+def _run_wiki_backlinks(root: Path, note: str, *, json_mode: bool) -> int:
+    from draft.wiki_move import read_backlinks
+
+    try:
+        result = read_backlinks(root, note)
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(
+            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+            json_mode,
+        )
+        return _EXIT_RUNTIME
+    output = "\n".join(f"{link.path}:{link.line}: {link.destination}" for link in result.backlinks)
+    _emit(
+        {"result_type": ResultType.WIKI_BACKLINKS.value, "ok": True, **asdict(result)},
+        json_mode,
+        output or "没有入链。",
+    )
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1439,6 +1467,8 @@ def main(
     cwd = Path(os.getcwd()) if get_cwd is None else get_cwd()
     if command == "wiki":
         wiki_root = cwd / cast(Path, args.directory)
+        if args.wiki_command == "backlinks":
+            return _run_wiki_backlinks(wiki_root, args.note, json_mode=json_mode)
         if args.wiki_command in ("read", "search"):
             return _run_wiki_note(
                 wiki_root, args.note, getattr(args, "query", None), json_mode=json_mode

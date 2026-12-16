@@ -23,6 +23,7 @@ class ResultType(StrEnum):
     ADOPT = "adopt"
     CHECK = "check"
     WIKI_CHECK = "wiki.check"
+    WIKI_BACKLINKS = "wiki.backlinks"
     WIKI_READ = "wiki.read"
     WIKI_SEARCH = "wiki.search"
     WIKI_CREATE = "wiki.create"
