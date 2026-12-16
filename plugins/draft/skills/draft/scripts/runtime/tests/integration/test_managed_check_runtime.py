@@ -5,6 +5,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from draft.cli import main
+from draft.diagnostic_codes import RootCode
 from draft.errors import DraftError
 from draft.models import CheckReport
 from draft.paths import select_managed_root
@@ -53,7 +54,7 @@ def test_invalid_explicit_root_fails_before_managed_factory(
     )
 
     runtime_factory.for_root.assert_not_called()
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "root.not_found"
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == RootCode.NOT_FOUND.value
     assert snapshot_tree(registered_draft) == before
 
 
