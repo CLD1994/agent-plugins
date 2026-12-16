@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 from draft import __version__
+from draft._legacy_check_runtime import LegacyCheckRead, RuntimeFactory
 from draft.cli_results import (
     CheckSlice,
     DryRunOperation,
@@ -1566,11 +1567,9 @@ def main(
             return _exit_for_error(error)
 
     if command == "check":
-        from draft.checker import check_draft
-
         assert root is not None
         try:
-            report = check_draft(root, maintain_index=True)
+            report = RuntimeFactory.for_root(root).read(LegacyCheckRead(query="check"))
         except DraftError as error:
             _emit_error(error, json_mode)
             return _exit_for_error(error)
