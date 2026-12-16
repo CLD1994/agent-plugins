@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Callable
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
@@ -495,22 +496,28 @@ def test_per_user_runtime_dir_surfaces_mkdir_oserror(
 
 
 def _publish_worker(
-    entry: str, data_dir: str, runtime_dir: str, barrier: Barrier, queue: Queue[str]
+    entry: str,
+    data_dir: str,
+    runtime_dir: str,
+    barrier: Barrier,
+    queue: Queue[tuple[str, str]],
 ) -> None:
     barrier.wait(timeout=15)
     try:
         publish_context(Path(entry), Path(data_dir), Path(runtime_dir))
     except AdapterError as exc:
-        queue.put(exc.code)
+        queue.put((exc.code, data_dir))
     else:
-        queue.put("ok")
+        queue.put(("ok", data_dir))
 
 
-def run_concurrent_publish(entry: Path, first: Path, second: Path, runtime_dir: Path) -> list[str]:
+def run_concurrent_publish(
+    entry: Path, first: Path, second: Path, runtime_dir: Path
+) -> list[tuple[str, str]]:
     # spawn 与 Windows 进程模型一致：worker 必须是顶层函数，子进程内重新导入 adapter.bridge
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2)
-    queue: Queue[str] = context.Queue()
+    queue: Queue[tuple[str, str]] = context.Queue()
     workers = [
         context.Process(
             target=_publish_worker,
@@ -518,22 +525,33 @@ def run_concurrent_publish(entry: Path, first: Path, second: Path, runtime_dir: 
         )
         for data_dir in (first, second)
     ]
-    for worker in workers:
-        worker.start()
-    for worker in workers:
-        worker.join(timeout=30)
-    for worker in workers:
-        if worker.is_alive():
-            worker.terminate()
-            worker.join()
-            raise AssertionError("concurrent publish timed out")
-    return sorted(queue.get(timeout=10) for _ in workers)
+    started_count = 0
+    try:
+        for worker in workers:
+            worker.start()
+            started_count += 1
+        for worker in workers[:started_count]:
+            worker.join(timeout=30)
+            assert not worker.is_alive(), "concurrent publish timed out"
+            assert worker.exitcode == 0, f"publisher exited with {worker.exitcode}"
+        return sorted(queue.get(timeout=10) for _ in workers)
+    finally:
+        for worker in workers[:started_count]:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=5)
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+            worker.close()
+        queue.close()
+        queue.join_thread()
 
 
 def test_concurrent_publish_same_data_dir(tmp_path: Path) -> None:
     entry, data_dir, runtime_dir = make_paths(tmp_path)
     results = run_concurrent_publish(entry, data_dir, data_dir, runtime_dir)
-    assert results == ["ok", "ok"]
+    assert results == [("ok", str(data_dir)), ("ok", str(data_dir))]
     assert load_context(entry, runtime_dir) == PluginContext(data_dir=data_dir.resolve())
 
 
@@ -541,38 +559,55 @@ def test_concurrent_publish_different_data_dirs_conflict(tmp_path: Path) -> None
     entry, first, runtime_dir = make_paths(tmp_path)
     second = tmp_path / "data-two"
     second.mkdir()
+
     results = run_concurrent_publish(entry, first, second, runtime_dir)
-    assert "plugin.context_conflict" in results
+
+    assert [code for code, _ in results] == ["ok", "plugin.context_conflict"]
+    winner, rejected = [Path(data_dir) for _, data_dir in results]
+    assert {winner, rejected} == {first, second}
     paths = bridge_paths(entry, runtime_dir)
+    assert json.loads(paths.json.read_bytes()) == {
+        "schema_version": 1,
+        "data_dir": str(winner.resolve()),
+    }
     assert paths.conflict.read_bytes() == b""
-    with pytest.raises(AdapterError, match="plugin.context_conflict"):
+    with pytest.raises(AdapterError, match="plugin.context_conflict") as caught:
         load_context(entry, runtime_dir)
+    assert caught.value.paths == (paths.conflict,)
 
 
 # OSError 收口：bridge 文件/锁操作失败一律转换为 plugin.context_invalid（退出 4），
 # 不泄漏原始 OSError 与 traceback；清理失败不得覆盖主错误。
 
 
-def patch_close_failure(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
-    """让 os.close 只对打开路径包含 marker 的描述符失败，其余描述符正常关闭。"""
+def patch_close_failure(
+    monkeypatch: pytest.MonkeyPatch, matches: Callable[[Path], bool]
+) -> list[Path]:
+    """只对指定路径报告 close 失败，但由替身实际释放测试描述符。"""
     real_open = os.open
     real_close = os.close
-    failing: set[int] = set()
+    selected: dict[int, Path] = {}
+    reported: list[Path] = []
 
-    def recording_open(path: Any, flags: int, mode: int = 0o777) -> int:
-        descriptor = real_open(path, flags, mode)
-        if marker in str(path):
-            failing.add(descriptor)
+    def recording_open(
+        path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        target = Path(os.fsdecode(path))
+        if matches(target):
+            selected[descriptor] = target
         return descriptor
 
     def selective_close(descriptor: int) -> None:
-        if descriptor in failing:
-            failing.discard(descriptor)
-            raise OSError("close failed")
+        target = selected.pop(descriptor, None)
         real_close(descriptor)
+        if target is not None:
+            reported.append(target)
+            raise OSError("close failed")
 
     monkeypatch.setattr(os, "open", recording_open)
     monkeypatch.setattr(os, "close", selective_close)
+    return reported
 
 
 def test_installation_key_resolution_failure_is_invalid(tmp_path: Path) -> None:
@@ -646,7 +681,7 @@ def test_lock_release_failure_is_invalid(tmp_path: Path, monkeypatch: pytest.Mon
 def test_lock_close_failure_is_invalid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entry, data_dir, runtime_dir = make_paths(tmp_path)
     publish_context(entry, data_dir, runtime_dir)
-    patch_close_failure(monkeypatch, ".lock")
+    patch_close_failure(monkeypatch, lambda path: path == bridge_paths(entry, runtime_dir).lock)
     with pytest.raises(AdapterError, match="plugin.context_invalid") as caught:
         load_context(entry, runtime_dir)
     assert isinstance(caught.value.__cause__, OSError)
@@ -677,7 +712,7 @@ def test_lock_close_failure_preserves_primary_error(
     publish_context(entry, data_dir, runtime_dir)
     paths = bridge_paths(entry, runtime_dir)
     paths.json.write_text("{ not json", encoding="utf-8")
-    patch_close_failure(monkeypatch, ".lock")
+    patch_close_failure(monkeypatch, lambda path: path == bridge_paths(entry, runtime_dir).lock)
     with pytest.raises(AdapterError, match="plugin.context_invalid") as caught:
         load_context(entry, runtime_dir)
     assert caught.value.paths == (paths.json,)
@@ -777,7 +812,7 @@ def test_sentinel_close_failure_is_invalid(tmp_path: Path, monkeypatch: pytest.M
     second = tmp_path / "data-two"
     second.mkdir()
     publish_context(entry, first, runtime_dir)
-    patch_close_failure(monkeypatch, ".conflict")
+    patch_close_failure(monkeypatch, lambda path: path == bridge_paths(entry, runtime_dir).conflict)
     with pytest.raises(AdapterError, match="plugin.context_invalid") as caught:
         publish_context(entry, second, runtime_dir)
     assert isinstance(caught.value.__cause__, OSError)
@@ -796,12 +831,18 @@ def test_reset_unlink_failure_is_invalid(tmp_path: Path, monkeypatch: pytest.Mon
     assert isinstance(caught.value.__cause__, OSError)
 
 
-def test_fsync_directory_absorbs_close_failure(
+def test_publish_succeeds_when_closing_fsynced_directory_reports_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    patch_close_failure(monkeypatch, str(tmp_path))
-    # 有意直接验证 _fsync_directory 吸收 close 失败的安全语义（集成安全矩阵）。
-    bridge_mod._fsync_directory(tmp_path)  # pyright: ignore[reportPrivateUsage]
+    entry, data_dir, runtime_dir = make_paths(tmp_path)
+    directory = bridge_paths(entry, runtime_dir).json.parent
+    with monkeypatch.context() as patch:
+        reported = patch_close_failure(patch, lambda path: path == directory)
+        published = publish_context(entry, data_dir, runtime_dir)
+
+    assert reported == [directory]
+    assert published == PluginContext(data_dir.resolve())
+    assert load_context(entry, runtime_dir) == published
 
 
 # 错误载荷与退出码
@@ -892,7 +933,7 @@ def test_lock_cleanup_failures_append_details_in_execution_order(
         raise OSError("unlock failed")
 
     monkeypatch.setattr(bridge_mod, "_unlock_os", denied_unlock)
-    patch_close_failure(monkeypatch, ".lock")
+    patch_close_failure(monkeypatch, lambda path: path == bridge_paths(entry, runtime_dir).lock)
     with pytest.raises(AdapterError, match="plugin.context_invalid") as caught:
         load_context(entry, runtime_dir)
     error = caught.value
@@ -929,7 +970,12 @@ def test_atomic_write_close_and_unlink_cleanup_details_in_order(
 
     monkeypatch.setattr(os, "fdopen", denied_fdopen)
     # 仅临时文件的描述符 close 失败（marker 命中 mkstemp 前缀）；锁描述符正常关闭
-    patch_close_failure(monkeypatch, f".{paths.json.name}.")
+    patch_close_failure(
+        monkeypatch,
+        lambda path: (
+            path.parent == paths.json.parent and path.name.startswith(f".{paths.json.name}.")
+        ),
+    )
     patch_unlink_failure(monkeypatch, f".{paths.json.name}.")
     with pytest.raises(AdapterError, match="plugin.context_invalid") as caught:
         publish_context(entry, data_dir, runtime_dir)

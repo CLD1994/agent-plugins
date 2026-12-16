@@ -17,6 +17,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ import pytest
 from adapter.bindings import Binding, binding_path, load_binding
 from adapter.bridge import bridge_paths, publish_context
 from adapter.errors import EXIT_RUNTIME, EXIT_USAGE
-from tests.support.paths import ENTRY_FILE
+from tests.support.paths import ENTRY_FILE, RUNTIME_ROOT
 
 # 以 importlib 导入入口模块，避免 `import draft` 语法与核心 draft 包同名冲突；
 # conftest 已将 plugins/draft/scripts/ 插入 sys.path[0]，运行时解析到入口模块。
@@ -495,12 +496,39 @@ def test_empty_session_with_valid_bridge_binds_and_unbinds(
 
 
 def test_plugin_entry_loader_does_not_reuse_core_draft_package() -> None:
-    import draft as core_package
-    from tests.support.entry import load_plugin_entry
-    from tests.support.paths import ENTRY_FILE
+    # pytest puts the adapter directory first, so a local import of "draft"
+    # would already refer to the adapter rather than the core package.
+    script = """
+import importlib
+import io
+import sys
+from pathlib import Path
 
-    loaded = load_plugin_entry()
+core_src = Path(sys.argv[1])
+entry = Path(sys.argv[2])
+sys.path.insert(0, str(core_src))
+core = importlib.import_module("draft")
+assert Path(core.__file__).resolve() == core_src / "draft" / "__init__.py"
+core_cli = importlib.import_module("draft.cli")
 
-    assert loaded is not core_package
-    assert loaded.__file__ == str(ENTRY_FILE)
-    assert callable(loaded.dispatch_plugin_command)
+sys.path.insert(0, str(entry.parent))
+from tests.support.entry import load_plugin_entry
+
+adapter = load_plugin_entry()
+assert Path(adapter.__file__).resolve() == entry
+assert adapter is not core
+assert importlib.import_module("draft") is core
+assert importlib.import_module("draft.cli") is core_cli
+assert core_cli.main(["--version"]) == 0
+assert adapter.main(["--help"], entry_path=entry, environ={}, stdin=io.BytesIO()) == 0
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", script, str(RUNTIME_ROOT / "src"), str(ENTRY_FILE)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "usage:" in result.stdout
+    assert result.stderr == ""

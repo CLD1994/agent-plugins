@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -1016,21 +1017,51 @@ def test_atomic_write_close_and_unlink_cleanup_details_in_order(
 ) -> None:
     """fdopen 失败（描述符未托管）后 close 与 unlink 均失败：明细按执行顺序保留。"""
     data_dir, root = workspace
+    real_fdopen = cast("Callable[..., object]", os.fdopen)
+    real_close = os.close
+    real_open = os.open
+    real_unlink = os.unlink
+    temp_prefix = f".{binding_path(data_dir, 's').name}."
+    temporary_descriptors: dict[int, Path] = {}
+    attempted_close: list[Path] = []
 
-    def denied_fdopen(descriptor: int, mode: str = "r") -> Any:
-        raise OSError("fdopen failed")
+    def is_binding_temp(path: Path) -> bool:
+        return path.parent == data_dir / "bindings" and path.name.startswith(temp_prefix)
+
+    def record_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        target = Path(os.fsdecode(path))
+        if is_binding_temp(target):
+            temporary_descriptors[descriptor] = target
+        return descriptor
+
+    def denied_fdopen(descriptor: int, *args: Any, **kwargs: Any) -> object:
+        if descriptor in temporary_descriptors:
+            raise OSError("fdopen failed")
+        return real_fdopen(descriptor, *args, **kwargs)
 
     def denied_close(descriptor: int) -> None:
-        raise OSError("close failed")
+        path = temporary_descriptors.pop(descriptor, None)
+        real_close(descriptor)
+        if path is not None:
+            attempted_close.append(path)
+            raise OSError("close failed")
 
-    def denied_unlink(path: Any) -> None:
-        raise OSError("unlink failed")
+    def denied_unlink(path: Any, *, dir_fd: int | None = None) -> None:
+        if is_binding_temp(Path(os.fsdecode(path))):
+            raise OSError("unlink failed")
+        real_unlink(path, dir_fd=dir_fd)
 
-    monkeypatch.setattr(os, "fdopen", denied_fdopen)
-    monkeypatch.setattr(os, "close", denied_close)
-    monkeypatch.setattr(os, "unlink", denied_unlink)
-    with pytest.raises(AdapterError, match="binding.data_dir_unavailable") as caught:
-        bind(data_dir, Binding("s", root, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", record_open)
+        patch.setattr(os, "fdopen", denied_fdopen)
+        patch.setattr(os, "close", denied_close)
+        patch.setattr(os, "unlink", denied_unlink)
+        with pytest.raises(AdapterError, match="binding.data_dir_unavailable") as caught:
+            bind(data_dir, Binding("s", root, None))
+
+    assert len(attempted_close) == 1
+    assert not temporary_descriptors
     assert caught.value.details == ("cleanup.close_failed", "cleanup.unlink_failed")
     assert isinstance(caught.value.__cause__, OSError)
 
