@@ -16,7 +16,7 @@ from markdown_it.common.utils import unescapeAll
 from draft.errors import DraftError
 from draft.markdown import extract_body_links
 from draft.models import SourceSpan
-from draft.wiki import BAD_PERCENT_ESCAPE, URI_SCHEME, iter_markdown_pages
+from draft.wiki import BAD_PERCENT_ESCAPE, URI_SCHEME, WikiIssue, WikiIssueCode, iter_markdown_pages
 from draft.wiki_notes import read_note
 
 _SUFFIX = re.compile(r"[?#]")
@@ -174,10 +174,15 @@ def _wiki_root(root: Path) -> Path:
 
 
 def _scan_destinations(
-    root: Path, *, skip: Path | None = None, deduplicate: bool = True
+    root: Path,
+    *,
+    skip: Path | None = None,
+    deduplicate: bool = True,
+    files: tuple[Path, ...] | None = None,
 ) -> Iterator[tuple[Path, int, SourceSpan, str]]:
     for file in sorted(
-        iter_markdown_pages(root), key=lambda path: path.relative_to(root).as_posix()
+        iter_markdown_pages(root) if files is None else files,
+        key=lambda path: path.relative_to(root).as_posix(),
     ):
         page = file.relative_to(root)
         if page == skip:
@@ -265,3 +270,59 @@ def preview_move(root: Path, source: str, destination: str) -> WikiMove:
                 )
             )
     return WikiMove(old.as_posix(), new.as_posix(), tuple(edits))
+
+
+@dataclass(frozen=True)
+class WikiReachability:
+    entries: tuple[str, ...]
+    reachable: tuple[str, ...]
+    unreachable: tuple[str, ...]
+    missing_links: tuple[WikiIssue, ...]
+
+
+def scan_reachability(root: Path, entries: tuple[str, ...]) -> WikiReachability:
+    """Read the visible Wiki and traverse links from explicitly selected entry notes."""
+    root = _wiki_root(root)
+    roots = {_page_path(entry) for entry in entries}
+    if not roots:
+        raise DraftError("wiki.move_page_path_invalid", details=("需要至少一个入口",))
+    files = tuple(iter_markdown_pages(root))
+    graph: dict[Path, set[Path]] = {file.relative_to(root): set() for file in files}
+    for entry in sorted(roots - graph.keys()):
+        raise DraftError("wiki.note_missing", entry)
+
+    missing: list[WikiIssue] = []
+    for page, line, _, raw in _scan_destinations(root, deduplicate=False, files=files):
+        try:
+            relative = _decode_relative_link(raw)
+            if relative is None:
+                continue
+            decoded, _, _ = relative
+            target = _target(page.parent, decoded)
+            if target.parts and target.parts[0] == "..":
+                continue
+            try:
+                _verify_link_target(root, page.parent, decoded)
+            except (FileNotFoundError, NotADirectoryError):
+                missing.append(WikiIssue(WikiIssueCode.MISSING, page.as_posix(), line, raw))
+                continue
+            if target in graph:
+                graph[page].add(target)
+        except (OSError, ValueError) as error:
+            raise DraftError(
+                "wiki.reachability_unverified", page, line=line, details=(raw, str(error))
+            ) from error
+
+    visited: set[Path] = set()
+    pending = list(roots)
+    while pending:
+        page = pending.pop()
+        if page not in visited:
+            visited.add(page)
+            pending.extend(graph[page] - visited)
+    return WikiReachability(
+        tuple(sorted(path.as_posix() for path in roots)),
+        tuple(sorted(path.as_posix() for path in visited)),
+        tuple(sorted(path.as_posix() for path in graph.keys() - visited)),
+        tuple(missing),
+    )
