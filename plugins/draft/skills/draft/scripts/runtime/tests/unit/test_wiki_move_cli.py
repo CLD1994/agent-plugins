@@ -9,6 +9,7 @@ from types import ModuleType
 import pytest
 
 from draft.cli import main
+from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
 
 
@@ -69,7 +70,11 @@ def test_wiki_write_uses_explicit_root_and_result_type(
 @pytest.mark.parametrize(
     ("error", "code", "exit_code"),
     [
-        (DraftError("operation.recovery_required", Path("a.md")), "operation.recovery_required", 3),
+        (
+            DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value, Path("a.md")),
+            CheckCode.OPERATION_RECOVERY_REQUIRED.value,
+            3,
+        ),
         (OSError("read failure"), "runtime.os_error", 4),
     ],
 )
