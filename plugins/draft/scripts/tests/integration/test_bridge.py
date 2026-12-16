@@ -348,11 +348,33 @@ def test_load_rejects_wrong_owner(
     if target == "conflict":
         paths.conflict.touch()
     victim = target_path(paths, target)
-    foreign_uid = victim.lstat().st_uid + 1
-    monkeypatch.setattr(os, "getuid", lambda: foreign_uid)
-    with pytest.raises(AdapterError, match="plugin.context_invalid"):
-        load_context(entry, runtime_dir)
-    assert victim.lstat().st_uid == foreign_uid - 1
+    actual = victim.lstat()
+    identity = (actual.st_dev, actual.st_ino)
+    real_lstat = Path.lstat
+    real_fstat = os.fstat
+
+    def foreign_owner_only_for_victim(status: os.stat_result) -> os.stat_result:
+        if (status.st_dev, status.st_ino) != identity:
+            return status
+        fields = list(status)
+        fields[stat.ST_UID] = actual.st_uid + 1
+        return os.stat_result(fields)
+
+    def selective_lstat(path: Path) -> os.stat_result:
+        return foreign_owner_only_for_victim(real_lstat(path))
+
+    def selective_fstat(descriptor: int) -> os.stat_result:
+        return foreign_owner_only_for_victim(real_fstat(descriptor))
+
+    # Directories/records use lstat, while the opened lock is verified via fstat.
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "lstat", selective_lstat)
+        patch.setattr(os, "fstat", selective_fstat)
+        with pytest.raises(AdapterError, match="plugin.context_invalid") as caught:
+            load_context(entry, runtime_dir)
+
+    assert caught.value.paths == (victim,)
+    assert victim.lstat().st_uid == actual.st_uid
 
 
 @pytest.mark.parametrize("target", ["json", "conflict", "lock", "parent"])

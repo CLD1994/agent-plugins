@@ -19,7 +19,6 @@ from adapter.bridge import PluginContext, load_context
 from adapter.errors import AdapterError
 from adapter.session_hook import (
     HOST_ENV,
-    MAX_STDIN,
     resolve_host_context,
     run_session_start,
 )
@@ -338,11 +337,15 @@ def test_layout_failure_occurs_before_bridge_publication(
 # ---------------------------------------------------------------------------
 
 
+# 64 KiB is the external byte limit; keep the oracle independent of the parser.
+_STDIN_LIMIT_BYTES = 65_536
+
+
 def test_stdin_at_64kib_boundary_is_accepted(
     setup: Setup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     boundary = session_stdin("x" * 10, "startup")
-    padding = " " * (MAX_STDIN - len(boundary))
+    padding = " " * (_STDIN_LIMIT_BYTES - len(boundary))
     code, output = run_hook(setup, capsys, host="codex", stdin=boundary + padding)
     assert code == 0
     assert "Draft 会话未绑定" in output
@@ -352,10 +355,10 @@ def test_multibyte_stdin_at_64kib_boundary_is_accepted(
     setup: Setup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # 字节边界按字节而非字符计算：字符数少而字节数大的载荷恰好 65,536 字节必须被接受
-    fill = MAX_STDIN - len(session_stdin("").encode("utf-8"))
+    fill = _STDIN_LIMIT_BYTES - len(session_stdin("").encode("utf-8"))
     session = "中" * (fill // 3) + "x" * (fill % 3)
     stdin = session_stdin(session).encode("utf-8")
-    assert len(stdin) == MAX_STDIN
+    assert len(stdin) == _STDIN_LIMIT_BYTES
     code, output = run_hook(setup, capsys, host="codex", stdin=stdin)
     assert code == 0
     assert "Draft 会话未绑定" in output
@@ -364,7 +367,7 @@ def test_multibyte_stdin_at_64kib_boundary_is_accepted(
 def test_stdin_one_byte_over_renders_too_large(
     setup: Setup, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, output = run_hook(setup, capsys, host="codex", stdin=" " * (MAX_STDIN + 1))
+    code, output = run_hook(setup, capsys, host="codex", stdin=" " * (_STDIN_LIMIT_BYTES + 1))
     assert code == 0
     assert "hook.stdin_too_large" in output
     assert output.count("Draft 插件诊断") == 1
@@ -375,10 +378,10 @@ def test_multibyte_stdin_one_byte_over_renders_too_large(
     setup: Setup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # 同形多字节载荷 65,537 字节：旧实现按字符计长会错误接受，必须报 too_large
-    fill = MAX_STDIN + 1 - len(session_stdin("").encode("utf-8"))
+    fill = _STDIN_LIMIT_BYTES + 1 - len(session_stdin("").encode("utf-8"))
     session = "中" * (fill // 3) + "x" * (fill % 3)
     stdin = session_stdin(session).encode("utf-8")
-    assert len(stdin) == MAX_STDIN + 1
+    assert len(stdin) == _STDIN_LIMIT_BYTES + 1
     code, output = run_hook(setup, capsys, host="codex", stdin=stdin)
     assert code == 0
     assert "hook.stdin_too_large" in output
@@ -389,7 +392,7 @@ def test_oversized_and_invalid_utf8_prefers_too_large(
     setup: Setup, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # 大小检查先于任何解码：同时超限且无效 UTF-8 时报 too_large 而非 stdin_invalid
-    code, output = run_hook(setup, capsys, host="codex", stdin=b"\xff" * (MAX_STDIN + 1))
+    code, output = run_hook(setup, capsys, host="codex", stdin=b"\xff" * (_STDIN_LIMIT_BYTES + 1))
     assert code == 0
     assert "hook.stdin_too_large" in output
     assert output.count("Draft 插件诊断") == 1
