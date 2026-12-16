@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from pytest_mock import MockerFixture
 
 from draft.diagnostic_codes import OPERATION_PLAN_INVALID, CheckCode
 from draft.errors import DraftError
@@ -431,9 +432,13 @@ def test_normalize_utc_returns_utc_input_unchanged() -> None:
     assert normalize_utc(moment) == moment
 
 
-def test_normalize_utc_defaults_to_now_utc() -> None:
-    result = normalize_utc(None)
-    assert result.utcoffset() == timedelta(0)
+def test_normalize_utc_defaults_to_now_utc(mocker: MockerFixture) -> None:
+    now = datetime(2026, 8, 6, 12, 34, 56, 123000, tzinfo=UTC)
+    clock = mocker.patch("draft.operations.datetime", wraps=datetime)
+    clock.now.return_value = now
+
+    assert normalize_utc(None) == now
+    clock.now.assert_called_once_with(UTC)
 
 
 def test_format_utc_produces_z_suffix() -> None:
@@ -1475,19 +1480,16 @@ def test_journal_transition_rejects_mutation_add_and_remove() -> None:
 
 def test_journal_transition_applied_flag_forward_only() -> None:
     """applied 只能 false→true 单向推进，不得反转。"""
-    old = _j(OperationPhase.APPLYING, mutations=(_m(applied=True),))
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        validate_journal_transition(
-            old,
-            _j(OperationPhase.APPLYING, mutations=(_m(applied=False),)),
-            path=Path("journal.json"),
-        )
-    # 保持已应用状态（如 adopt 恢复直接终态化）合法。
-    validate_journal_transition(
-        old,
-        _j(OperationPhase.APPLYING, mutations=(_m(applied=True),)),
-        path=Path("journal.json"),
-    )
+    pending = _j(OperationPhase.APPLYING, mutations=(_m(applied=False),))
+    applied = _j(OperationPhase.APPLYING, mutations=(_m(applied=True),))
+    journal = Path("journal.json")
+
+    validate_journal_transition(pending, applied, path=journal)
+    validate_journal_transition(applied, applied, path=journal)
+    with pytest.raises(DraftError) as caught:
+        validate_journal_transition(applied, pending, path=journal)
+    assert caught.value.code == CheckCode.OPERATION_JOURNAL_CORRUPT.value
+    assert caught.value.paths == (journal,)
 
 
 def test_journal_transition_observations_only_allocating() -> None:

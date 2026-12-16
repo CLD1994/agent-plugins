@@ -905,15 +905,16 @@ def test_plan_path_remap_orders_writes_before_deletes_by_path() -> None:
     """变更项先写后删，各自按路径排序。"""
     graph = graph_from_texts(
         {
-            Path("index.md"): _INDEX,
-            Path("conclusions.md"): _CONCLUSIONS,
+            Path("pages/b.md"): _B_LINKS_A,
             Path("pages/a.md"): _A,
+            Path("index.md"): _INDEX_WITH_B,
+            Path("conclusions.md"): _CONCLUSIONS,
         }
     )
 
     plan = plan_path_remap(
         graph,
-        {Path("pages/a.md"): Path("pages/z.md")},
+        {Path("pages/b.md"): Path("pages/z.md"), Path("pages/a.md"): Path("pages/y.md")},
         {},
         kind=OperationKind.MOVE,
         marker=_REGISTERED_SNAPSHOT,
@@ -922,8 +923,10 @@ def test_plan_path_remap_orders_writes_before_deletes_by_path() -> None:
 
     assert [(m.kind, m.path) for m in plan.mutations] == [
         (MutationKind.WRITE, Path("index.md")),
+        (MutationKind.WRITE, Path("pages/y.md")),
         (MutationKind.WRITE, Path("pages/z.md")),
         (MutationKind.DELETE, Path("pages/a.md")),
+        (MutationKind.DELETE, Path("pages/b.md")),
     ]
 
 
