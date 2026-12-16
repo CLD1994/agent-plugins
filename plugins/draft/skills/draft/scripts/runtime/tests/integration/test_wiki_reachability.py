@@ -4,8 +4,6 @@ from pathlib import Path
 import pytest
 
 from draft.cli import main
-from draft.cli_results import ResultType
-from draft.wiki import WikiIssueCode
 
 
 def _write(root: Path, rel: str, body: str) -> None:
@@ -40,10 +38,10 @@ def test_entry_reachability_excludes_island_and_resolves_path_identity(
     assert main([*prefix, "README.md", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     expected_missing = [
-        {"path": "README.md", "line": 1, "destination": "gone.md", "code": WikiIssueCode.MISSING}
+        {"path": "README.md", "line": 1, "destination": "gone.md", "code": "wiki.link_missing"}
     ]
     assert report == {
-        "result_type": ResultType.WIKI_REACHABILITY.value,
+        "result_type": "wiki.reachability",
         "ok": True,
         "entries": ["README.md"],
         "reachable": ["README.md", "topic/A.md", "topic/B.md"],

@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from draft import wiki_move_apply
-from draft.cli_results import ResultType
 from draft.errors import DraftError
 from draft.wiki_move_apply import apply_move, recover_move
 from draft.wiki_move_fs import wiki_write_lock
@@ -132,7 +131,7 @@ def test_cli_append_exact_bytes_and_stale_retry(
     first = capsys.readouterr()
     assert not first.err
     assert json.loads(first.out) == {
-        "result_type": ResultType.WIKI_APPEND.value,
+        "result_type": "wiki.append",
         "ok": True,
         "path": "note.md",
         "sha256": hashlib.sha256(old + added).hexdigest(),
