@@ -1685,21 +1685,39 @@ def test_recover_maintenance_rebuild_required_completes(
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
-    _fail_write_at(monkeypatch, frozenset({3}))  # rebuild 路径停在 rebuild_required
-    with pytest.raises(DraftError):
+
+    class InterruptBeforeFlagCreate:
+        def checkpoint(self, step: DurabilityStep) -> None:
+            if step is DurabilityStep.FLAG_CREATE:
+                raise RuntimeError("interrupted before rebuild flag creation")
+
+    # The rebuild-required journal is durable before the flag creation checkpoint.
+    with (
+        durability_observer_scope(InterruptBeforeFlagCreate()),
+        pytest.raises(RuntimeError, match="interrupted before rebuild flag creation"),
+    ):
         maintain_link_index(root)
     monkeypatch.undo()
     assert _journal_phase(root) == "link_index_rebuild_required"
     op_id = read_lock(root)
     assert op_id is not None
+    flag = root / REBUILD_FLAG_RELATIVE_PATH
+    assert not flag.exists()
+    assert not (root / INDEX_RELATIVE_PATH).exists()
+    business_path = root / "pages/a.md"
+    business_bytes = business_path.read_bytes()
 
     result = _recover_maintenance(root)
 
     assert result.phase is OperationPhase.COMPLETED
     journal = _operation_journal(root, op_id)
+    assert journal.phase is OperationPhase.COMPLETED
     assert journal.link_index_result is LinkIndexResult.REBUILD_REQUIRED
     assert journal.link_index_revision == "1"
-    assert (root / REBUILD_FLAG_RELATIVE_PATH).is_file()
+    assert journal.link_index_sha256 is None
+    assert flag.read_bytes() == b""
+    assert not (root / INDEX_RELATIVE_PATH).exists()
+    assert business_path.read_bytes() == business_bytes
     assert read_lock(root) is None
 
 
