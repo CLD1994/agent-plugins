@@ -28,6 +28,7 @@ def _write_result_metadata(path: Path, raw: str, *, destination: Path | None = N
     ("raw", "pending"),
     [
         pytest.param("incomplete-json", True, id="malformed-pending-journal"),
+        pytest.param("not-json", False, id="malformed-final-journal"),
         pytest.param('{"a": 1}', False, id="object-instead-of-array"),
         pytest.param('"str"', False, id="string-instead-of-array"),
         pytest.param("42", False, id="number-instead-of-array"),
@@ -37,7 +38,9 @@ def _write_result_metadata(path: Path, raw: str, *, destination: Path | None = N
             pytest.param(json.dumps(["conclusions.md", entry]), False, id=case_id)
             for entry, case_id in (
                 ("/outside.md", "absolute-path"),
+                ("/etc/passwd", "absolute-system-path"),
                 ("../outside.md", "parent-path"),
+                ("../secret.md", "parent-sensitive-looking-path"),
                 (".draft/draft.json", "internal-path"),
                 ("pages/../a.md", "nested-parent-path"),
                 ("a/../../b.md", "multiple-parent-steps"),
@@ -51,6 +54,10 @@ def test_read_journal_rejects_malformed_public_result_metadata(
     current = write_raw_journal(registered_draft)
     committed = current.read_bytes()
     source = current.with_suffix(".json.pending") if pending else current
+    valid_raw = "[]"
+    _write_result_metadata(current, valid_raw, destination=source)
+    assert read_journal(source).metadata == {PUBLIC_CHANGED_PATHS_KEY: valid_raw}
+
     payload = _write_result_metadata(current, raw, destination=source)
 
     with pytest.raises(DraftError) as caught:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1010,84 +1009,6 @@ def test_handoff_failure_metadata_records_structured_fields() -> None:
         HANDOFF_ERROR_MESSAGE_KEY: "disk full",
         HANDOFF_ATTEMPTED_AT_KEY: "2026-08-06T12:00:00Z",
     }
-
-
-# ---------------------------------------------------------------------------
-# 恢复公开路径：public_changed_paths 元数据解析与安全回退
-# ---------------------------------------------------------------------------
-
-
-def _journal_with_metadata(metadata: dict[str, str]) -> Journal:
-    return Journal(
-        operation_id="a" * 32,
-        kind=OperationKind.GENERATE_CONCLUSIONS,
-        phase=OperationPhase.COMPLETED,
-        root_state=RootState.REGISTERED,
-        observations=EMPTY_OBSERVATIONS,
-        mutations=(
-            JournalMutation(
-                path=Path("conclusions.md"),
-                kind=MutationKind.WRITE,
-                before_sha256="b",
-                after_sha256="a",
-                original=None,
-                staged=None,
-                applied=True,
-            ),
-            JournalMutation(
-                path=Path("index.md"),
-                kind=MutationKind.WRITE,
-                before_sha256="b",
-                after_sha256="a",
-                original=None,
-                staged=None,
-                applied=True,
-            ),
-            JournalMutation(
-                path=Path(".draft/draft.json"),
-                kind=MutationKind.WRITE,
-                before_sha256="b",
-                after_sha256="a",
-                original=None,
-                staged=None,
-                applied=True,
-            ),
-        ),
-        remove_empty_directories=(),
-        metadata=metadata,
-        directory=Path("/draft/.draft/operations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-        link_index_revision=None,
-        link_index_result=None,
-        link_index_sha256=None,
-    )
-
-
-@pytest.mark.parametrize(
-    "raw",
-    ["not-json", '{"a": 1}', '"str"', "42", "[1]", '["conclusions.md", 2]'],
-)
-def test_persisted_public_paths_malformed_raises(raw: str) -> None:
-    """元数据存在但损坏时明确停止，不静默回退（规格 §13 不公开内部路径）。"""
-    from draft.operations import _persisted_public_paths  # pyright: ignore[reportPrivateUsage]
-
-    journal = _journal_with_metadata({"public_changed_paths": raw})
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _persisted_public_paths(journal)
-
-
-@pytest.mark.parametrize(
-    "entry",
-    ["/etc/passwd", "../secret.md", ".draft/draft.json", "pages/../a.md", "a/../../b.md"],
-)
-def test_persisted_public_paths_unsafe_entry_raises(entry: str) -> None:
-    """合法 JSON 但包含绝对路径、.. 或 .draft/ 内部路径的条目视为损坏。"""
-    from draft.operations import _persisted_public_paths  # pyright: ignore[reportPrivateUsage]
-
-    journal = _journal_with_metadata(
-        {"public_changed_paths": json.dumps(["conclusions.md", entry])}
-    )
-    with pytest.raises(DraftError, match=CheckCode.OPERATION_JOURNAL_CORRUPT.value):
-        _persisted_public_paths(journal)
 
 
 # ---------------------------------------------------------------------------
