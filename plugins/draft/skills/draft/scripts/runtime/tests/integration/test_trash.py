@@ -22,7 +22,7 @@ from draft.operations import (
 )
 from draft.trash import restore_retained_trash, trash_page
 from draft.trash_lifecycle import recover_interrupted_operations
-from draft.trash_package import VerifiedTrashPackage
+from draft.trash_package import CleanupEvidenceIntent, VerifiedTrashPackage
 from tests.integration.support import (
     DraftFactory,
     interrupt_restore_after_cleanup_evidence,
@@ -1074,11 +1074,21 @@ def _complete_restore_then_crash(
             crash_leaf,  # pyright: ignore[reportPrivateUsage]
         )
     elif crash_before_evidence_clear:
+        import draft.trash_package as tp_module
 
-        def crash_clear(*args: object, **kwargs: object) -> None:
-            raise RuntimeError("injected crash before evidence clear")
+        converge_evidence = tp_module.converge_cleanup_evidence
 
-        monkeypatch.setattr("draft.trash_package.converge_cleanup_evidence", crash_clear)
+        def crash_clear(
+            journal: Journal,
+            *,
+            intent: CleanupEvidenceIntent,
+            preflight: RecoveryPreflight | None = None,
+        ) -> None:
+            if intent is CleanupEvidenceIntent.REMOVE:
+                raise RuntimeError("injected crash before evidence clear")
+            converge_evidence(journal, intent=intent, preflight=preflight)
+
+        monkeypatch.setattr(tp_module, "converge_cleanup_evidence", crash_clear)
     elif crash_before_release:
 
         def crash_release(*args: object, **kwargs: object) -> None:
@@ -1125,9 +1135,16 @@ def test_committed_cleanup_recovers_from_crash_point(
     )
     assert _read_journal(root, pending.operation_id)["phase"] == "rolled_back"
     assert (root / ".draft/operation.lock").exists()
+    evidence = operation_journal_path(root, pending.operation_id).parent / "cleanup-evidence.json"
+    if crash_point == "crash_before_evidence_clear":
+        # Discriminate the REMOVE boundary from the earlier KEEP boundary.
+        assert not (root / ".draft/trash/outgoing" / pending.operation_id).exists()
+        assert evidence.is_file()
 
     report = recover_interrupted_operations(root)
     assert any(result.phase is OperationPhase.COMPLETED for result in report)
+    if crash_point == "crash_before_evidence_clear":
+        assert not evidence.exists()
     assert not (root / ".draft/trash/outgoing" / pending.operation_id).exists()
     assert not (root / ".draft/operation.lock").exists()
     assert (root / "pages/obsolete.md").read_text(encoding="utf-8") == OBSOLETE
