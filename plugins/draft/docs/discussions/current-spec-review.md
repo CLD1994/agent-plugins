@@ -24,6 +24,8 @@
 
 验收示例：B 替代 A 后，插件正常完成时，汇总列出 B、不再把 A 列为现行结论，A 的原页和证据仍在；若汇总文件无法更新，B 的页面变更仍保存成功，汇总失败单独可见。另测外部修改标题后，不发手动通知也能在获取最新结论时发现变化。依据：[结论快照](../spec/draft/conclusions.md)、[查询、检查与输出](../spec/draft/query-check-and-output.md)。
 
+[结论汇总提案草稿](../proposals/reactive-conclusions/proposal.md)把已确认的行为单列为目标规格，入口和实现设计仍在讨论。
+
 ### Agent 必须区分两种核心写入失败
 
 可证实操作未写入时，机器可读结果明确表示未写入；写入结果未确认时，结果要与前者不同，引导调用方按恢复指引处理并回读，再决定是否重试。进程没有返回结果，不能被当成没写过。具体验收覆盖写前拒绝和可能已写入但结果未确认两类；具体字段或错误码留待设计。依据：[页面编辑](../spec/draft/page-edits.md)、[恢复](../spec/runtime/recovery.md)、[错误与可观测性](../spec/runtime/errors-and-observability.md)。
