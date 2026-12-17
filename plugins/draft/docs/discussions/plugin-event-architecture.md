@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：关系插件能写页面的哪些字段。** 关系由插件解释、数据留在 Markdown 页头。接下来明确关系插件怎样通过通用接口写入自己的数据，以及它是否能改其他字段。
+**下一项讨论：同一条关系要写入一页还是两页。** 插件首版只写自己的页头字段。接下来决定关系插件保存一条主动关系并在查询时算出反向关系，还是沿用现行两页同时保存的方式。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -272,3 +272,7 @@
 ### 当前命令限时尝试自动汇总
 
 2026 年 12 月 18 日，蓝度确认：正文确认保存并释放核心写锁以后，Draft 在同一次命令内限时处理关系通知和自动汇总。不在锁内等待插件。未能在限时内完成时，分别报告正文已保存与汇总未完成，由下一次符合条件的调用按当前状态补办，不重放原通知。没有关系插件时，基础汇总可以直接运行；不能把已启用的关系插件超时当成关系为空。
+
+### 插件只写自己负责的页头字段
+
+2026 年 12 月 18 日，蓝度确认：首版的通用页头更新接口只允许插件写它负责、且在当前 Wiki 中获准写入的字段。Draft 核对权限、字段归属和页面版本。不通过此接口改正文、页面状态、父页或其他插件的字段；首版不提供多个插件共同写同一字段的授权。若一个业务操作需要修改多页，如何确认提交和恢复仍待设计。
