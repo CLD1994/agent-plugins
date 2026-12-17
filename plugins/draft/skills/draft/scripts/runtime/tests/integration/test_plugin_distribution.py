@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -14,21 +13,15 @@ from typing import Any
 import pytest
 
 from tests.integration.capability_support import build_capability_package
+from tests.integration.distribution_support import InstalledRuntime
 from tests.support.paths import RUNTIME_ROOT
 
 
 @pytest.mark.network
-def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> None:
-    wheelhouse = tmp_path / "dist"
-    built = subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(wheelhouse), str(RUNTIME_ROOT)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert built.returncode == 0, built.stdout + built.stderr
-    (wheel,) = wheelhouse.glob("draft_runtime-*.whl")
+def test_installed_wheel_runs_counter_without_source_tree(
+    tmp_path: Path, candidate_runtime: InstalledRuntime
+) -> None:
+    command = candidate_runtime.at(tmp_path)
     fixture = RUNTIME_ROOT / "tests" / "fixtures" / "plugin_host" / "counter"
     package = tmp_path / "counter"
     subprocess.run(
@@ -37,33 +30,6 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
         capture_output=True,
         timeout=30,
     )
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in ("VIRTUAL_ENV", "PYTHONPATH", "DRAFT_ROOT", "UV_PROJECT_ENVIRONMENT")
-    }
-    env["XDG_STATE_HOME"] = str(tmp_path / "machine-state")
-    prefix = [
-        "uvx",
-        "--isolated",
-        "--cache-dir",
-        str(tmp_path / "cold-cache"),
-        "--from",
-        str(wheel),
-    ]
-
-    def command(*arguments: str, success: bool = True) -> dict[str, Any]:
-        completed = subprocess.run(
-            [*prefix, "draft", *arguments, "--json"],
-            cwd=tmp_path,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=120,
-        )
-        assert (completed.returncode == 0) is success, completed.stdout + completed.stderr
-        return json.loads(completed.stdout)
-
     wiki = tmp_path / "wiki"
     command("init", str(wiki))
     for name in ("a", "b"):
@@ -374,18 +340,8 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
     )
     assert unavailable["status"] == "unavailable" and unavailable["selected"] is None
     # The loaded library is the installed wheel, not the checkout's editable package.
-    imported = subprocess.run(
-        [
-            *prefix,
-            "python",
-            "-c",
-            "import draft,wasmtime; print(draft.__file__); print(wasmtime.__file__)",
-        ],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=120,
+    imported = command.execute(
+        "python", "-c", "import draft,wasmtime; print(draft.__file__); print(wasmtime.__file__)"
     )
     assert imported.returncode == 0, imported.stderr
     assert str(RUNTIME_ROOT) not in imported.stdout

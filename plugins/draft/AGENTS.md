@@ -109,3 +109,8 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 修改查证时运行 `test_plugin_handoff_receipts.py`，核对操作前保存的查找依据、适配器前后
 中断、日志可见但尚未确认、回复丢失及重复只读查询。它不得启动 Wasm、子进程、维护、
 恢复或重试。真实系统回收的隔离准备与独立读回共用 `tests/integration/handoff_support.py`。
+
+安装包兼容验收同时运行 `test_plugin_distribution.py` 和 `test_plugin_host_release.py`，
+通过集成测试的 `candidate_runtime` 夹具共享一次构建、一次冷安装的 wheel。前者验收
+已有实验功能，后者比较普通 Wiki、六类通知和旧版关系；这些阶段结果不代表完整发布批准。
+版本、导入位置与制品摘要由夹具输出，执行子进程的 cwd 和本机状态均须在隔离目录。
