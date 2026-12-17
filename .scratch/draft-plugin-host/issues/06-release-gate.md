@@ -1,0 +1,52 @@
+# 用发布包验收新 Wiki 和既有 Wiki
+
+> **给负责执行本任务的 Agent：** 逐项落实本任务。使用复选框跟踪各步骤。
+
+**目标：** 用同一候选发布包验收并记录支持范围。
+
+**架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+
+## 全局约束
+
+沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
+
+---
+
+Status: needs-triage
+Tracker-State: open
+Design-Refs:
+  - plugins/draft/docs/spec/runtime/interface.md
+  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
+  - plugins/draft/docs/spec/runtime/recovery.md
+  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+Parent: .scratch/draft-plugin-host/map.md
+
+## 依赖
+
+Blocked by:
+- [从安装包运行首个第三方计数器](01-installed-counter.md)：等待其公开入口与整条验收条件通过。
+- [验证六类变更通知与插件启停](02-lifecycle-notices.md)：等待其公开入口与整条验收条件通过。
+- [一次写入两页插件字段](03-metadata-batch.md)：等待其公开入口与整条验收条件通过。
+- [按能力查询关系并生成汇总](04-relation-query.md)：等待其公开入口与整条验收条件通过。
+- [单条系统回收与丢失回执查证](05-trash-handoff.md)：等待其公开入口与整条验收条件通过。
+
+## 文件
+
+- 新建 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_host_release.py`：从计划发布的安装包端到端执行，不能用开发目录导入替代。
+- 复用 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_distribution_smoke.py` 的隔离安装方式；修改 `plugins/draft/skills/draft/SKILL.md` 仅说明本次真实可用入口，避免提前写成现行行为。
+
+## 接口与调用约定
+
+只使用 01–05 的公开 CLI、清单及已发布的能力接口。记录同一个安装包的摘要、Python/Wasmtime 版本、操作系统、测试输入及各分支的机器结果；不从分项测试数量判断已经可以发布。
+
+## 步骤与验收
+
+- [ ] 从同一份带摘要的候选安装包在干净环境跑计数器、关系、汇总和回收，不依赖业务插件的正式发布。确认六类核心通知、四组能力和管理入口都至少有一个正向用例。
+- [ ] 回滚到旧版本准备已有正式关系的 Wiki 快照，再升级到候选版。不开参考插件或迁移，重复关系查询、修改、检查、移页和结论；比较机器结果与实际字节，旧格式仍可用且没有自动改写。
+- [ ] 分别记录 Linux、WSL2 与 Dev Container 实测证据。系统回收适配器至少有获邀支持的平台上一次隔离成功；没有测试的平台不写成支持。
+- [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_host_release.py -q`，以及 Draft AGENTS.md 的核心和适配层单元、非联网集成及静态检查。仅当包和旧根兼容证据都通过，提交整体验收结论；主线合并、发布和现行规格同步分别等待相应授权。
+
+## 普通 Markdown Wiki 兼容性
+
+用与插件验收相同的候选制品，在没有 Draft marker 的隔离 Wiki 中运行 `draft wiki read`、`append`、`check` 和 `move`。准备一篇入口页和两篇相互链接的笔记；追加一段正文后移页，核对正文仍在、入链仍指向同一笔记，且 Draft 没有登记或改造 Wiki。这个验收不要求普通目录开放插件权限，也不能替代正式根的关系兼容性测试。
