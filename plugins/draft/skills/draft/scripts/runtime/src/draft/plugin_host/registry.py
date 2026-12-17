@@ -18,6 +18,8 @@ from draft.graph import read_marker
 from draft.models import RootState
 from draft.plugin_host.contracts import (
     Capability,
+    CapabilityAccess,
+    CapabilityInterface,
     CommandInfo,
     EffectOutcome,
     EffectStatus,
@@ -51,6 +53,14 @@ CREATE TABLE IF NOT EXISTS maintenance (
 CREATE TABLE IF NOT EXISTS settings_grants (
  wiki TEXT NOT NULL, plugin TEXT NOT NULL, path TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
+CREATE TABLE IF NOT EXISTS capability_grants (
+ wiki TEXT NOT NULL, plugin TEXT NOT NULL, access TEXT NOT NULL,
+ name TEXT NOT NULL, major INTEGER NOT NULL,
+ PRIMARY KEY (wiki, plugin, access, name, major));
+CREATE TABLE IF NOT EXISTS capability_selections (
+ wiki TEXT NOT NULL, caller TEXT NOT NULL, name TEXT NOT NULL,
+ major INTEGER NOT NULL, provider TEXT NOT NULL,
+ PRIMARY KEY (wiki, caller, name, major));
 """
 
 
@@ -120,6 +130,18 @@ def _decode(row: sqlite3.Row, db: sqlite3.Connection) -> InstalledPlugin:
         ).fetchone()
         if settings is not None:
             settings_file = cast(str, settings["path"])
+    grants: dict[CapabilityAccess, list[CapabilityInterface]] = {
+        access: [] for access in CapabilityAccess
+    }
+    if has_table(db, "capability_grants"):
+        for grant in db.execute(
+            "SELECT access, name, major FROM capability_grants WHERE wiki=? AND plugin=? "
+            "ORDER BY name, major",
+            (row["wiki"], row["plugin"]),
+        ):
+            grants[CapabilityAccess(grant["access"])].append(
+                CapabilityInterface(str(grant["name"]), int(grant["major"]))
+            )
     return InstalledPlugin(
         cast(str, row["plugin"]),
         digest,
@@ -130,34 +152,37 @@ def _decode(row: sqlite3.Row, db: sqlite3.Connection) -> InstalledPlugin:
         tuple(json.loads(row["reads"])),
         tuple(json.loads(row["publishes"])),
         settings_file,
+        tuple(grants[CapabilityAccess.USE]),
+        tuple(grants[CapabilityAccess.PROVIDE]),
     )
 
 
-def installed_plugins(wiki: Path) -> tuple[InstalledPlugin, ...]:
+def has_table(db: sqlite3.Connection, name: str) -> bool:
+    return (
+        db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+        is not None
+    )
+
+
+def installed_plugins(
+    wiki: Path, *, db: sqlite3.Connection | None = None
+) -> tuple[InstalledPlugin, ...]:
     identity = wiki_identity(wiki)
-    with database() as db:
-        if db is None:
-            return ()
-        return tuple(
-            _decode(row, db)
-            for row in db.execute(
-                "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (identity,)
-            )
+    if db is None:
+        with database() as connection:
+            return () if connection is None else installed_plugins(wiki, db=connection)
+    return tuple(
+        _decode(row, db)
+        for row in db.execute(
+            "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (identity,)
         )
+    )
 
 
 def select_plugin(
     wiki: Path, value: str, *, db: sqlite3.Connection | None = None
 ) -> InstalledPlugin:
-    if db is None:
-        plugins = installed_plugins(wiki)
-    else:
-        plugins = tuple(
-            _decode(row, db)
-            for row in db.execute(
-                "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (wiki_identity(wiki),)
-            )
-        )
+    plugins = installed_plugins(wiki, db=db)
     matches = [plugin for plugin in plugins if value in (plugin.plugin_id, plugin.manifest.name)]
     if not matches:
         raise DraftError("plugin.not_installed")
@@ -205,6 +230,8 @@ def change_registration(
     publishes: tuple[str, ...] = (),
     *,
     settings_file: str | None = None,
+    uses: tuple[CapabilityInterface, ...] = (),
+    provides: tuple[CapabilityInterface, ...] = (),
 ) -> None:
     identity = wiki_identity(wiki)
     with database(write=True) as db:
@@ -228,6 +255,19 @@ def change_registration(
                 publishes and Capability.PUBLISH not in allowed
             ):
                 raise DraftError("plugin.permission_denied")
+            if any(item not in plugin.runtime.uses for item in uses) or any(
+                item not in tuple(offer.interface for offer in plugin.runtime.provides)
+                for item in provides
+            ):
+                raise DraftError("plugin.permission_denied")
+            for access, interfaces in (
+                (CapabilityAccess.USE, uses),
+                (CapabilityAccess.PROVIDE, provides),
+            ):
+                db.executemany(
+                    "INSERT OR IGNORE INTO capability_grants VALUES (?,?,?,?,?)",
+                    ((*key, access, item.name, item.major) for item in interfaces),
+                )
             if settings_file is not None:
                 from draft.plugin_host.settings import read_values
 
@@ -248,12 +288,15 @@ def change_registration(
                 ),
             )
         elif action == "revoke":
+            db.execute("DELETE FROM capability_grants WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)
             db.execute(
                 "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
                 ("[]", "[]", *key),
             )
         elif action == "uninstall":
+            db.execute("DELETE FROM capability_grants WHERE wiki=? AND plugin=?", key)
+            db.execute("DELETE FROM capability_selections WHERE wiki=? AND caller=?", key)
             db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM maintenance WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)

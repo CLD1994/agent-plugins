@@ -13,7 +13,7 @@
 
 ---
 
-Status: needs-triage
+Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/runtime/interface.md
@@ -29,16 +29,71 @@ Blocked by:
 
 ## 文件
 
-- 新建 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/capabilities.py`：按公开能力与版本发现、转交和保留查询证据；修改 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/dispatch.py`：在同一次写入内归集核心事件与已核实的关系事件。
+- 新建 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/capabilities.py`：按公开能力与版本发现、转交和保留查询证据；修改现有 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/service.py`：在同一次写入内归集核心事件与已核实的关系事件。
 - 新建 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_relation_summary.py`、`plugins/draft/skills/draft/scripts/runtime/tests/fixtures/plugin_host/relations/` 与 `plugins/draft/skills/draft/scripts/runtime/tests/fixtures/plugin_host/summary/`：可独立构建的参考提供方和调用方。
 
 ## 接口与调用约定
 
-`discover_capability(ctx: InvocationContext, request: CapabilityRequest) -> CapabilityResolution` 不执行插件；`query_capability(ctx: InvocationContext, request: CapabilityRequest) -> CapabilityResult` 仅按获准的范围运行选定提供方。请求含能力名、接口主版本、查询范围；结果带可核查来源，并区分不存在、歧义、不可用、成功空结果、成功有结果。已有的 `InvocationContext` 记录是否在提供方执行中，阻止继续下一跳。
+当前独立切片提供以下内部实验接口，类型定义在 `plugin_host/contracts.py`：
+
+- `discover_capability(wiki: Path, caller: str, interface: CapabilityInterface, scope: str) -> CapabilityResolution`：只读发现，不执行插件。
+- `select_capability(wiki: Path, caller: str, interface: CapabilityInterface, scope: str, provider: str | None) -> None`：保存本机选择；`None` 清除选择。
+
+插件间转交尚未接入。后续请求须含能力名、接口主版本、查询范围；结果带可核查来源，
+并区分不存在、歧义、不可用、成功空结果、成功有结果。转交上下文须记录是否在提供方执行中，
+阻止继续下一跳；当前发现结果不能替代执行时的复核。
 
 ## 步骤与验收
 
 - [ ] 两个提供方能提供同一版本而未选定时返回歧义；已选提供方更换不改调用方代码。验证越权范围和被停用的提供方不能返回数据；提供方仍可读获准页头，但嵌套插件查询拒绝，不启动第三个插件。
+
+  当前独立实施范围是这一项的静态发现、选择及授权。基线为
+  `f28366f845eea7eda8349322457cb6806568d82f`，只在已登记隔离 Wiki 使用实验入口。
+  不改页头协议，也不改变本任务整体对 02、03 的依赖。
+
+  - `contracts.py` 增加能力名与正整数主版本、提供入口和发现状态；
+    `capability_declarations.py` 解析签名清单的可选 `uses`、`provides`。
+    清单声明不自动授权；重复、非法版本和不存在的入口拒绝安装。
+  - `registry.py` 在本机按 Wiki、完整插件身份记录 `use` / `provide` 授权。
+    `capabilities.py` 实现上述发现与选择接口；选择仅保存于本机，
+    不能扩大授权。撤销清空能力授权，卸载清空该插件的授权与它作调用方的选择。
+  - `cli.py` 增加 `capabilities`、`select-capability` 和 `grant --use/--provide`。
+    发现使用同一只读登记快照；核对调用方声明、启用和授权，以及双方对所请求页面范围
+    的读取权限。只列符合条件的提供方，不读取页面、不导入 Wasmtime、不创建调用回执或维护待办。
+  - 一个符合提供方可用；多个符合且没有选择时报告 `ambiguous`；没有兼容声明时为
+    `absent`；兼容提供方不可用或原选择失效时为 `unavailable`，不回退猜选另一方。
+    这些是发现结果，不是查询成功或查询空结果。选择必须给完整提供方身份，清除选择后重新发现。
+  - `test_plugin_capabilities.py` 用实际 CLI、签名 Wasm 包和隔离本机登记验收：
+    两个提供方、主版本隔离、替换选择、停用/撤权/卸载重装、另一 Wiki、签名篡改、
+    范围越权和静态入口不执行插件。单元测试覆盖清单编码的非法分区。
+
+  单层执行仍需接通双方上下文和结果依据：当前 `HostSession` 只携带一个插件身份，
+  `authorize` 只核对该插件，`publish` 只复核它的读取集合。若调用方仅能读 `pages/public`，
+  提供方能读 `pages`，直接复用现有调度会让提供方把私有页内容带回；反过来直接缩减提供方
+  权限又会改变目标规格中插件使用全部有效授权的规则。后续需让宿主核验返回数据的可见范围、
+  关联双方授权及提供方版本/选择、传播来源依据到发布复核，并在解析下一提供方前拒绝第二跳。
+  不能只用固定返回值证明上述规则已经成立；本切片不开放插件间执行入口。
+  可先评审按本次实际读取集合核验返回权限的方案：提供方保留自身授权，宿主在返回前确认
+  所有数据来源都处于调用方范围；读到范围外来源则拒绝返回。若提供方使用自己的设置或缓存，
+  仍需记录并核验其来源，不能用缓存文件所在位置推定内容可见。执行上下文还需携带提供方标记、
+  共同截止时间及可传给发布阶段的依据。这是待实现方案，不是已经冻结的结果协议。
+
 - [ ] 固定样本 A 已确认、B 质疑 A：核实有质疑、核实为空、没有关系能力、能力故障分别验。无关系能力时基础版可用；已启用却查不成不冒充无质疑。页头字节未变但权限、提供方或证据失效，不返回旧增强汇总作为最新。
 - [ ] 验证核心通知驱动关系插件、关系插件发布已核实的事件，汇总只接一次归集投递；收到一次事件后再用查询拿最新来源。限时未完成，保住正文并下次按现状补办。显式读取核实当前结果时不重写；必须刷新则写回确认后才返回，失败不返回正文。
 - [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_relation_summary.py -q`；把无提供方和有提供方的实现分别以公开入口在隔离 Wiki 验收，提交。
+
+## Comments
+
+- 2026-12-17，Cloud Codex / Linux x86_64 / Python 3.12.14 / Wasmtime 51.0.0：
+  按蓝度授权从上述基线实施第一项中不依赖页头的静态切片。新增真实 CLI 验收在
+  `tests/integration/test_plugin_capabilities.py`，纯声明解析在
+  `tests/unit/test_plugin_capabilities.py`；样本及实验命令说明见
+  [能力样本 README](../../../plugins/draft/skills/draft/scripts/runtime/tests/fixtures/plugin_host/capabilities/README.md)。
+  独立验证 57 项通过。整体关系查询、单层执行、第二跳拒绝、来源证据失效及汇总通知仍未验收，
+  原步骤保持未勾选。YAML 协议决定仍归任务 03 和页头计划，本次没有实现或启用格式切换。
+  核心单元测试 1,082 项及 2 个子测试通过；现有插件集成回归 120 项通过（计数器、清单、
+  生命周期、通知、维护、设置、多页边界、Linux 回收适配器）。
+  `test_plugin_distribution.py -m network` 1 项通过：从新构建的同一 wheel、冷 uv 缓存和
+  隔离本机状态验收原计数器真实 Wasm、设置以及新增能力发现/选择，核对实际导入来自
+  `site-packages`。`plugin_host` 与相关测试的 Ruff、格式和 Pyright 检查通过。
+  本轮未执行全仓发布门禁；Linux 上的独立发现验收不代表其他平台或任务 04 整体完成。

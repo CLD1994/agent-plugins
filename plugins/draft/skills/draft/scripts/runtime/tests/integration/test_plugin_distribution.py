@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.integration.capability_support import build_capability_package
 from tests.support.paths import RUNTIME_ROOT
 
 
@@ -291,6 +292,65 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
         plugin(candidate, "uninstall", configured_id)
         assert (candidate / "settings/counter.json").read_bytes() == before
         assert plugin(candidate, "receipt", configured_result["invocation_id"]) == configured_result
+    # 同一安装包验收独立能力发现；这些样本的 run 会 trap，不能用来声称查询成功。
+    capability_root = tmp_path / "capability-wiki"
+    command("init", str(capability_root))
+    client_package = build_capability_package(tmp_path / "capabilities", "client", uses=(1,))
+    client_id = plugin(
+        capability_root,
+        "install",
+        str(client_package),
+        "--publisher-key",
+        str(client_package / "publisher.pub"),
+    )["plugin_id"]
+    plugin(capability_root, "enable", client_id)
+    plugin(capability_root, "grant", client_id, "--read", "pages", "--use", "example.lookup@1")
+    provider_ids: list[str] = []
+    for name in ("first", "second"):
+        provider_package = build_capability_package(tmp_path / "capabilities", name, provides=(1,))
+        provider_id = plugin(
+            capability_root,
+            "install",
+            str(provider_package),
+            "--publisher-key",
+            str(provider_package / "publisher.pub"),
+        )["plugin_id"]
+        provider_ids.append(provider_id)
+        plugin(capability_root, "enable", provider_id)
+        plugin(
+            capability_root,
+            "grant",
+            provider_id,
+            "--read",
+            "pages",
+            "--provide",
+            "example.lookup@1",
+        )
+    ambiguous = plugin(
+        capability_root, "capabilities", client_id, "example.lookup@1", "--scope", "pages"
+    )
+    assert ambiguous["status"] == "ambiguous" and ambiguous["selected"] is None
+    assert [item["plugin_id"] for item in ambiguous["providers"]] == sorted(provider_ids)
+    plugin(
+        capability_root,
+        "select-capability",
+        client_id,
+        "example.lookup@1",
+        "--scope",
+        "pages",
+        "--provider",
+        provider_ids[1],
+    )
+    selected = plugin(
+        capability_root, "capabilities", client_id, "example.lookup@1", "--scope", "pages"
+    )
+    assert selected["status"] == "available"
+    assert selected["selected"]["plugin_id"] == provider_ids[1]
+    plugin(capability_root, "disable", provider_ids[1])
+    unavailable = plugin(
+        capability_root, "capabilities", client_id, "example.lookup@1", "--scope", "pages"
+    )
+    assert unavailable["status"] == "unavailable" and unavailable["selected"] is None
     # The loaded library is the installed wheel, not the checkout's editable package.
     imported = subprocess.run(
         [

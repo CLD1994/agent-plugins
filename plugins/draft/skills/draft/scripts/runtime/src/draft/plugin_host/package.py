@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from draft.confirmed_changes import ChangeKind
 from draft.errors import DraftError
+from draft.plugin_host.capability_declarations import parse_capability_declarations
 from draft.plugin_host.contracts import ABI, MAX_MODULE, Capability, RuntimeDeclaration
 from draft.plugin_host.manifest import PluginManifest
 from draft.plugin_host.settings import parse_declarations
@@ -24,7 +25,7 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     if not isinstance(raw, dict):
         raise DraftError("plugin.package_invalid")
     data = cast(dict[str, object], raw)
-    if set(data) - {"wiki_settings"} != {
+    if set(data) - {"wiki_settings", "uses", "provides"} != {
         "abi",
         "required_capabilities",
         "subscriptions",
@@ -66,8 +67,17 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     for entry in manifest.commands:
         if any(arg.type != "string" for arg in entry.arguments):
             raise DraftError("plugin.argument_type_unsupported")
+    uses, provides = parse_capability_declarations(
+        data.get("uses", []), data.get("provides", []), manifest
+    )
     return RuntimeDeclaration(
-        required, tuple(cast(list[str], subscriptions)), command, arguments, settings
+        required,
+        tuple(cast(list[str], subscriptions)),
+        command,
+        arguments,
+        settings,
+        uses,
+        provides,
     )
 
 
