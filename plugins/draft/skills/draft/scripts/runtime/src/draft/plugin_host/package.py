@@ -14,6 +14,7 @@ from draft.confirmed_changes import ChangeKind
 from draft.errors import DraftError
 from draft.plugin_host.contracts import ABI, MAX_MODULE, Capability, RuntimeDeclaration
 from draft.plugin_host.manifest import PluginManifest
+from draft.plugin_host.settings import parse_declarations
 
 
 def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
@@ -23,7 +24,12 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     if not isinstance(raw, dict):
         raise DraftError("plugin.package_invalid")
     data = cast(dict[str, object], raw)
-    if set(data) != {"abi", "required_capabilities", "subscriptions", "notification"}:
+    if set(data) - {"wiki_settings"} != {
+        "abi",
+        "required_capabilities",
+        "subscriptions",
+        "notification",
+    }:
         raise DraftError("plugin.package_invalid")
     if data["abi"] != ABI:
         raise DraftError("plugin.interface_incompatible")
@@ -35,6 +41,9 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         required = tuple(Capability(item) for item in cast(list[str], capabilities))
     except (ValueError, TypeError) as error:
         raise DraftError("plugin.capability_unsupported") from error
+    settings = parse_declarations(data.get("wiki_settings", {}))
+    if bool(settings) != (Capability.SETTINGS in required):
+        raise DraftError("plugin.settings_declaration_invalid")
     if any(item not in tuple(ChangeKind) for item in cast(list[object], subscriptions)):
         raise DraftError("plugin.notice_unsupported")
     notification = data["notification"]
@@ -57,7 +66,9 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     for entry in manifest.commands:
         if any(arg.type != "string" for arg in entry.arguments):
             raise DraftError("plugin.argument_type_unsupported")
-    return RuntimeDeclaration(required, tuple(cast(list[str], subscriptions)), command, arguments)
+    return RuntimeDeclaration(
+        required, tuple(cast(list[str], subscriptions)), command, arguments, settings
+    )
 
 
 def parse_arguments(value: object) -> dict[str, str]:

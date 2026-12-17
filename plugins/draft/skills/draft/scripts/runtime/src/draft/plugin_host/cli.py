@@ -46,6 +46,7 @@ def add_commands(
         if name == "grant":
             parser.add_argument("--read", action="append", default=[])
             parser.add_argument("--publish", action="append", default=[])
+            parser.add_argument("--settings", help="授权读取该插件的 Wiki 内相对 JSON 设置文件")
         if name == "invoke":
             parser.add_argument("entry")
             parser.add_argument("--arguments", required=True)
@@ -93,6 +94,7 @@ def run(
         action,
         tuple(getattr(args, "read", ())),
         tuple(getattr(args, "publish", ())),
+        settings_file=getattr(args, "settings", None),
     )
     return {"result_type": "plugin_registration", "action": action, "plugin_id": args.plugin_id}, 0
 

@@ -96,6 +96,12 @@ def _run_module(host: HostSession) -> None:
                 ).encode("utf-8")
                 return write(caller, ptr, capacity, body)
 
+            def setting(
+                caller: wasmtime.Caller, ptr: int, size: int, dest: int, capacity: int
+            ) -> int:
+                body = host.read_setting(text(caller, ptr, size))
+                return write(caller, dest, capacity, body)
+
             def pages(
                 caller: wasmtime.Caller, ptr: int, size: int, exclude: int, length: int
             ) -> int:
@@ -142,6 +148,7 @@ def _run_module(host: HostSession) -> None:
 
             for name, arity, action in (
                 ("argument", 4, argument),
+                ("setting", 4, setting),
                 ("context", 2, context),
                 ("pages", 4, pages),
                 ("page_count", 1, page_count),
