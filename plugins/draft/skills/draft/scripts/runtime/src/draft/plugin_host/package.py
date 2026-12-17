@@ -10,6 +10,7 @@ from typing import cast
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from draft.confirmed_changes import ChangeKind
 from draft.errors import DraftError
 from draft.plugin_host.contracts import ABI, MAX_MODULE, Capability, RuntimeDeclaration
 from draft.plugin_host.manifest import PluginManifest
@@ -34,9 +35,7 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         required = tuple(Capability(item) for item in cast(list[str], capabilities))
     except (ValueError, TypeError) as error:
         raise DraftError("plugin.capability_unsupported") from error
-    if any(
-        item not in ("page.created", "page.updated") for item in cast(list[object], subscriptions)
-    ):
+    if any(item not in tuple(ChangeKind) for item in cast(list[object], subscriptions)):
         raise DraftError("plugin.notice_unsupported")
     notification = data["notification"]
     command: str | None = None

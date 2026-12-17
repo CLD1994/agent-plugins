@@ -179,6 +179,8 @@ class OperationPlan:
     metadata: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     effects: tuple[PlanEffect, ...] = ()
     remaining_errors: tuple[CheckIssue, ...] = ()
+    # 领域操作附带的页面身份迁移，例如回收最后一个子页时枢纽变为叶页。
+    additional_page_moves: tuple[tuple[Path, Path], ...] = ()
 
 
 @dataclass(frozen=True)

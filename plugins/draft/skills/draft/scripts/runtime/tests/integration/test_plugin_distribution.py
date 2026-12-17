@@ -132,6 +132,13 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
     assert (wiki / "pages/count.md").read_text().endswith("2\n")
     command("create", "pages/c.md", "--title", "C", "--status", "pending", "--root", str(wiki))
     assert (wiki / "pages/count.md").read_text().endswith("3\n")
+    moved = command("move", "pages/c.md", "pages/d.md", "--root", str(wiki))
+    assert len(moved["plugin_runs"]) == 1
+    removed = command("trash", "pages/d.md", "--root", str(wiki))
+    assert (wiki / "pages/count.md").read_text().endswith("2\n")
+    restored = command("restore", removed["operation_id"], "--root", str(wiki))
+    assert len(restored["plugin_runs"]) == 1
+    assert (wiki / "pages/count.md").read_text().endswith("3\n")
     # An existing independently owned destination remains byte-for-byte unchanged.
     command("plugin", "disable", plugin_id, "--root", str(wiki), "--experimental")
     command(
