@@ -39,3 +39,11 @@ Wasm 指令/内存/运行时间须设上限。宿主函数也需要自己的超�
 ## CLI 轻量约束
 
 运行时选型还须通过[命令启动与插件快路径验收](plugin-cli-performance.md)。核心不应为不运行的插件支付启动成本，也不通过降低隔离来换启动速度。
+
+## 运行时替换究竟改哪一层
+
+不要把 Draft 领域能力、插件二进制约定与宿主使用引擎的方式混叫“接口”。例如「插件可读获准页面、提交自己有权写的汇总」是 Draft 的能力，与引擎无关；模块导出 `on_event`、导入获准的 Draft 宿主函数及输入输出编码，是 Core Wasm 包的约定；Python 如何配置 Store、挂接宿主函数、设置预算、捕获异常，是运行时适配层。
+
+Wasmtime、Wasmi 和 WAMR 是 WebAssembly 的独立实现，不是版本序列。Wasmtime 与 WAMR 都曾列在 [Bytecode Alliance 创立贡献](https://bytecodealliance.org/press/formation)中，WAMR [后来独立发展](https://bytecodealliance.org/articles/wamr-announcement)；[Wasmi 早期由 Parity 维护](https://github.com/wasmi-labs/wasmi/blob/main/NEWS.md)，虽参考 [Wasmtime 的 API 形状](https://github.com/wasmi-labs/wasmi)，并非同一引擎。用同一份共同支持的 Core Wasm 与同一宿主约定，可以保持插件包和业务能力，分别更换宿主适配。各引擎的原生预编译缓存、SDK、资源和故障语义不可假定可互换。
+
+Lua 衍生的 [Luau](https://luau.org/compatibility/) 或 JavaScript 引擎 [QuickJS-NG](https://quickjs-ng.github.io/quickjs/) 如果接为原生脚本宿主，仍可复用相同业务协议和授权判断，但需要新的脚本入口/注册和数据绑定，现成 `.wasm` 插件不能直接装进它们。反过来，若某种语言使用工具链产出符合约定的 `.wasm`，在该用法中仍是 Wasm 插件，不需新增对应语言 VM。
