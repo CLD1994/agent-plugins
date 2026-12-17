@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：首版具体开放哪些通知。** 同一次写入的投递方式已确定。接下来列出插件可以订阅的变更类型，并区分核心写入通知与查询提供的维护机会。
+**下一项讨论：页面关系的归属。** 蓝度提出将「依赖」「质疑」等正式关系交给插件。先明确现有关系数据、移页和汇总怎样接续，再回来定首版通知清单；页面新增与更新是否分别通知尚未决定。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -220,3 +220,11 @@
 ## 20:34 决定：普通插件内嵌，只隔离阻塞动作
 
 蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](../proposals/plugin-host-interface/design.md#端到端验收场景)覆盖命令、授权、保存、发布、补办、异常与回执。尚未实施。
+
+## 正式页面关系交给插件
+
+蓝度提出让「依赖」「质疑」「取代」等正式关系作为插件能力。普通 Markdown 链接仍由 Draft 处理；页面的父子结构与导航也不属于这类正式关系。本轮只确认讨论方向，没有变更现行规格。
+
+现行 [状态与关系](../spec/draft/status-and-relations.md) 在页面头部保存 `relations`，由 Draft 维护关系类型、目标和成对关系。[查询和检查](../spec/draft/query-check-and-output.md)依赖这些事实，[结论汇总](../proposals/reactive-conclusions/specs/conclusions-refresh.md)也把关系作为输入。迁出前要明确现有数据如何保留、移页以后引用如何继续指向原页、未启用插件时核心检查如何处理，以及汇总插件怎样取得关系。首版公共接口不能把目前由核心产生的「页面关系变更」直接写成未来已确定的通知。
+
+待讨论：继续把关系写在 Markdown 页面头部，还是由关系插件另存记录。前者便于随 Wiki 读、编辑和版本化，但需要通用的插件字段和页面引用规则；后者便于独立演进，但需要能跨移页辨认同一页面，并为现有数据设计迁移。兼容策略和归属尚未定案。
