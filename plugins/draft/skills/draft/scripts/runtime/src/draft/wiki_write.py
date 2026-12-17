@@ -1,4 +1,4 @@
-"""Create and compare-and-swap plain Markdown pages on Linux."""
+"""Create and guard updates to individual plain Markdown pages."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import stat
+import sys
 import uuid
 from contextlib import suppress
 from pathlib import Path
@@ -98,6 +99,10 @@ def _write(
     root = root.absolute()
     page = root / relative
     try:
+        if sys.platform == "win32":
+            from draft.wiki_write_windows import write_windows_page
+
+            return write_windows_page(root, page, data, expected_sha256, append=append)
         # Validate the parent before creating coordination metadata.
         with open_wiki_directory(page.parent):
             pass
