@@ -1391,6 +1391,7 @@ def check_draft(
     include_operation_state: bool = True,
     marker_state: MarkerState | None = None,
     maintain_index: bool = False,
+    page_edits: Mapping[Path, str] | None = None,
 ) -> CheckReport:
     from draft.graph import read_marker
 
@@ -1437,7 +1438,7 @@ def check_draft(
             )
         )
 
-    result = load_graph_tolerant(resolved, marker_state=state)
+    result = load_graph_tolerant(resolved, marker_state=state, page_edits=page_edits)
 
     ordered: list[CheckIssue] = []
     ordered.extend(sorted(layout, key=_sort_key))
@@ -1473,7 +1474,7 @@ def check_draft(
         )
     # 机会式维护：check/adopt 预检查入口触发；init 与内部验证检查保持只读（spec §14）。
     # marker 无效时 root_state 未知，不做维护。
-    if maintain_index and state is not None:
+    if maintain_index and state is not None and page_edits is None:
         ordered.extend(
             sorted(
                 check_link_index_maintenance(resolved, result.graph, state.root_state),

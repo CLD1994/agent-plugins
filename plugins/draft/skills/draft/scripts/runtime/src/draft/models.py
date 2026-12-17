@@ -177,6 +177,7 @@ class OperationPlan:
     remove_empty_directories: tuple[Path, ...] = ()
     metadata: dict[str, str] = field(default_factory=lambda: dict[str, str]())
     effects: tuple[PlanEffect, ...] = ()
+    remaining_errors: tuple[CheckIssue, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,7 @@ class OperationResult:
     phase: OperationPhase
     changed_paths: tuple[Path, ...]
     warnings: tuple[ResultWarning, ...] = ()
+    remaining_errors: tuple[CheckIssue, ...] = ()
 
 
 @dataclass(frozen=True)

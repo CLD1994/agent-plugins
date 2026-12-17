@@ -340,7 +340,9 @@ def _discover(
     return managed, issues
 
 
-def _load(root: Path, conclusions_state: ConclusionsState | None) -> LoadResult:
+def _load(
+    root: Path, conclusions_state: ConclusionsState | None, *, page_edits: Mapping[Path, str]
+) -> LoadResult:
     issues: list[CheckIssue] = []
     managed_paths, discover_issues = _discover(root, conclusions_state)
     issues.extend(discover_issues)
@@ -351,7 +353,11 @@ def _load(root: Path, conclusions_state: ConclusionsState | None) -> LoadResult:
         try:
             # 解析与重写基于原始解码文本保留 \r\n：编码回 UTF-8 即磁盘原始字节，
             # 机械命令只修改协议要求的跨度，未修改区域的字节表示保持不变。
-            text = (root / relative).read_bytes().decode("utf-8")
+            text = (
+                page_edits[relative]
+                if relative in page_edits
+                else ((root / relative).read_bytes().decode("utf-8"))
+            )
             pages[relative] = parse_page(relative, text)
         except (UnicodeDecodeError, OSError) as exc:
             issues.append(
@@ -541,7 +547,12 @@ def load_graph(root: Path, *, marker_state: MarkerState | None = None) -> DraftG
     return result.graph
 
 
-def load_graph_tolerant(root: Path, *, marker_state: MarkerState | None = None) -> LoadResult:
+def load_graph_tolerant(
+    root: Path,
+    *,
+    marker_state: MarkerState | None = None,
+    page_edits: Mapping[Path, str] | None = None,
+) -> LoadResult:
     """容错加载：candidate 与 registered 共享同一页面/关系/链接/路径协议。
 
     marker 是根身份的唯一权威：``load_graph_tolerant`` 读取并校验 marker，不按外部
@@ -566,7 +577,7 @@ def load_graph_tolerant(root: Path, *, marker_state: MarkerState | None = None) 
                 )
             )
     conclusions_state = state.conclusions_state if state is not None else None
-    result = _load(resolved, conclusions_state)
+    result = _load(resolved, conclusions_state, page_edits=page_edits or {})
     return LoadResult(
         graph=result.graph,
         issues=[*marker_issues, *result.issues],

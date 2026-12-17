@@ -564,18 +564,32 @@ def plan_remove_relation(
     from draft.operation_facts import load_operation_facts
     from draft.paths import resolve_draft_root
     from draft.query import PAGE_NOT_FOUND
+    from draft.relation_repair import validate_relation_repair
 
     resolved = resolve_draft_root(root)
-    facts = load_operation_facts(resolved)
+    facts = load_operation_facts(resolved, relation_repair=True)
     graph = facts.graph
     blocking = set(facts.blocking_paths)
     if source not in graph.pages or source in blocking:
         raise DraftError(PAGE_NOT_FOUND, source)
-    if target not in graph.pages or target in blocking:
+    if target in blocking or (target not in graph.pages and not facts.repair_errors):
         raise DraftError(PAGE_NOT_FOUND, target)
 
-    if code is EditableRelationCode.DEPENDS_ON:
-        return _single_relation_remove(
+    if target not in graph.pages:
+        # A dangling forward relation has no target page on which to repair a mirror or status.
+        if restored_status is not None:
+            raise DraftError(PAGE_NOT_FOUND, target)
+        plan = _single_relation_remove(
+            resolved,
+            graph,
+            source,
+            RelationCode(code.value),
+            target,
+            marker=facts.marker,
+            observations=facts.observations,
+        )
+    elif code is EditableRelationCode.DEPENDS_ON:
+        plan = _single_relation_remove(
             resolved,
             graph,
             source,
@@ -584,8 +598,8 @@ def plan_remove_relation(
             marker=facts.marker,
             observations=facts.observations,
         )
-    if code is EditableRelationCode.CHALLENGES:
-        return _pair_relation_remove(
+    elif code is EditableRelationCode.CHALLENGES:
+        plan = _pair_relation_remove(
             resolved,
             graph,
             source,
@@ -595,8 +609,8 @@ def plan_remove_relation(
             marker=facts.marker,
             observations=facts.observations,
         )
-    if code is EditableRelationCode.SUPERSEDES:
-        return _supersedes_remove(
+    elif code is EditableRelationCode.SUPERSEDES:
+        plan = _supersedes_remove(
             resolved,
             graph,
             source,
@@ -605,7 +619,11 @@ def plan_remove_relation(
             marker=facts.marker,
             observations=facts.observations,
         )
-    raise DraftError("relation.unsupported", source)
+    else:
+        raise DraftError("relation.unsupported", source)
+    if facts.repair_errors:
+        return validate_relation_repair(plan, facts)
+    return plan
 
 
 def _single_relation_remove(
@@ -821,4 +839,7 @@ def remove_relation(
 
     resolved = resolve_draft_root(root)
     plan = plan_remove_relation(resolved, source, code, target, restored_status=restored_status)
-    return _execute_or_empty(plan, OperationKind.RELATION_REMOVE)
+    from dataclasses import replace
+
+    result = _execute_or_empty(plan, OperationKind.RELATION_REMOVE)
+    return replace(result, remaining_errors=plan.remaining_errors)

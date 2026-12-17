@@ -895,9 +895,14 @@ def _dry_run_write(
         from draft.diagnostic_codes import CheckCode
 
         raise DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value, resolved)
-    facts = load_operation_facts(resolved)
+    facts = load_operation_facts(
+        resolved, relation_repair=operation is DryRunOperation.RELATION_REMOVE
+    )
     plan = build(facts)
     payload, human = _plan_effects_payload(operation, plan.effects, args)
+    if plan.remaining_errors:
+        payload["remaining_errors"] = [issue_payload(issue) for issue in plan.remaining_errors]
+        human += f"；仍有 {len(plan.remaining_errors)} 项旧错误"
     return payload, human, 0
 
 
@@ -1081,7 +1086,13 @@ def _dispatch(
         }
         if result.warnings:
             payload["warnings"] = result_warnings_payload(result.warnings)
-        return payload, f"已{sub} {code.value} {source} → {target}", 0
+        human = f"已{sub} {code.value} {source} → {target}"
+        if result.remaining_errors:
+            payload["remaining_errors"] = [
+                issue_payload(issue) for issue in result.remaining_errors
+            ]
+            human += f"；仍有 {len(result.remaining_errors)} 项旧错误"
+        return payload, human, 0
     if command == "status":
         from draft.page_metadata import plan_set_status, set_status
         from draft.vocabulary import StatusCode

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from draft.errors import DraftError
 from draft.graph import DraftGraph, MarkerSnapshot, load_graph, read_marker_snapshot
-from draft.models import RootState
+from draft.models import CheckIssue, RootState
 from draft.observations import ObservationManifest, graph_observations
 from draft.paths import resolve_draft_root
 from draft.query import load_tolerant_view
@@ -25,13 +25,19 @@ class OperationFacts:
     marker: MarkerSnapshot
     blocking_paths: tuple[Path, ...]
     observations: ObservationManifest
+    repair_errors: tuple[CheckIssue, ...] = ()
 
     @property
     def root_state(self) -> RootState:
         return self.marker.state.root_state
 
 
-def load_operation_facts(root: Path, *, allow_hub_empty: Path | None = None) -> OperationFacts:
+def load_operation_facts(
+    root: Path,
+    *,
+    allow_hub_empty: Path | None = None,
+    relation_repair: bool = False,
+) -> OperationFacts:
     """一次读取 marker snapshot 并按根状态选择健康门禁；返回图、快照、阻碍与读集观察。
 
     marker snapshot 是本计划唯一的根事实：root_state、原始 bytes 与观察摘要全部来自
@@ -42,8 +48,9 @@ def load_operation_facts(root: Path, *, allow_hub_empty: Path | None = None) -> 
     的 HUB_EMPTY（折叠正是修复它）。candidate：全受管页可判定加载，具体页阻碍由业务
     模块按闭包拒绝。
     """
-    from draft.checker import check_draft
+    from draft.checker import check_draft, check_graph
     from draft.diagnostic_codes import CheckCode
+    from draft.graph import load_graph_tolerant
 
     resolved = resolve_draft_root(root)
     marker = read_marker_snapshot(resolved)
@@ -58,6 +65,22 @@ def load_operation_facts(root: Path, *, allow_hub_empty: Path | None = None) -> 
                 and issue.path == allow_hub_empty
             )
         ]
+        if errors and relation_repair:
+            snapshot = load_graph_tolerant(resolved, marker_state=marker.state)
+            # Page/graph diagnostics are the only eligible legacy errors. Do not
+            # admit broken layout, parsing, recovery or private authority state.
+            eligible = {
+                *check_graph(snapshot.graph).errors,
+                *(issue for issue in snapshot.issues if issue.code == CheckCode.LINK_MISSING.value),
+            }
+            if all(issue in eligible for issue in errors):
+                return OperationFacts(
+                    graph=snapshot.graph,
+                    marker=marker,
+                    blocking_paths=(),
+                    observations=graph_observations(snapshot.graph, marker=marker),
+                    repair_errors=tuple(errors),
+                )
         if errors:
             first = errors[0]
             raise DraftError(

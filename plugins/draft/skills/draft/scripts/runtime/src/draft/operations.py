@@ -4288,7 +4288,15 @@ def _validate_and_complete(
     if journal.root_state is RootState.REGISTERED:
         # registered 根的应用后完整检查是事务提交前的二次确认。
         try:
-            _check(root)
+            from draft.relation_repair import RELATION_REPAIR_RESULT, check_repair_result
+
+            if (
+                journal.kind is OperationKind.RELATION_REMOVE
+                and RELATION_REPAIR_RESULT in journal.metadata
+            ):
+                check_repair_result(root, journal.metadata[RELATION_REPAIR_RESULT])
+            else:
+                _check(root)
         except DraftError as error:
             if error.code == "operation.validation_failed":
                 _rollback(
