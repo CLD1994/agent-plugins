@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：页面关系的归属。** 蓝度提出将「依赖」「质疑」等正式关系交给插件。先明确现有关系数据、移页和汇总怎样接续，再回来定首版通知清单；页面新增与更新是否分别通知尚未决定。
+**下一项讨论：页头的关系如何引用其他页面。** 已确定正式关系由插件负责、数据留在 Markdown 页头。接下来决定移页时如何保住引用，也要考虑插件停用时的表现。首版通知中，页面新增与页面更新已经确定分开。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -227,4 +227,10 @@
 
 现行 [状态与关系](../spec/draft/status-and-relations.md) 在页面头部保存 `relations`，由 Draft 维护关系类型、目标和成对关系。[查询和检查](../spec/draft/query-check-and-output.md)依赖这些事实，[结论汇总](../proposals/reactive-conclusions/specs/conclusions-refresh.md)也把关系作为输入。迁出前要明确现有数据如何保留、移页以后引用如何继续指向原页、未启用插件时核心检查如何处理，以及汇总插件怎样取得关系。首版公共接口不能把目前由核心产生的「页面关系变更」直接写成未来已确定的通知。
 
-待讨论：继续把关系写在 Markdown 页面头部，还是由关系插件另存记录。前者便于随 Wiki 读、编辑和版本化，但需要通用的插件字段和页面引用规则；后者便于独立演进，但需要能跨移页辨认同一页面，并为现有数据设计迁移。兼容策略和归属尚未定案。
+### 正式关系保存在 Markdown 页头
+
+2026 年 12 月 18 日，蓝度确认关系数据继续写在页面的 Markdown 页头，随页面阅读并在 Git 中查看变化。关系插件解释「依赖」「质疑」等关系类型并负责相应规则。下一步确定页头如何引用另一篇页面，以及移动时如何维护引用；兼容策略仍待讨论。现行规格不变。
+
+### 页面新增和页面更新分别通知
+
+蓝度确认页面新增、页面更新是两种可分别订阅的通知。两者都只在相应核心操作确认成功后发出；同一次写入命中多种订阅时，同一插件仍只运行一次。其他通知的类型、具体触发条件和名称另行讨论。
