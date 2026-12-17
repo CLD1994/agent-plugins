@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -44,6 +45,9 @@ CREATE TABLE IF NOT EXISTS effects (
 CREATE TABLE IF NOT EXISTS ownership (
  wiki TEXT NOT NULL, target TEXT NOT NULL, plugin TEXT NOT NULL, operation TEXT NOT NULL,
  PRIMARY KEY (wiki, target));
+CREATE TABLE IF NOT EXISTS maintenance (
+ wiki TEXT NOT NULL, plugin TEXT NOT NULL, generation TEXT NOT NULL,
+ PRIMARY KEY (wiki, plugin));
 """
 
 
@@ -220,6 +224,7 @@ def change_registration(
             )
         elif action == "uninstall":
             db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
+            db.execute("DELETE FROM maintenance WHERE wiki=? AND plugin=?", key)
         else:
             raise DraftError("plugin.request_invalid")
 
@@ -249,13 +254,72 @@ def begin_call(wiki: Path, request: InvocationRequest, digest: str) -> bool:
     return True
 
 
-def finish_call(wiki: Path, outcome: InvocationOutcome) -> None:
+def finish_call(
+    wiki: Path, outcome: InvocationOutcome, *, maintenance_generation: str | None = None
+) -> None:
     with database(write=True) as db:
         assert db is not None
         db.execute(
             "UPDATE calls SET result=? WHERE wiki=? AND invocation=?",
             (json.dumps(asdict(outcome)), wiki_identity(wiki), outcome.invocation_id),
         )
+        if maintenance_generation is not None and outcome.status is RunStatus.COMPLETED:
+            db.execute(
+                "DELETE FROM maintenance WHERE wiki=? AND plugin=? AND generation=?",
+                (wiki_identity(wiki), outcome.plugin_id, maintenance_generation),
+            )
+
+
+def queue_maintenance(wiki: Path, plugin_id: str) -> str:
+    """只保存补办代次；旧调用的完成不能消费后来产生的工作。"""
+    generation = uuid.uuid4().hex
+    with database(write=True) as db:
+        assert db is not None
+        # 卸载与登记同处一个事务边界，不能为已卸载插件补回待办。
+        select_plugin(wiki, plugin_id, db=db)
+        db.execute(
+            "INSERT INTO maintenance VALUES (?,?,?) ON CONFLICT(wiki,plugin) "
+            "DO UPDATE SET generation=excluded.generation",
+            (wiki_identity(wiki), plugin_id, generation),
+        )
+    return generation
+
+
+def pending_maintenance(wiki: Path) -> dict[str, str]:
+    with database() as db:
+        if (
+            db is None
+            or db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='maintenance'"
+            ).fetchone()
+            is None
+        ):
+            # 较早的实验登记没有维护表，也没有可重放的通知队列。
+            return {}
+        return {
+            str(row["plugin"]): str(row["generation"])
+            for row in db.execute(
+                "SELECT plugin, generation FROM maintenance WHERE wiki=?", (wiki_identity(wiki),)
+            )
+        }
+
+
+def require_confirmed_effects(wiki: Path, plugin_id: str) -> None:
+    """维护不是恢复；单项效果未知时保留证据，不自动重新执行插件。"""
+    with database() as db:
+        if db is None:
+            return
+        unresolved = tuple(
+            str(row["invocation"])
+            for row in db.execute(
+                "SELECT DISTINCT c.invocation FROM calls c JOIN effects e "
+                "ON c.wiki=e.wiki AND c.invocation=e.invocation "
+                "WHERE c.wiki=? AND c.plugin=? AND e.status=?",
+                (wiki_identity(wiki), plugin_id, EffectStatus.UNCONFIRMED),
+            )
+        )
+        if unresolved:
+            raise DraftError("plugin.recovery_required", details=unresolved)
 
 
 def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:

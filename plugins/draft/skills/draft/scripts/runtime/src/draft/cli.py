@@ -1671,10 +1671,11 @@ def main(
                 write_outcome=page_write_outcome(),
             )
             return _EXIT_RUNTIME
-    if root is not None and changes:
+    maintenance = code == 0 and not _is_dry_run(args) and (command == "query" or bool(changes))
+    if root is not None and (changes or maintenance):
         from draft.plugin_host.cli import after_changes
 
-        runs = after_changes(root, tuple(changes))
+        runs = after_changes(root, tuple(changes), maintenance=maintenance)
         if runs:
             payload["plugin_runs"] = runs
             human += "\n插件结果：" + json.dumps(runs, ensure_ascii=False)

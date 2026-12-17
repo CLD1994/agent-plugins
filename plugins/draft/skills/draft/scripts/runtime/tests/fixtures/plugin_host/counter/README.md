@@ -79,10 +79,25 @@ uv run --locked draft plugin invoke ID refresh \
 日志或清理未完成时不通知；Wasm 取得上下文前还会重新核对权限。派生输出不会递归
 触发自身。已有恢复冲突规则继续生效：若插件首次发布新页改变了父导航，不能据插件
 成功绕过恢复核验。计数器往返样本先生成目标页，之后的通知只更新该页。
+具体而言，若回收时首次创建同父级的派生页，会改变父导航，恢复必须报告
+`trash.restore_conflict`；先生成派生页，回收和恢复两端只更新该页，才是样本已经验证的
+成功往返顺序。该顺序仅适用于此计数器的隔离样本。
 
 `notices.wat` 是同一实验 ABI 的独立记录器，将收到的上下文写成派生页，供六类通知
 测试回读核对。可通过 `build.py OUTPUT --wat FILE --manifest FILE` 构建不同清单的样本。
-它不读取 Draft 内部模块。查询维护补办、普通设置同步及其他平台验收仍在计划内。
+它不读取 Draft 内部模块。普通设置同步及其他平台验收仍在计划内。
+
+忙碌、失败或超时会保留本机待办。成功的 `query page/links/backlinks/relations/status/recoverable`
+及已确认业务写入可提供维护机会；内置 `generate-conclusions` 确认写入也可提供机会，
+不另造页面通知。维护在核心命令成功后进行，核心查询结果与插件结果分别报告。
+宿主只记录每个 Wiki / 插件的待办代次，补办使用新的调用标识和空通知，从当前页面重新
+计算。旧运行完成不会清掉后来触发的代次；同次入口已尝试的插件不会再补办一次。
+Check、预演、失败、无变化、发现、帮助、回执查询、recover 和外部变更 notify 不启动插件维护。
+
+单项效果未确认时，维护报告 `plugin.recovery_required` 并保留证据。已确认发布与当前候选
+内容相同，且归属、完成日志、回执和当前来源都可核验时，报告 `unchanged`，引用原操作标识
+而不重写页面。调用总回执丢失不抹掉单项效果的确认；补办也不补写或改写旧调用回执。
+普通设置的编码和可重建缓存的登记接口仍待设计，卸载不会猜测并删除磁盘文件。
 
 ## 可重复验证
 
@@ -90,9 +105,10 @@ uv run --locked draft plugin invoke ID refresh \
 uv run --locked pytest tests/integration/test_plugin_counter.py -q
 uv run --locked pytest tests/integration/test_plugin_manifest.py -q
 uv run --locked pytest tests/integration/test_plugin_notices.py tests/integration/test_plugin_lifecycle.py -q
+uv run --locked pytest tests/integration/test_plugin_maintenance.py -q
 uv run --locked pytest tests/integration/test_plugin_distribution.py -q -m network
 ```
 
 最后一条从实际 wheel 和冷 uv 缓存安装，工作目录没有源码树。它同时验证未授权拒绝、
-主动发布、保存/移动/回收/恢复后的通知以及用户同名文件保留。固定 WAT、清单和构建脚本随测试维护，
+主动发布、保存/移动/回收/恢复后的通知、查询补办以及用户同名文件保留。固定 WAT、清单和构建脚本随测试维护，
 不进入 Draft wheel。

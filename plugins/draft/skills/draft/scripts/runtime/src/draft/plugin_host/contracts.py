@@ -30,6 +30,7 @@ class RunStatus(StrEnum):
 
 class EffectStatus(StrEnum):
     PUBLISHED = "published"
+    UNCHANGED = "unchanged"
     REJECTED = "rejected"
     UNCONFIRMED = "unconfirmed"
 
