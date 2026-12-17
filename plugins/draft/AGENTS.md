@@ -71,3 +71,13 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 
 - [git](https://github.com/git/git) : 类似功能需要参考实现时，先在本机查找 Git 源码树。找不到源码时，不要自行克隆而是向用户申请提供源码。不得以未经核验的记忆替代源码结论。
 
+
+## 插件宿主实验验收
+
+`draft plugin` 的管理和执行子命令通过 `--experimental` 选择实验接口，目前只在已登记的隔离 Wiki 验收；普通 Markdown 和候选根的
+公开支持范围由插件宿主计划继续维护。测试必须把 `XDG_STATE_HOME` 指向独立目录，
+隔离机器本地安装、授权和回执。参考插件位于运行时测试树的
+`tests/fixtures/plugin_host/counter/`，不随运行包交付。
+
+核心写入只发布通用的已确认变更，不导入或辨认具体插件。新增通知接线时，应验证
+锁已释放、无变化或未确认写入不通知，以及插件失败不改写核心写入的结果。

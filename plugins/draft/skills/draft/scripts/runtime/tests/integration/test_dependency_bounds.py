@@ -43,7 +43,9 @@ CONSTRAINTS_BUILD = CONSTRAINTS_ROOT / "minimum-build.txt"
 VERSION_PROBE = (
     "from importlib.metadata import version\n"
     "print(f\"markdown-it-py={version('markdown-it-py')}\")\n"
-    "print(f\"Send2Trash={version('Send2Trash')}\")"
+    "print(f\"Send2Trash={version('Send2Trash')}\")\n"
+    "print(f\"cryptography={version('cryptography')}\")\n"
+    "print(f\"wasmtime={version('wasmtime')}\")"
 )
 
 # Generous timeout: resolution + build + install + full domain suite.
@@ -143,6 +145,8 @@ def test_lowest_bound_probe_and_domain_suite_share_cache(
     pairs = _parse_probe(probe.stdout)
     assert pairs.get("markdown-it-py") == "4.2.0", pairs
     assert pairs.get("Send2Trash") == "2.1.0", pairs
+    assert pairs.get("cryptography") == "46.0.7", pairs
+    assert pairs.get("wasmtime") == "51.0.0", pairs
 
     # Domain suite in the SAME cache: the constrained wheels the probe verified
     # are the ones the suite installs. The fresh-cache local build plus
@@ -187,6 +191,8 @@ def test_highest_available_probe_and_domain_suite_share_cache(
     pairs = _parse_probe(probe.stdout)
     assert _major_minor(pairs["markdown-it-py"]) == (4, 2), pairs
     assert _major_minor(pairs["Send2Trash"]) == (2, 1), pairs
+    assert _major_minor(pairs["cryptography"])[0] == 46, pairs
+    assert _major_minor(pairs["wasmtime"])[0] == 51, pairs
 
     # Domain suite in the SAME cache at the highest-available resolution.
     suite = _run_uvx(

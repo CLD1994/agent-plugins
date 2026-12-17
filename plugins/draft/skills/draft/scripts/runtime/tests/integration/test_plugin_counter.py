@@ -1,149 +1,686 @@
+"""通过真实 CLI 验证已安装插件，不以静态清单代替执行。"""
+
 from __future__ import annotations
 
 import json
 import os
 import subprocess
 import sys
-from copy import deepcopy
+import uuid
 from pathlib import Path
-from typing import cast
+from typing import Any
 
 import pytest
 
-from draft.cli_results import ResultType
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "plugin_host" / "counter"
 
 
-def _write_manifest(path: Path, interface: str = "1.0") -> None:
-    path.write_text(
-        json.dumps(
-            {
-                "interface": interface,
-                "name": "topic-counter",
-                "version": "0.1.0",
-                "commands": [
-                    {
-                        "name": "refresh",
-                        "summary": "统计主题页面",
-                        "arguments": [{"name": "topic", "type": "string", "required": True}],
-                        "effects": ["发布统计结果"],
-                    }
-                ],
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+def cli(tmp_path: Path, *args: str, no_wasm: bool = False) -> subprocess.CompletedProcess[str]:
+    script = (
+        (
+            "import sys\nclass NoWasm:\n"
+            " def find_spec(self, fullname, *args):\n"
+            '  if fullname == "wasmtime": raise AssertionError("runtime loaded")\n'
+            "sys.meta_path.insert(0, NoWasm())\n"
+        )
+        if no_wasm
+        else ""
     )
-
-
-def _inspect(path: Path) -> subprocess.CompletedProcess[str]:
-    # Run the real entry point and fail the process if inspection even tries to import Wasmtime.
     return subprocess.run(
         [
             sys.executable,
             "-c",
-            "import sys\n"
-            "class NoRuntime:\n"
-            "    def find_spec(self, fullname, *args):\n"
-            "        if fullname == 'wasmtime':\n"
-            "            raise AssertionError('inspection started the runtime')\n"
-            "sys.meta_path.insert(0, NoRuntime())\n"
-            "from draft.cli import main\n"
-            "raise SystemExit(main())\n",
-            "plugin",
-            "inspect",
-            str(path),
+            script + "from draft.cli import main; raise SystemExit(main())",
+            *args,
             "--json",
         ],
-        cwd=path.parent,
-        env={**os.environ, "DRAFT_ROOT": str(path.parent / "not-a-wiki")},
-        capture_output=True,
+        env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")},
+        cwd=tmp_path,
         text=True,
-        check=False,
+        capture_output=True,
+        timeout=30,
     )
 
 
-def test_inspect_reports_uninstalled_command_without_wiki_or_wasm(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    _write_manifest(manifest)
+def result(tmp_path: Path, *args: str, no_wasm: bool = False) -> dict[str, Any]:
+    completed = cli(tmp_path, *args, no_wasm=no_wasm)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    return json.loads(completed.stdout)
 
-    result = _inspect(manifest)
 
-    assert result.returncode == 0, result.stderr
-    payload = cast(dict[str, object], json.loads(result.stdout))
-    assert payload == {
-        "result_type": ResultType.PLUGIN_INSPECT,
-        "interface": "1.0",
-        "name": "topic-counter",
-        "version": "0.1.0",
-        "commands": [
-            {
-                "name": "refresh",
-                "summary": "统计主题页面",
-                "arguments": [{"name": "topic", "type": "string", "required": True}],
-                "effects": ["发布统计结果"],
-            }
-        ],
-    }
-    assert list(tmp_path.iterdir()) == [manifest]
+@pytest.fixture
+def counter(tmp_path: Path) -> tuple[Path, Path, str]:
+    root = tmp_path / "wiki"
+    result(tmp_path, "init", str(root))
+    for name in ("a", "b"):
+        result(
+            tmp_path,
+            "create",
+            f"pages/{name}.md",
+            "--title",
+            name,
+            "--status",
+            "pending",
+            "--root",
+            str(root),
+        )
+    package = tmp_path / "package"
+    subprocess.run(
+        [sys.executable, str(FIXTURE / "build.py"), str(package)], check=True, capture_output=True
+    )
+    installed = result(
+        tmp_path,
+        "plugin",
+        "install",
+        str(package),
+        "--publisher-key",
+        str(package / "publisher.pub"),
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    return root, package, installed["plugin_id"]
+
+
+def manage(tmp_path: Path, root: Path, action: str, *args: str) -> dict[str, Any]:
+    return result(tmp_path, "plugin", action, *args, "--root", str(root), "--experimental")
+
+
+def enable(tmp_path: Path, root: Path, plugin_id: str) -> None:
+    manage(tmp_path, root, "enable", plugin_id)
+    manage(tmp_path, root, "grant", plugin_id, "--read", "pages", "--publish", "pages/count.md")
+
+
+def invoke(
+    tmp_path: Path, root: Path, plugin_id: str, invocation_id: str | None = None
+) -> dict[str, Any]:
+    return manage(
+        tmp_path,
+        root,
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        invocation_id or uuid.uuid4().hex,
+    )
+
+
+def test_installed_counter_and_confirmed_notification(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, _, plugin_id = counter
+    commands = result(
+        tmp_path, "plugin", "commands", "--root", str(root), "--experimental", no_wasm=True
+    )
+    assert commands["commands"][0]["plugin_id"] == plugin_id
+    blocked = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert blocked.returncode != 0
+    assert not (root / "pages/count.md").exists()
+    enable(tmp_path, root, plugin_id)
+    call_id = uuid.uuid4().hex
+    outcome = invoke(tmp_path, root, plugin_id, call_id)
+    assert outcome["status"] == "completed"
+    assert outcome["effects"][0]["status"] == "published"
+    assert (root / "pages/count.md").read_text().endswith("2\n")
+    receipt = result(
+        tmp_path, "plugin", "receipt", call_id, "--root", str(root), "--experimental", no_wasm=True
+    )
+    assert receipt == outcome
+    saved = result(
+        tmp_path, "create", "pages/c.md", "--title", "C", "--status", "pending", "--root", str(root)
+    )
+    assert saved["plugin_runs"][0]["status"] == "completed"
+    assert (root / "pages/count.md").read_text().endswith("3\n")
+
+
+def test_counter_preserves_output_template_while_reading_long_pages(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, _, plugin_id = counter
+    page = root / "pages/a.md"
+    page.write_text(page.read_text() + "\n" + "页面正文。" * 1000 + "\n")
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    published = (root / "pages/count.md").read_text()
+    assert published.startswith("# 统计\n")
+    assert published.endswith("2\n")
+
+
+def test_unknown_target_and_wiki_authorization(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, package, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    (root / "pages/count.md").write_text("保留原文\n")
+    failure = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(root),
+        "--experimental",
+    )
+    assert failure.returncode != 0
+    assert "plugin.target_unowned" in failure.stdout
+    assert (root / "pages/count.md").read_text() == "保留原文\n"
+    other = tmp_path / "other"
+    result(tmp_path, "init", str(other))
+    result(
+        tmp_path,
+        "plugin",
+        "install",
+        str(package),
+        "--publisher-key",
+        str(package / "publisher.pub"),
+        "--root",
+        str(other),
+        "--experimental",
+    )
+    manage(tmp_path, other, "enable", plugin_id)
+    rejected = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(other),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert rejected.returncode != 0
+    assert "plugin.permission_denied" in rejected.stdout
+    assert not (other / "pages/count.md").exists()
+
+
+def test_discovery_disabled_unmatched_and_dry_run_do_not_load_engine(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, _, plugin_id = counter
+    # Installed but disabled: a real save has no matching runnable subscriber.
+    result(
+        tmp_path,
+        "create",
+        "pages/c.md",
+        "--title",
+        "C",
+        "--status",
+        "pending",
+        "--root",
+        str(root),
+        no_wasm=True,
+    )
+    enable(tmp_path, root, plugin_id)
+    result(
+        tmp_path,
+        "create",
+        "pages/d.md",
+        "--title",
+        "D",
+        "--status",
+        "pending",
+        "--root",
+        str(root),
+        "--dry-run",
+        no_wasm=True,
+    )
+    result(tmp_path, "status", "set", "pages/a.md", "pending", "--root", str(root), no_wasm=True)
+    assert not (root / "pages/count.md").exists()
+
+
+def test_core_save_survives_plugin_failure(tmp_path: Path, counter: tuple[Path, Path, str]) -> None:
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    # A valid, user-owned page must not be silently taken over.
+    manage(tmp_path, root, "disable", plugin_id)
+    result(
+        tmp_path,
+        "create",
+        "pages/count.md",
+        "--title",
+        "用户页面",
+        "--status",
+        "pending",
+        "--root",
+        str(root),
+    )
+    before = (root / "pages/count.md").read_bytes()
+    manage(tmp_path, root, "enable", plugin_id)
+    saved = result(tmp_path, "status", "set", "pages/a.md", "proposed", "--root", str(root))
+    assert saved["plugin_runs"][0]["error"] == "plugin.target_unowned"
+    assert "提案" in (root / "pages/a.md").read_text()
+    assert (root / "pages/count.md").read_bytes() == before
+
+
+def test_repeat_call_disable_revoke_and_uninstall(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, package, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    call_id = uuid.uuid4().hex
+    first = invoke(tmp_path, root, plugin_id, call_id)
+    before = (root / "pages/count.md").stat().st_mtime_ns
+    assert invoke(tmp_path, root, plugin_id, call_id) == first
+    assert (root / "pages/count.md").stat().st_mtime_ns == before
+    manage(tmp_path, root, "disable", plugin_id)
+    result(
+        tmp_path,
+        "create",
+        "pages/c.md",
+        "--title",
+        "C",
+        "--status",
+        "pending",
+        "--root",
+        str(root),
+        no_wasm=True,
+    )
+    assert (root / "pages/count.md").stat().st_mtime_ns == before
+    manage(tmp_path, root, "enable", plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    assert (root / "pages/count.md").read_text().endswith("3\n")
+    manage(tmp_path, root, "revoke", plugin_id)
+    denied = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert "plugin.permission_denied" in denied.stdout
+    manage(tmp_path, root, "uninstall", plugin_id)
+    manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )
+    manage(tmp_path, root, "enable", plugin_id)
+    denied_again = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert "plugin.permission_denied" in denied_again.stdout
+    assert (root / "pages/count.md").exists()
+
+
+def run_in_process(
+    tmp_path: Path,
+    root: Path,
+    plugin_id: str,
+    topic: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[int, dict[str, Any]]:
+    from draft.cli import main
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    code = main(
+        [
+            "plugin",
+            "invoke",
+            plugin_id,
+            "refresh",
+            "--arguments",
+            json.dumps({"topic": topic, "target": "pages/count.md"}),
+            "--invocation-id",
+            uuid.uuid4().hex,
+            "--root",
+            str(root),
+            "--experimental",
+            "--json",
+        ]
+    )
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_new_query_member_rejects_old_candidate_and_reports_busy(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from draft.plugin_host.host import HostSession
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    before = (root / "pages/count.md").read_bytes()
+    publish = HostSession.publish
+
+    def concurrent_create(self: HostSession, target: str, content: bytes) -> int:
+        saved = result(
+            tmp_path,
+            "create",
+            "pages/c.md",
+            "--title",
+            "C",
+            "--status",
+            "pending",
+            "--root",
+            str(root),
+        )
+        assert saved["plugin_runs"][0]["status"] == "busy"
+        return publish(self, target, content)
+
+    monkeypatch.setattr(HostSession, "publish", concurrent_create)
+    code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
+    assert code == 3
+    assert outcome["error"] == "operation.external_change"
+    assert outcome["effects"][0]["status"] == "rejected"
+    assert (root / "pages/count.md").read_bytes() == before
+    assert (root / "pages/c.md").exists()
+
+
+def test_unrelated_page_edit_does_not_invalidate_candidate(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from draft.plugin_host.host import HostSession
+
+    root, _, plugin_id = counter
+    result(tmp_path, "promote", "pages/a.md", "pages/b.md", "--root", str(root))
+    result(
+        tmp_path, "create", "pages/d.md", "--title", "D", "--status", "pending", "--root", str(root)
+    )
+    enable(tmp_path, root, plugin_id)
+    publish = HostSession.publish
+
+    def concurrent_edit(self: HostSession, target: str, content: bytes) -> int:
+        result(tmp_path, "status", "set", "pages/d.md", "proposed", "--root", str(root))
+        return publish(self, target, content)
+
+    monkeypatch.setattr(HostSession, "publish", concurrent_edit)
+    code, outcome = run_in_process(tmp_path, root, plugin_id, "pages/a", capsys, monkeypatch)
+    assert code == 0, outcome
+    assert (root / "pages/count.md").read_text().endswith("2\n")
+
+
+def test_revocation_during_run_prevents_publish(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from draft.plugin_host.host import HostSession
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    before = (root / "pages/count.md").read_bytes()
+    publish = HostSession.publish
+
+    def revoke(self: HostSession, target: str, content: bytes) -> int:
+        manage(tmp_path, root, "revoke", plugin_id)
+        return publish(self, target, content)
+
+    monkeypatch.setattr(HostSession, "publish", revoke)
+    code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
+    assert code == 3 and outcome["error"] == "plugin.permission_denied"
+    assert (root / "pages/count.md").read_bytes() == before
+
+
+def signed_variant(package: Path, wat: str, *, seed: int = 0) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from wasmtime import wat2wasm
+
+    module = bytes(wat2wasm(wat))
+    raw = (package / "manifest.json").read_bytes()
+    key = Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
+    (package / "module.wasm").write_bytes(module)
+    (package / "signature.ed25519").write_bytes(
+        key.sign(b"draft-plugin-v1\0" + raw + b"\0" + module)
+    )
+    (package / "publisher.pub").write_bytes(key.public_key().public_bytes_raw())
 
 
 @pytest.mark.parametrize(
-    ("body", "error_code"),
+    ("wat", "error"),
     [
-        ('{"interface":"1.0","interface":"2.0"}', "plugin.manifest_invalid"),
-        ('{"interface":"2.0","name":"topic-counter"}', "plugin.interface_incompatible"),
-        ('{"interface":"1.0","name":"counter","commands":null}', "plugin.manifest_invalid"),
+        (
+            '(module (import "wasi_snapshot_preview1" "proc_exit" (func (param i32))) '
+            '(func (export "run") (result i32) i32.const 0))',
+            "plugin.abi_invalid",
+        ),
+        (
+            '(module (func (export "run") (result i32) (loop $forever br $forever) i32.const 0))',
+            "plugin.fuel_exhausted",
+        ),
+        (
+            '(module (import "draft_experimental_1" "pages" '
+            "(func $p (param i32 i32 i32 i32) (result i32))) "
+            '(memory (export "memory") 1) (func (export "run") (result i32) '
+            "i32.const -1 i32.const 8 i32.const 0 i32.const 0 call $p))",
+            "plugin.memory_invalid",
+        ),
     ],
 )
-def test_inspect_rejects_an_unusable_manifest(tmp_path: Path, body: str, error_code: str) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(body, encoding="utf-8")
-
-    result = _inspect(manifest)
-
-    assert result.returncode == 2, result.stderr
-    payload = cast(dict[str, object], json.loads(result.stdout))
-    assert payload["result_type"] == ResultType.ERROR
-    assert cast(dict[str, object], payload["error"])["code"] == error_code
-    assert list(tmp_path.iterdir()) == [manifest]
-
-
-def test_inspect_rejects_an_unreadable_manifest_with_json(tmp_path: Path) -> None:
-    result = _inspect(tmp_path / "manifest.json")
-
-    assert result.returncode == 4, result.stderr
-    payload = cast(dict[str, object], json.loads(result.stdout))
-    assert cast(dict[str, object], payload["error"])["code"] == "runtime.os_error"
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_inspect_rejects_control_characters_in_display_text(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    _write_manifest(manifest)
-    altered = cast(dict[str, object], json.loads(manifest.read_text(encoding="utf-8")))
-    commands = cast(list[dict[str, object]], altered["commands"])
-    commands[0]["summary"] = "\x1b[2J刷新"
-    manifest.write_text(json.dumps(altered), encoding="utf-8")
-
-    result = _inspect(manifest)
-
-    assert result.returncode == 2, result.stderr
-    payload = cast(dict[str, object], json.loads(result.stdout))
-    assert cast(dict[str, object], payload["error"])["code"] == "plugin.manifest_invalid"
+def test_wasm_capability_and_budget_limits(
+    tmp_path: Path, counter: tuple[Path, Path, str], wat: str, error: str
+) -> None:
+    root, package, _ = counter
+    signed_variant(package, wat)
+    plugin_id = manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )["plugin_id"]
+    enable(tmp_path, root, plugin_id)
+    failed = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(root),
+        "--experimental",
+    )
+    assert failed.returncode == 3
+    assert json.loads(failed.stdout)["error"] == error
+    assert not (root / "pages/count.md").exists()
 
 
-def test_inspect_rejects_two_commands_with_the_same_name(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    _write_manifest(manifest)
-    altered = cast(dict[str, object], json.loads(manifest.read_text(encoding="utf-8")))
-    commands = cast(list[dict[str, object]], altered["commands"])
-    second = deepcopy(commands[0])
-    second["summary"] = "另一项统计"
-    commands.append(second)
-    manifest.write_text(json.dumps(altered), encoding="utf-8")
+def test_signature_and_ambiguous_display_name(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, package, _ = counter
+    original = (package / "module.wasm").read_bytes()
+    (package / "module.wasm").write_bytes(original + b"changed")
+    rejected = cli(
+        tmp_path,
+        "plugin",
+        "install",
+        str(package),
+        "--publisher-key",
+        str(package / "publisher.pub"),
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert rejected.returncode == 2 and "plugin.signature_invalid" in rejected.stdout
+    signed_variant(package, '(module (func (export "run") (result i32) i32.const 0))')
+    manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )
+    ambiguous = cli(
+        tmp_path,
+        "plugin",
+        "enable",
+        "topic-counter",
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert ambiguous.returncode == 2 and "plugin.ambiguous" in ambiguous.stdout
 
-    result = _inspect(manifest)
 
-    assert result.returncode == 2, result.stderr
-    payload = cast(dict[str, object], json.loads(result.stdout))
-    assert cast(dict[str, object], payload["error"])["code"] == "plugin.manifest_invalid"
+def test_unconfirmed_effect_receipt_never_repeats_the_write(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from draft.models import OperationPlan, OperationResult
+    from draft.plugin_host import host
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    execute = host.execute_plan
+
+    def lose_reply(plan: OperationPlan) -> OperationResult:
+        execute(plan)
+        raise OSError("lost publication reply")
+
+    monkeypatch.setattr(host, "execute_plan", lose_reply)
+    code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
+    assert code == 3
+    assert outcome["effects"][0]["status"] == "unconfirmed"
+    assert (root / "pages/count.md").read_text().endswith("2\n")
+    before = (root / "pages/count.md").stat().st_mtime_ns
+    receipt = result(
+        tmp_path,
+        "plugin",
+        "receipt",
+        outcome["invocation_id"],
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert receipt == outcome
+    replay = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        outcome["invocation_id"],
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert json.loads(replay.stdout) == outcome
+    assert (root / "pages/count.md").stat().st_mtime_ns == before
+
+
+def test_unconfirmed_core_write_does_not_notify_plugin(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from draft.cli import main
+    from draft.operations import DurabilityStep, durability_observer_scope
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    original = (root / "pages/a.md").read_bytes()
+    published = (root / "pages/count.md").read_bytes()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    class RefuseCompletion:
+        def checkpoint(self, step: DurabilityStep) -> None:
+            if (
+                step is DurabilityStep.JOURNAL_WRITE
+                and (root / "pages/a.md").read_bytes() != original
+            ):
+                raise OSError("journal write unavailable after content changed")
+
+    with durability_observer_scope(RefuseCompletion()):
+        code = main(["status", "set", "pages/a.md", "proposed", "--root", str(root), "--json"])
+    response = json.loads(capsys.readouterr().out)
+    assert code != 0 and response["write_outcome"] == "unconfirmed"
+    assert "plugin_runs" not in response
+    assert (root / "pages/count.md").read_bytes() == published
+    result(tmp_path, "recover", "--root", str(root))
+
+
+@pytest.mark.parametrize("kind", ["symlink", "escape"])
+def test_plugin_read_stays_inside_authorized_wiki(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    kind: str,
+) -> None:
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    outside = tmp_path / "outside.md"
+    outside.write_text("不属于 Wiki 的测试文件")
+    topic = "pages"
+    if kind == "symlink":
+        (root / "pages/outside.md").symlink_to(outside)
+    else:
+        topic = "../"
+    rejected = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        json.dumps({"topic": topic, "target": "pages/count.md"}),
+        "--invocation-id",
+        uuid.uuid4().hex,
+        "--root",
+        str(root),
+        "--experimental",
+    )
+    assert rejected.returncode == 3
+    assert json.loads(rejected.stdout)["error"] == "plugin.path_invalid"
+    assert "不属于 Wiki" not in rejected.stdout
+    assert outside.read_text() == "不属于 Wiki 的测试文件"
+    assert not (root / "pages/count.md").exists()

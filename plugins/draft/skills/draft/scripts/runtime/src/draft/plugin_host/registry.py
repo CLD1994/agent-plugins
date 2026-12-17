@@ -1,0 +1,292 @@
+"""机器本地登记；Wiki 同步不能复制启用和授权。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import cast
+
+from draft.errors import DraftError
+from draft.graph import read_marker
+from draft.models import RootState
+from draft.plugin_host.contracts import (
+    Capability,
+    CommandInfo,
+    EffectOutcome,
+    EffectStatus,
+    InstalledPlugin,
+    InvocationOutcome,
+    InvocationRequest,
+    RunStatus,
+)
+from draft.plugin_host.manifest import parse_manifest
+from draft.plugin_host.package import read_package, read_runtime, verify_package
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS installations (
+ wiki TEXT NOT NULL, plugin TEXT NOT NULL, digest TEXT NOT NULL,
+ manifest BLOB NOT NULL, module BLOB NOT NULL, signature BLOB NOT NULL, key BLOB NOT NULL,
+ enabled INTEGER NOT NULL, reads TEXT NOT NULL, publishes TEXT NOT NULL,
+ PRIMARY KEY (wiki, plugin));
+CREATE TABLE IF NOT EXISTS calls (
+ wiki TEXT NOT NULL, invocation TEXT NOT NULL, plugin TEXT NOT NULL,
+ request TEXT NOT NULL, result TEXT, PRIMARY KEY (wiki, invocation));
+CREATE TABLE IF NOT EXISTS effects (
+ wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
+ target TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
+ PRIMARY KEY (wiki, invocation, position));
+CREATE TABLE IF NOT EXISTS ownership (
+ wiki TEXT NOT NULL, target TEXT NOT NULL, plugin TEXT NOT NULL, operation TEXT NOT NULL,
+ PRIMARY KEY (wiki, target));
+"""
+
+
+def wiki_identity(wiki: Path) -> str:
+    root = wiki.resolve(strict=True)
+    if read_marker(root).root_state is not RootState.REGISTERED:
+        raise DraftError("plugin.root_scope_unverified")
+    info = root.stat()
+    return hashlib.sha256(f"{root}\0{info.st_dev}\0{info.st_ino}".encode()).hexdigest()
+
+
+def state_directory() -> Path:
+    base = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+    if not base.is_absolute():
+        raise DraftError("plugin.state_invalid")
+    return base / "draft" / "plugin-host"
+
+
+@contextmanager
+def database(*, write: bool = False) -> Generator[sqlite3.Connection | None, None, None]:
+    directory = state_directory()
+    path = directory / "registry.sqlite3"
+    if not write and not path.exists():
+        yield None
+        return
+    for parent in (path, *path.parents):
+        if parent.is_symlink():
+            raise DraftError("plugin.state_invalid")
+    if write:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    connection = sqlite3.connect(
+        path.as_uri() + ("?mode=rwc" if write else "?mode=ro"), uri=True, timeout=0
+    )
+    connection.row_factory = sqlite3.Row
+    try:
+        if write:
+            connection.executescript(_SCHEMA)
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("BEGIN IMMEDIATE")
+        yield connection
+        if write:
+            connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def _decode(row: sqlite3.Row) -> InstalledPlugin:
+    raw = cast(bytes, row["manifest"])
+    module = cast(bytes, row["module"])
+    digest = verify_package(raw, module, cast(bytes, row["signature"]), cast(bytes, row["key"]))
+    if digest != row["digest"]:
+        raise DraftError("plugin.package_invalid")
+    manifest = parse_manifest(raw)
+    return InstalledPlugin(
+        cast(str, row["plugin"]),
+        digest,
+        manifest,
+        read_runtime(raw, manifest),
+        module,
+        bool(row["enabled"]),
+        tuple(json.loads(row["reads"])),
+        tuple(json.loads(row["publishes"])),
+    )
+
+
+def installed_plugins(wiki: Path) -> tuple[InstalledPlugin, ...]:
+    identity = wiki_identity(wiki)
+    with database() as db:
+        if db is None:
+            return ()
+        return tuple(
+            _decode(row)
+            for row in db.execute(
+                "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (identity,)
+            )
+        )
+
+
+def select_plugin(
+    wiki: Path, value: str, *, db: sqlite3.Connection | None = None
+) -> InstalledPlugin:
+    if db is None:
+        plugins = installed_plugins(wiki)
+    else:
+        plugins = tuple(
+            _decode(row)
+            for row in db.execute(
+                "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (wiki_identity(wiki),)
+            )
+        )
+    matches = [plugin for plugin in plugins if value in (plugin.plugin_id, plugin.manifest.name)]
+    if not matches:
+        raise DraftError("plugin.not_installed")
+    if len(matches) != 1:
+        raise DraftError("plugin.ambiguous", details=tuple(plugin.plugin_id for plugin in matches))
+    return matches[0]
+
+
+def list_commands(wiki: Path) -> tuple[CommandInfo, ...]:
+    return tuple(
+        CommandInfo(plugin.plugin_id, plugin.enabled, command)
+        for plugin in installed_plugins(wiki)
+        for command in plugin.manifest.commands
+    )
+
+
+def install(wiki: Path, directory: Path, key_path: Path) -> str:
+    identity = wiki_identity(wiki)
+    raw, module, signature, key = read_package(directory, key_path)
+    digest = verify_package(raw, module, signature, key)
+    manifest = parse_manifest(raw)
+    read_runtime(raw, manifest)
+    plugin_id = f"ed25519:{hashlib.sha256(key).hexdigest()}/{manifest.name}"
+    with database(write=True) as db:
+        assert db is not None
+        previous = db.execute(
+            "SELECT digest FROM installations WHERE wiki=? AND plugin=?", (identity, plugin_id)
+        ).fetchone()
+        if previous is not None:
+            if previous["digest"] != digest:
+                raise DraftError("plugin.upgrade_unverified")
+            return plugin_id
+        db.execute(
+            "INSERT INTO installations VALUES (?,?,?,?,?,?,?,0,?,?)",
+            (identity, plugin_id, digest, raw, module, signature, key, "[]", "[]"),
+        )
+    return plugin_id
+
+
+def change_registration(
+    wiki: Path,
+    plugin_id: str,
+    action: str,
+    reads: tuple[str, ...] = (),
+    publishes: tuple[str, ...] = (),
+) -> None:
+    identity = wiki_identity(wiki)
+    with database(write=True) as db:
+        assert db is not None
+        plugin = select_plugin(wiki, plugin_id, db=db)
+        key = (identity, plugin.plugin_id)
+        if action in ("enable", "disable"):
+            db.execute(
+                "UPDATE installations SET enabled=? WHERE wiki=? AND plugin=?",
+                (int(action == "enable"), *key),
+            )
+        elif action == "grant":
+            from draft.plugin_host.paths import validate_relative
+
+            for value in (*reads, *publishes):
+                validate_relative(value)
+            if any(not value.endswith(".md") for value in publishes):
+                raise DraftError("plugin.path_invalid")
+            allowed = plugin.runtime.capabilities
+            if (reads and Capability.READ not in allowed) or (
+                publishes and Capability.PUBLISH not in allowed
+            ):
+                raise DraftError("plugin.permission_denied")
+            db.execute(
+                "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
+                (
+                    json.dumps(sorted(set(plugin.reads + reads))),
+                    json.dumps(sorted(set(plugin.publishes + publishes))),
+                    *key,
+                ),
+            )
+        elif action == "revoke":
+            db.execute(
+                "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
+                ("[]", "[]", *key),
+            )
+        elif action == "uninstall":
+            db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
+        else:
+            raise DraftError("plugin.request_invalid")
+
+
+def require_authorized(plugin: InstalledPlugin) -> None:
+    if not plugin.enabled:
+        raise DraftError("plugin.disabled")
+    if (Capability.READ in plugin.runtime.capabilities and not plugin.reads) or (
+        Capability.PUBLISH in plugin.runtime.capabilities and not plugin.publishes
+    ):
+        raise DraftError("plugin.permission_denied")
+
+
+def begin_call(wiki: Path, request: InvocationRequest, digest: str) -> bool:
+    body = json.dumps({"request": asdict(request), "digest": digest}, sort_keys=True)
+    with database(write=True) as db:
+        assert db is not None
+        key = (wiki_identity(wiki), request.invocation_id)
+        prior = db.execute(
+            "SELECT request FROM calls WHERE wiki=? AND invocation=?", key
+        ).fetchone()
+        if prior is not None:
+            if prior["request"] != body:
+                raise DraftError("plugin.invocation_conflict")
+            return False
+        db.execute("INSERT INTO calls VALUES (?,?,?,?,NULL)", (*key, request.plugin_id, body))
+    return True
+
+
+def finish_call(wiki: Path, outcome: InvocationOutcome) -> None:
+    with database(write=True) as db:
+        assert db is not None
+        db.execute(
+            "UPDATE calls SET result=? WHERE wiki=? AND invocation=?",
+            (json.dumps(asdict(outcome)), wiki_identity(wiki), outcome.invocation_id),
+        )
+
+
+def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
+    with database() as db:
+        if db is None:
+            raise DraftError("plugin.receipt_missing")
+        key = (wiki_identity(wiki), invocation_id)
+        row = db.execute("SELECT * FROM calls WHERE wiki=? AND invocation=?", key).fetchone()
+        if row is None:
+            raise DraftError("plugin.receipt_missing")
+        effects = tuple(
+            EffectOutcome(
+                cast(str, item["target"]),
+                cast(str, item["operation"]),
+                EffectStatus(item["status"]),
+                cast(str | None, item["error"]),
+            )
+            for item in db.execute(
+                "SELECT * FROM effects WHERE wiki=? AND invocation=? ORDER BY position", key
+            )
+        )
+        if row["result"] is None:
+            return InvocationOutcome(
+                cast(str, row["plugin"]), invocation_id, RunStatus.UNCONFIRMED, effects
+            )
+        value = cast(dict[str, object], json.loads(row["result"]))
+        return InvocationOutcome(
+            cast(str, row["plugin"]),
+            invocation_id,
+            RunStatus(value["status"]),
+            effects,
+            cast(str | None, value["error"]),
+            tuple(cast(list[dict[str, str]], value["notices"])),
+        )

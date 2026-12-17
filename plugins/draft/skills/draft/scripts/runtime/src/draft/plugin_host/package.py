@@ -1,0 +1,111 @@
+"""本地签名包：显式信任公钥，验证清单与模块的同一份字节。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import cast
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from draft.errors import DraftError
+from draft.plugin_host.contracts import ABI, MAX_MODULE, Capability, RuntimeDeclaration
+from draft.plugin_host.manifest import PluginManifest
+
+
+def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
+    # parse_manifest already rejected duplicate fields and non-JSON constants.
+    document = cast(dict[str, object], json.loads(body))
+    raw = document.get("runtime")
+    if not isinstance(raw, dict):
+        raise DraftError("plugin.package_invalid")
+    data = cast(dict[str, object], raw)
+    if set(data) != {"abi", "required_capabilities", "subscriptions", "notification"}:
+        raise DraftError("plugin.package_invalid")
+    if data["abi"] != ABI:
+        raise DraftError("plugin.interface_incompatible")
+    capabilities = data["required_capabilities"]
+    subscriptions = data["subscriptions"]
+    if not isinstance(capabilities, list) or not isinstance(subscriptions, list):
+        raise DraftError("plugin.package_invalid")
+    try:
+        required = tuple(Capability(item) for item in cast(list[str], capabilities))
+    except (ValueError, TypeError) as error:
+        raise DraftError("plugin.capability_unsupported") from error
+    if any(
+        item not in ("page.created", "page.updated") for item in cast(list[object], subscriptions)
+    ):
+        raise DraftError("plugin.notice_unsupported")
+    notification = data["notification"]
+    command: str | None = None
+    arguments: dict[str, str] = {}
+    if notification is not None:
+        if not isinstance(notification, dict) or set(cast(dict[str, object], notification)) != {
+            "command",
+            "arguments",
+        }:
+            raise DraftError("plugin.package_invalid")
+        notice = cast(dict[str, object], notification)
+        if not isinstance(notice["command"], str):
+            raise DraftError("plugin.package_invalid")
+        command = notice["command"]
+        arguments = parse_arguments(notice["arguments"])
+        validate_arguments(manifest, command, arguments)
+    if subscriptions and command is None:
+        raise DraftError("plugin.package_invalid")
+    for entry in manifest.commands:
+        if any(arg.type != "string" for arg in entry.arguments):
+            raise DraftError("plugin.argument_type_unsupported")
+    return RuntimeDeclaration(required, tuple(cast(list[str], subscriptions)), command, arguments)
+
+
+def parse_arguments(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise DraftError("plugin.arguments_invalid")
+    pairs = cast(dict[object, object], value)
+    if any(not isinstance(k, str) or not isinstance(v, str) for k, v in pairs.items()):
+        raise DraftError("plugin.arguments_invalid")
+    return cast(dict[str, str], value)
+
+
+def validate_arguments(manifest: PluginManifest, command: str, arguments: dict[str, str]) -> None:
+    entry = next((item for item in manifest.commands if item.name == command), None)
+    if entry is None:
+        raise DraftError("plugin.command_unknown")
+    allowed = {arg.name for arg in entry.arguments}
+    required = {arg.name for arg in entry.arguments if arg.required}
+    if set(arguments) - allowed or required - set(arguments):
+        raise DraftError("plugin.arguments_invalid")
+
+
+def verify_package(manifest: bytes, module: bytes, signature: bytes, key: bytes) -> str:
+    if len(key) != 32 or len(signature) != 64 or not module.startswith(b"\0asm"):
+        raise DraftError("plugin.package_invalid")
+    if len(module) > MAX_MODULE:
+        raise DraftError("plugin.package_invalid")
+    payload = b"draft-plugin-v1\0" + manifest + b"\0" + module
+    try:
+        Ed25519PublicKey.from_public_bytes(key).verify(signature, payload)
+    except (InvalidSignature, ValueError) as error:
+        raise DraftError("plugin.signature_invalid") from error
+    return hashlib.sha256(payload).hexdigest()
+
+
+def read_package(directory: Path, key_path: Path) -> tuple[bytes, bytes, bytes, bytes]:
+    def bounded(path: Path, maximum: int) -> bytes:
+        if path.is_symlink() or not path.is_file():
+            raise DraftError("plugin.package_invalid")
+        with path.open("rb") as stream:
+            body = stream.read(maximum + 1)
+        if len(body) > maximum:
+            raise DraftError("plugin.package_invalid")
+        return body
+
+    return (
+        bounded(directory / "manifest.json", 65536),
+        bounded(directory / "module.wasm", MAX_MODULE),
+        bounded(directory / "signature.ed25519", 64),
+        bounded(key_path, 32),
+    )

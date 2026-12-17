@@ -115,6 +115,11 @@ def read_manifest(path: Path) -> PluginManifest:
     """只读显式指定的 JSON 文件；清单的名字不是可信插件身份。"""
     with path.open("rb") as stream:
         body = stream.read(_MAX_MANIFEST_BYTES + 1)
+    return parse_manifest(body)
+
+
+def parse_manifest(body: bytes) -> PluginManifest:
+    """解析同一份已读取字节，供安装时校验签名和清单。"""
     try:
         if len(body) > _MAX_MANIFEST_BYTES:
             raise ValueError("清单超过 64 KiB")

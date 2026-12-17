@@ -2566,6 +2566,7 @@ _GENERIC_STRUCTURAL_KINDS = frozenset(
         OperationKind.RELATION_ADD,
         OperationKind.RELATION_REMOVE,
         OperationKind.GENERATE_CONCLUSIONS,
+        OperationKind.PLUGIN_PUBLISH,
     }
 )
 
@@ -4472,6 +4473,14 @@ def _verify_plan_observations(root: Path, journal: Journal) -> None:
 
 
 def execute_plan(plan: OperationPlan) -> OperationResult:
+    result = _execute_plan(plan)
+    from draft.confirmed_changes import record_confirmed_changes
+
+    record_confirmed_changes(plan, result)
+    return result
+
+
+def _execute_plan(plan: OperationPlan) -> OperationResult:
     root = resolve_draft_root(plan.root)
     _validate_plan_paths(plan)
     lock_id = read_lock(root)
