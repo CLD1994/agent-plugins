@@ -47,3 +47,5 @@ Wasm 指令/内存/运行时间须设上限。宿主函数也需要自己的超�
 Wasmtime、Wasmi 和 WAMR 是 WebAssembly 的独立实现，不是版本序列。Wasmtime 与 WAMR 都曾列在 [Bytecode Alliance 创立贡献](https://bytecodealliance.org/press/formation)中，WAMR [后来独立发展](https://bytecodealliance.org/articles/wamr-announcement)；[Wasmi 早期由 Parity 维护](https://github.com/wasmi-labs/wasmi/blob/main/NEWS.md)，虽参考 [Wasmtime 的 API 形状](https://github.com/wasmi-labs/wasmi)，并非同一引擎。用同一份共同支持的 Core Wasm 与同一宿主约定，可以保持插件包和业务能力，分别更换宿主适配。各引擎的原生预编译缓存、SDK、资源和故障语义不可假定可互换。
 
 Lua 衍生的 [Luau](https://luau.org/compatibility/) 或 JavaScript 引擎 [QuickJS-NG](https://quickjs-ng.github.io/quickjs/) 如果接为原生脚本宿主，仍可复用相同业务协议和授权判断，但需要新的脚本入口/注册和数据绑定，现成 `.wasm` 插件不能直接装进它们。反过来，若某种语言使用工具链产出符合约定的 `.wasm`，在该用法中仍是 Wasm 插件，不需新增对应语言 VM。
+
+[Obsidian 插件架构对照](obsidian-plugin-architecture-comparison.md)：借生命周期、兼容清单和发布治理，不借插件继承应用权限。
