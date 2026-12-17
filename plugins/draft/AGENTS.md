@@ -92,3 +92,6 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 该插件设置，不接管配置目录。修改设置接线时，运行 `test_plugin_settings.py`，核对
 复制后重新安装与授权、设置来源变化、当前权限，以及卸载保留设置和恢复证据。
 当前实验只验收 Wiki 相对路径设置；通用缓存登记与清理仍由任务 02 维护边界。
+
+`test_plugin_metadata_boundary.py` 用旧关系 CLI 和真实 Wasm 验证现有多页确认、进程中断
+恢复及移页兼容。它不代表插件字段批量更新或新页头格式已接入；任务 03 单独维护这些验收。
