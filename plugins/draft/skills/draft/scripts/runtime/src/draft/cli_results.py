@@ -33,6 +33,7 @@ class ResultType(StrEnum):
     WIKI_MOVE_PLAN = "wiki.move-plan"
     WIKI_MOVE = "wiki.move"
     WIKI_MOVE_RECOVER = "wiki.move-recover"
+    PLUGIN_INSPECT = "plugin.inspect"
     MOVE = "move"
     PROMOTE = "promote"
     COLLAPSE = "collapse"
