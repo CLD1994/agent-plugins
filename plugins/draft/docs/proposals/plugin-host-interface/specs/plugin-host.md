@@ -16,6 +16,10 @@ Draft 按 Wiki 和已核验的插件身份记录授权。插件运行时，可�
 
 [卸载数据决定](../../../discussions/plugin-event-architecture.md#卸载只清可重建缓存) · [卸载授权决定](../../../discussions/plugin-event-architecture.md#卸载撤销授权) · [停用决定](../../../discussions/plugin-event-architecture.md#停用保留原授权)
 
+描述 Wiki 内容的普通插件设置可随 Wiki 同步，例如汇总主题和生成页面的位置。插件安装包、启用状态、授权、本机路径和密钥不随 Wiki 同步。另一台电脑读到设置，不代表插件已安装、已启用或已经获准运行。
+
+[设置同步决定](../../../discussions/plugin-event-architecture.md#普通设置随-wiki-同步授权留本机)
+
 ## 命令发现、身份与兼容
 
 - Agent 不执行插件即可读取命令清单、参数描述及效果说明。发现、帮助和回执查证不加载 Wasm、不触发维护。

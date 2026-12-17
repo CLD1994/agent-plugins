@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：换电脑时，插件设置是否随 Wiki 同步。** 卸载保留哪些内容已经确定，见下文。接下来决定另一台电脑打开同一个 Wiki 时，能否复用普通设置，以及怎样不把设置误当安装、启用或授权。
+**下一项讨论：首版通知的粒度。** 设置如何跨设备复用已经确定；接下来决定同一次核心写入涉及多项变更时，是发一条通知，还是按操作类型分别通知。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -36,7 +36,11 @@
 
 ### 卸载只清可重建缓存
 
-2026 年 12 月 18 日，蓝度确认：卸载可以清理 Draft 能确认只归该插件、可重建且不含恢复所需数据的缓存。插件设置、已发布的派生 Markdown 页和 Draft 的操作回执保留。不能确认归属或能否重建的文件不自动删除。是否随 Wiki 同步普通设置另行讨论。
+2026 年 12 月 18 日，蓝度确认：卸载可以清理 Draft 能确认只归该插件、可重建且不含恢复所需数据的缓存。插件设置、已发布的派生 Markdown 页和 Draft 的操作回执保留。不能确认归属或能否重建的文件不自动删除。
+
+### 普通设置随 Wiki 同步，授权留本机
+
+2026 年 12 月 18 日，蓝度确认：描述 Wiki 内容的普通插件设置随库同步，例如汇总主题和生成页面的位置。插件安装包、启用状态、授权、本机路径和密钥不随库同步。另一台电脑得到普通设置后，仍要在本机安装、启用并授权才能运行插件。具体设置格式和存放位置另定。
 
 ## 已确认的方向：从第一天按第三方扩展设计
 
