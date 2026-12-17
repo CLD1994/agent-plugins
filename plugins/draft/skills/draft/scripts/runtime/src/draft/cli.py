@@ -73,6 +73,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true", help="显示版本号后退出")
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
 
+    plugin = subparsers.add_parser("plugin", parents=[shared], help="检查 Draft 插件")
+    plugin_commands = plugin.add_subparsers(dest="plugin_command", required=True)
+    inspect = plugin_commands.add_parser(
+        "inspect", parents=[shared], help="读取指定清单声明的命令，不安装或运行插件"
+    )
+    inspect.add_argument("manifest", type=Path, metavar="MANIFEST", help="插件 JSON 清单")
+
     wiki = subparsers.add_parser("wiki", parents=[shared], help="维护普通 Markdown Wiki")
     wiki_commands = wiki.add_subparsers(dest="wiki_command", required=True)
     wiki_check = wiki_commands.add_parser(
@@ -1503,6 +1510,35 @@ def _run_wiki_backlinks(root: Path, note: str, *, json_mode: bool) -> int:
     return 0
 
 
+def _run_plugin_inspect(path: Path, *, json_mode: bool) -> int:
+    from draft.plugin_host.manifest import read_manifest
+
+    try:
+        manifest = read_manifest(path)
+    except DraftError as error:
+        _emit_error(error, json_mode)
+        return _exit_for_error(error)
+    except OSError as error:
+        _emit_error(
+            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+            json_mode,
+        )
+        return _EXIT_RUNTIME
+    lines = [f"{manifest.name} {manifest.version}（接口 {manifest.interface}，仅清单声明）"]
+    for command in manifest.commands:
+        lines.append(f"{command.name}：{command.summary}")
+        for argument in command.arguments:
+            need = "必填" if argument.required else "选填"
+            lines.append(f"  {argument.name}（{argument.type}，{need}）")
+        lines.extend(f"  效果：{effect}" for effect in command.effects)
+    _emit(
+        {"result_type": ResultType.PLUGIN_INSPECT.value, **asdict(manifest)},
+        json_mode,
+        "\n".join(lines),
+    )
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1525,6 +1561,8 @@ def main(
     captured_now = datetime.now(UTC)
     env = os.environ if environ is None else environ
     cwd = Path(os.getcwd()) if get_cwd is None else get_cwd()
+    if command == "plugin" and args.plugin_command == "inspect":
+        return _run_plugin_inspect(cwd / cast(Path, args.manifest), json_mode=json_mode)
     if command == "wiki":
         wiki_root = cwd / cast(Path, args.directory)
         if args.wiki_command == "reachability":

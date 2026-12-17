@@ -38,3 +38,29 @@ Parent: .scratch/draft-plugin-host/map.md
 - [ ] 写先失败的用例：新环境装好包，命令发现不加载 Wasmtime；未启用或未授权拒绝；授权后显式刷新可读取两页并发布数字 2；保存后从确认通知走同一个计数器；权限不足、同名目标归属不明、或加入第三页后旧候选被拒绝。
 - [ ] 实现从公开 CLI 到受限宿主读/发布的最小整条路径。没有匹配、查询帮助或回执时，不加载 Wasmtime；不开放 WASI 或任意路径。
 - [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_counter.py -q`；在不含源代码目录的环境用实际安装包验证成功、拒绝和旧文件未覆盖，再提交。
+
+## 清单检查
+
+`draft plugin inspect MANIFEST --json` 读取 Agent 明确指定的 UTF-8 JSON 文件。它在任何目录中都能运行，不定位 Wiki、不登记插件、不授予权限，也不加载 Wasm。它用于在安装之前查看清单声明的命令，不能证明发布者身份、插件已安装或命令具有其中声称的效果。安装登记和实际调用分别验证这些条件。
+
+清单用 `interface` 声明接口版本，格式为「主版本.次版本」；`name` 是插件自报的短名，`version` 是发行版标签。每一项 `commands` 提供唯一的命令名、说明、参数及效果说明。参数说明包括名称、类型和是否必填。同一对象内出现重复字段、同一清单内出现重复命令，或接口主版本不支持时，Draft 返回结构化错误。此入口只读声明；已安装插件的命令发现和授权核验仍在本任务验收范围内。
+
+```json
+{
+  "interface": "1.0",
+  "name": "topic-counter",
+  "version": "0.1.0",
+  "commands": [
+    {
+      "name": "refresh",
+      "summary": "统计主题页面",
+      "arguments": [{"name": "topic", "type": "string", "required": true}],
+      "effects": ["发布统计结果"]
+    }
+  ]
+}
+```
+
+## 实施进度
+
+静态清单的 CLI 入口已接通。已登记的隔离 Wiki 仍是本任务实际执行插件的验收样本。等命令绑定 Wiki 后，需要分别验证普通 Markdown 目录、候选根与正式根，不能因为找不到有效 marker 就把坏掉的受管根按普通目录处理。清单检查不涉及这项选择，也不冻结 Wasm 参数与返回接口。
