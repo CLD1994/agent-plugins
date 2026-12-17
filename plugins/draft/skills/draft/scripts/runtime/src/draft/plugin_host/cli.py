@@ -14,7 +14,7 @@ from draft.confirmed_changes import ConfirmedWrite, changes_for_write
 from draft.errors import DraftError
 from draft.paths import FilesystemProbe, select_managed_root
 from draft.plugin_host import registry
-from draft.plugin_host.contracts import InvocationRequest, RunStatus
+from draft.plugin_host.contracts import InvocationOutcome, InvocationRequest, RunStatus
 from draft.plugin_host.package import parse_arguments
 
 
@@ -97,10 +97,13 @@ def run(
     return {"result_type": "plugin_registration", "action": action, "plugin_id": args.plugin_id}, 0
 
 
-def after_changes(root: Path, changes: tuple[ConfirmedWrite, ...]) -> list[dict[str, object]]:
+def after_changes(
+    root: Path, changes: tuple[ConfirmedWrite, ...], *, maintenance: bool = False
+) -> list[dict[str, object]]:
     # Existing commands remain independent of plugin configuration failures.
-    if not changes:
+    if not changes and not maintenance:
         return []
+    outcomes: list[InvocationOutcome] = []
     try:
         if not (registry.state_directory() / "registry.sqlite3").exists():
             return []
@@ -109,19 +112,24 @@ def after_changes(root: Path, changes: tuple[ConfirmedWrite, ...]) -> list[dict[
 
         if read_marker(root).root_state is not RootState.REGISTERED:
             return []
-        from draft.plugin_host.service import dispatch_notices
+        from draft.plugin_host.service import dispatch_maintenance, dispatch_notices
 
-        return [
-            asdict(outcome)
-            for write in changes
-            for outcome in dispatch_notices(
-                root, tuple(asdict(change) for change in changes_for_write(write))
+        for write in changes:
+            outcomes.extend(
+                dispatch_notices(root, tuple(asdict(change) for change in changes_for_write(write)))
             )
-        ]
+        if maintenance:
+            outcomes.extend(
+                dispatch_maintenance(
+                    root, attempted=frozenset(outcome.plugin_id for outcome in outcomes)
+                )
+            )
+        return [asdict(outcome) for outcome in outcomes]
     except (DraftError, OSError, sqlite3.Error, UnicodeError) as error:
         return [
+            *(asdict(outcome) for outcome in outcomes),
             {
                 "status": RunStatus.FAILED,
                 "error": error.code if isinstance(error, DraftError) else "plugin.host_io_failed",
-            }
+            },
         ]
