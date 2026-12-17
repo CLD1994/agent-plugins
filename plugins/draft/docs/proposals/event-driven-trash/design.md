@@ -1,6 +1,6 @@
 # 回收维护插件：设计草案
 
-[目标规格](specs/trash-maintenance.md) · [已有生命周期与恢复约束](../../spec/runtime/lifecycle-and-handoff.md)
+[目标规格](specs/trash-maintenance.md) · [共享事件架构讨论](../../discussions/plugin-event-architecture.md) · [已有生命周期与恢复约束](../../spec/runtime/lifecycle-and-handoff.md)
 
 ## 职责和时序
 
