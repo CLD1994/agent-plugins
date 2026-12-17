@@ -1573,8 +1573,9 @@ def main(
             _emit_error(error, json_mode, write_outcome=preflight_outcome)
             return _exit_for_error(error)
 
-    # 顶层命令通过 argparse 分派属性声明是否推进回收生命周期；受管命令在业务前恰好一次。
-    if args.advance_lifecycle and managed is not None:
+    # 预演只构造计划，不能在分派前顺带处理其他回收项。
+    # 正常查询与执行仍沿用各入口的自动推进设置。
+    if args.advance_lifecycle and managed is not None and not _is_dry_run(args):
         try:
             _advance_for_command(managed.path, now=captured_now)
         except DraftError as error:

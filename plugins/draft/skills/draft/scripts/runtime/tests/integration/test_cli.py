@@ -1289,6 +1289,58 @@ def _due_package_root(tmp_path: Path) -> Path:
     return root
 
 
+@pytest.mark.parametrize(
+    ("page", "exit_code"),
+    [("pages/a.md", 0), ("pages/missing.md", 2)],
+)
+def test_status_preview_never_hands_off_due_package(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    page: str,
+    exit_code: int,
+) -> None:
+    from draft.trash import trash_page
+
+    root = _trashable_cli_root(tmp_path)
+    trash_page(root, Path("pages/b.md"), now=datetime.now(UTC) - timedelta(days=8))
+    before = snapshot_tree(root)
+    calls: list[str] = []
+    monkeypatch.setattr("draft.trash_lifecycle._default_handoff", calls.append)
+    capsys.readouterr()
+
+    code, payload = run_json(
+        ["status", "set", "--root", str(root), page, "proposed", "--dry-run", "--json"],
+        capsys,
+    )
+
+    assert code == exit_code
+    assert payload["result_type"] == ("plan" if exit_code == 0 else "error")
+    assert calls == []
+    assert snapshot_tree(root) == before
+
+
+def test_query_still_hands_off_due_package(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from draft.trash import trash_page
+
+    root = _trashable_cli_root(tmp_path)
+    pending = trash_page(root, Path("pages/b.md"), now=datetime.now(UTC) - timedelta(days=8))
+    calls: list[str] = []
+    monkeypatch.setattr("draft.trash_lifecycle._default_handoff", calls.append)
+    capsys.readouterr()
+
+    code, payload = run_json(
+        ["query", "backlinks", "--root", str(root), "index.md", "--json"], capsys
+    )
+
+    assert code == 0
+    assert payload["result_type"] == "query.backlinks"
+    assert calls == [str(root / ".draft/operations" / pending.operation_id / "attempt")]
+    assert not (root / ".draft/trash/outgoing" / pending.operation_id).exists()
+
+
 def test_check_does_not_advance_due_package(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

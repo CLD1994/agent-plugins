@@ -86,3 +86,16 @@ Linux / Python 3.12，开发分支 `4bd5f9a` runtime。CLI 错误通道、事务
 | 提交完成但模拟丢失回执 | 无 JSON | 页面已确认；新进程公开查询回读 `confirmed`。非零退出由夹具模拟回执丢失，不是 Draft 的业务退出码。 |
 
 不能靠退出码、`ok:false` 或粗粒度 I/O 错误判断是否写入。最后一个样本模拟的是提交成功但响应不可见，并不证明任意无响应操作都成功。
+
+## 第五批基线验证：受管预演与回收交接
+
+固定 Linux 候选 `5cc6eb5`。四个独立受管根各有一个超过恢复期一天的回收包。真实 CLI 入口处理请求，交接只用移动至独立临时目录的替身，不调用系统回收站。
+
+| CLI 场景 | CLI 结果 | 交接次数 | 到期包与日志 |
+| --- | --- | ---: | --- |
+| 有效的 `status set --dry-run` | 退出 0，`plan` | 1 | 回收包不再保留，日志为 `completed` |
+| 对不存在页面的 `status set --dry-run` | 退出 2，`page.not_found` | 1 | 同上 |
+| 有效的普通 backlinks 查询 | 退出 0，`query.backlinks` | 1 | 同上，正对照 |
+| 对不存在页面正式执行 `status set` | 退出 2，`page.not_found`，`write_outcome: not_written` | 1 | 同上；`not_written` 仅指本次请求的页面写入 |
+
+两种预演都与「不自动推进」的现行规格不符。仅在[预演修复](../dry-run-no-trash-handoff/proposal.md)中纠正这一点。正式执行的拒绝顺序仍有差距，不把一次缺页实测当成对所有前置条件的结论。
