@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：汇总插件如何发现可用的关系能力。** 关系是可选增强；没有关系插件时，汇总仍能工作。接下来确定汇总按固定插件身份找关系，还是通过 Draft 查找与当前 Wiki 兼容且获准的关系能力。
+**下一项讨论：发现能力后怎样取得关系数据。** 汇总向 Draft 查询是否有可用的关系查询能力。接下来讨论由 Draft 按需转交查询，还是由提供关系能力的插件先产出供汇总读取的快照。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -252,3 +252,7 @@
 2026 年 12 月 18 日，蓝度确认：没有关系插件时，结论汇总仍能按页面生成；存在可用的关系插件时，可增强汇总。汇总需要能辨认关系插件是否可用。基础汇总没有关系输入，不能据此写成「没有质疑」。能否调用、查询失败如何处理、以及已生成汇总如何区分输入来源，仍要分别设计。
 
 后续验收应区分三种事实：关系能力没有提供；查询成功且在获准范围内结果为空；关系能力已启用但查询失败或结果无法核实。不要用一项空值表达三种结果。关系能力在使用旧汇总或发布新汇总前发生变化时，须另行核实所用证据。
+
+### 汇总向 Draft 发现关系查询能力
+
+2026 年 12 月 18 日，蓝度确认：汇总插件向 Draft 查询当前 Wiki 是否有可用的关系查询能力，不依赖固定的关系插件标识。Draft 按安装、启用、接口兼容性及授权判断能力是否可用。发现能力不执行查询、不扩大授权。如何选定提供者、怎样调用以及如何传递来源证据仍需设计。
