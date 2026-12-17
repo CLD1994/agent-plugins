@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：怎样迁移尚未标记的现有关系。** 新格式的引用值会带统一标记。接下来决定已在 Wiki 里使用的关系如何换到新格式，以及迁移期间如何避免移页改漏链接。
+**下一项讨论：汇总插件需要关系时，关系插件不在怎么办。** 已确认旧关系按 Wiki 预演后显式迁移；接下来要决定关系来源不可用时，汇总请求是报错还是可明确生成不含关系的版本。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -237,7 +237,11 @@
 
 ### 页头引用使用统一标记
 
-2026 年 12 月 18 日，蓝度确认在引用值旁使用统一格式标记。Draft 根据标记识别页面引用，不将恰好含有相同路径的普通文字当成引用，也不需要加载插件或读取插件声明才能识别。标记的具体语法和已有 `relations` 数据的迁移方式仍需确定。
+2026 年 12 月 18 日，蓝度确认在引用值旁使用统一格式标记。Draft 根据标记识别页面引用，不将恰好含有相同路径的普通文字当成引用，也不需要加载插件或读取插件声明才能识别。标记的具体语法仍需确定。
+
+### 已有关系按 Wiki 预演后显式迁移
+
+2026 年 12 月 18 日，蓝度确认：先按 Wiki 预演，列出将改写的文件、引用目标和无法确认的条目，再由维护者明确批准迁移。普通读取或写入不自动转换旧关系。迁移完成前不能把尚未转换的 Wiki 按新格式处理。移页不能因此漏掉仍存在的旧引用，具体迁移的写入和恢复边界另行设计。
 
 ### 页面新增和页面更新分别通知
 
