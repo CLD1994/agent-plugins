@@ -104,3 +104,8 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 `test_plugin_handoff_adapter.py` 只验证现有 Linux Freedesktop 回收适配器。测试在子进程
 导入 Send2Trash 前设置独立 `XDG_DATA_HOME`，并先核对后端和设备，避免写入日常回收站。
 不满足隔离条件的环境跳过；这项验证不代表插件交接入口或其他系统回收后端已交付。
+
+`handoff-receipt` 只投影旧内置路径的条目级证据，不是插件执行入口或逐次尝试回执。
+修改查证时运行 `test_plugin_handoff_receipts.py`，核对操作前保存的查找依据、适配器前后
+中断、日志可见但尚未确认、回复丢失及重复只读查询。它不得启动 Wasm、子进程、维护、
+恢复或重试。真实系统回收的隔离准备与独立读回共用 `tests/integration/handoff_support.py`。
