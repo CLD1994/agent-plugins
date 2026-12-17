@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：页头的关系如何引用其他页面。** 已确定正式关系由插件负责、数据留在 Markdown 页头。接下来决定移页时如何保住引用，也要考虑插件停用时的表现。首版通知中，页面新增与页面更新已经确定分开。
+**下一项讨论：如何在页头区分页面引用和普通文字。** 已确定引用保留可读路径，移页时由 Draft 更新。接下来决定 Draft 依据什么格式认出引用，不扫描任意字符串或运行关系插件。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -229,7 +229,11 @@
 
 ### 正式关系保存在 Markdown 页头
 
-2026 年 12 月 18 日，蓝度确认关系数据继续写在页面的 Markdown 页头，随页面阅读并在 Git 中查看变化。关系插件解释「依赖」「质疑」等关系类型并负责相应规则。下一步确定页头如何引用另一篇页面，以及移动时如何维护引用；兼容策略仍待讨论。现行规格不变。
+2026 年 12 月 18 日，蓝度确认关系数据继续写在页面的 Markdown 页头，随页面阅读并在 Git 中查看变化。关系插件解释「依赖」「质疑」等关系类型并负责相应规则。现行规格不变。
+
+### 移页更新页头中的可读路径
+
+2026 年 12 月 18 日，蓝度确认页头中的关系目标保留可读路径。Draft 移动或改名页面时，同一次操作更新明确标记、仍指向原页面的引用。关系插件停用不影响这项路径维护；Draft 不解释关系的业务含义，也不把任意看起来像路径的文字当成引用。引用标记的格式和现有数据的兼容策略尚待讨论。
 
 ### 页面新增和页面更新分别通知
 
