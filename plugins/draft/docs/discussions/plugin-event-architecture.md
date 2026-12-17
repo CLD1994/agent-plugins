@@ -2,7 +2,7 @@
 
 [主讨论](current-spec-review.md#功能插件的公共边界) · [回收推进](../proposals/event-driven-trash/proposal.md) · [结论汇总](../proposals/reactive-conclusions/proposal.md)
 
-**当前状态（12 月 18 日）：运行、授权、写入和查证的原则已确定；首版生命周期通知及宿主接口的完整清单仍在讨论。** 已确定的交付行为见[提案](../proposals/plugin-host-interface/proposal.md)和[目标规格](../proposals/plugin-host-interface/specs/plugin-host.md)。本文先列本轮要决定的问题；下方保留各项决定的依据。尚未开始实现。
+**当前状态（12 月 18 日）：首版核心通知、宿主接口范围、运行及授权边界已确认。** 已确定的交付行为见[提案](../proposals/plugin-host-interface/proposal.md)和[目标规格](../proposals/plugin-host-interface/specs/plugin-host.md)。本文先列本轮要决定的问题；下方保留各项决定的依据。尚未开始实现。
 
 ## 为什么单独讨论
 
@@ -10,17 +10,13 @@
 
 [现行交付规格](../spec/delivery/plugin-and-entrypoints.md#责任边界)的 `SessionStart` 是宿主与 Draft 的接入事实；[运行时的现行接口](../spec/runtime/interface.md)定义核心封闭请求。两者都不等于 Draft 功能插件接口。没有证据表明下面的功能插件框架已经实现。
 
-## 本轮接续：首版通知、接口和数据归属
+## 首版讨论收尾
 
-**已经确定的是扩展边界，不是具体入口的清单。** Draft 在核心操作确认成功后只发通用通知；插件按授权读数据并主动调用能力。Agent 显式调用插件命令是独立入口。普通查询提供的维护机会与「已保存」通知不同；漏掉通知后按当前状态补办，不逐条重放。具体规则不在本节重复，以上方目标规格为准。
+首版的六类核心通知、四组宿主接口和数据归属见上方提案及目标规格。这里保留决策依据，不替代现行规格。
 
-| 还需决定 | 到什么程度可以写进规格 |
-| --- | --- |
-| 插件能调用哪些接口？ | 逐项写明谁能调用、允许处理什么对象、动作是否会写入、失败返回什么。用于讨论的起点：读取和查询授权页面及关系、发布插件自己的派生页、查询获准的回收记录、发起单项系统回收。尚未把这一组当成完整首版清单。 |
-| 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
-| Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：首版宿主接口清单。** 六类核心通知和按能力通用分发已确定，接下来用关系、汇总、回收三个场景核对插件可调用的完整清单。
+
+**接续：** 本轮确认接口范围，没有授权开始实现。若推进后续工作，以目标规格整理接口与验收计划。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -294,7 +290,7 @@
 
 蓝度确认提供方在静态清单声明能力、接口版本及入口。调用方按能力请求，Draft 的通用分发器在当前 Wiki 内查登记记录，核对启用、兼容性与双方权限，再把请求交给获准的提供方。没有提供者和有多个但未选定是不同情况；遇到后者明确报告，不按安装顺序猜。首版不允许插件按名字任意互调。
 
-### 首版宿主接口清单（待确认）
+### 已确认：首版宿主接口清单
 
 - **读取 Wiki：** 查找和读取获准的页面、页头字段及链接，读取当前 Wiki 的普通插件设置。
 - **写入 Wiki：** 单笔更新插件自己获准写入的页头字段，可同时更新多页；另用派生页发布接口写入经核实的生成结果。
@@ -302,4 +298,4 @@
 - **回收交接：** 读取获准的回收记录，对单个获准条目发起系统回收操作，并取得独立的动作结果。
 - **Agent 的管理入口：** 安装、启停、授权、卸载、发现和执行插件命令、只读查证，以及独立的恢复动作。不作为插件可以调用的管理权限。
 
-这是首版清单，不是命令和字段定稿。业务例子分别是关系写入、结论汇总、系统回收。
+蓝度确认上述四组宿主接口；Agent 的管理入口独立。命令和参数编码不是本轮定稿内容。
