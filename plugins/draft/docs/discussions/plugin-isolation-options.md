@@ -2,7 +2,9 @@
 
 [架构主讨论](plugin-event-architecture.md) · 2026-12-17：基于公开证据的方案，未在 Draft 或目标电脑实装。
 
-## 建议：Wasmtime + Draft 宿主管能力
+## 首选验证：按需 Wasmtime，不链接通用 WASI
+
+蓝度认同[声明式优先与版本级治理](steam-workshop-mod-security.md)的方向。先按两条路径验证：数据包由核心解释，未运行 Wasm 插件的命令不加载运行时；真正有编程需求的插件才使用 Wasmtime。先使用小型 Wasm 核心模块与少量明确的宿主接口，不把 WASI 或组件层 SDK 作为第一阶段前提。此首选是待验证判断，不等于批准实现、安装或认定运行性能达标。
 
 Draft 仍是 Python CLI。插件编译成 Wasm 文件；Draft 创建受限实例并只连接明确列出的宿主函数，不提供通用 WASI 文件系统、环境变量、网络、进程接口，也不把 Wiki 目录映射进去。声明的能力与维护者按库授予的能力取交集，升级增加能力需要新授权；不把库里的插件声明当作执行授权。宿主从本次调用的授权上下文判断插件及库，不相信插件自报的库、路径或身份。
 
@@ -18,6 +20,10 @@ Draft 仍是 Python CLI。插件编译成 Wasm 文件；Draft 创建受限实例
 | 原生可执行文件 + OS 沙箱 | [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation)提供本机隔离原语，可以支持既有二进制 | Linux 和 Windows 的安装、权限模型与测试分别负责；普通子进程和 JSON 消息不等于实际隔离，留作有原生扩展需求时评估。 |
 
 Wasm 指令/内存/运行时间须设上限。宿主函数也需要自己的超时、输入大小与调用次数预算：Wasmtime 官方说明 [fuel 与 epoch 不会中断卡在宿主函数里的执行](https://docs.wasmtime.dev/api/wasmtime/struct.Config.html)。同进程嵌入也不是操作系统层面的故障隔离；若需要硬停止或更强故障隔离，可将 Wasm host 放进受控 worker，不让第三方任意本机程序冒充受限插件。不能建立承诺的限制时关闭该插件能力，核心流程继续按既有规则处理。
+
+## 为什么不是现在就做原生沙箱
+
+优先验证 Python host 与官方 Windows ARM64 wheel 可组成最短实现路径，免为 Windows 和 Linux 各造一套权限规则。若完整命令冷启动达不到轻量要求，保持宿主能力协议，用同一合成插件比较 [Wasmi](https://github.com/wasmi-labs/wasmi)或独立受控 worker；解释器不现场生成本机机器码，但解析和实例化等成本仍存在，也未验证 Python/ARM64 集成与整体速度。普通裸进程不作为降级方案。
 
 ## 最小验证，不先迁移现有功能
 
