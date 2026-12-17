@@ -12,7 +12,9 @@ Draft 按 Wiki 和已核验的插件身份记录授权。插件运行时，可�
 
 从某个 Wiki 卸载插件时，Draft 撤销该 Wiki 对这个插件的授权。重新安装以后，维护者必须重新授权；同一个发布者也不能沿用卸载前的权限。
 
-[卸载授权决定](../../../discussions/plugin-event-architecture.md#卸载撤销授权) · [停用决定](../../../discussions/plugin-event-architecture.md#停用保留原授权)
+卸载只清理 Draft 能确认只归该插件、可以重建且不用于恢复未完成操作的缓存。Draft 保留插件设置、已发布的派生页和操作回执；不能确认归属或能否重建的文件也保留。
+
+[卸载数据决定](../../../discussions/plugin-event-architecture.md#卸载只清可重建缓存) · [卸载授权决定](../../../discussions/plugin-event-architecture.md#卸载撤销授权) · [停用决定](../../../discussions/plugin-event-architecture.md#停用保留原授权)
 
 ## 命令发现、身份与兼容
 

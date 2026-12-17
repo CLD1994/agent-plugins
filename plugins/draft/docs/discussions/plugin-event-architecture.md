@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：卸载后保留哪些数据。** 停用和卸载对授权的影响已经确定，见下文。接下来分别讨论设置、可重建缓存、生成的 Markdown 和操作回执，不把文件清理当成撤销权限的一部分。
+**下一项讨论：换电脑时，插件设置是否随 Wiki 同步。** 卸载保留哪些内容已经确定，见下文。接下来决定另一台电脑打开同一个 Wiki 时，能否复用普通设置，以及怎样不把设置误当安装、启用或授权。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -32,7 +32,11 @@
 
 ### 卸载撤销授权
 
-2026 年 12 月 18 日，蓝度确认：从某个 Wiki 卸载插件，Draft 撤销该 Wiki 对插件的授权。即使以后装回同一发布者的插件，也必须重新授权。这里决定的是访问权限；卸载后哪些文件保留、哪些由独立操作清理，仍待讨论。
+2026 年 12 月 18 日，蓝度确认：从某个 Wiki 卸载插件，Draft 撤销该 Wiki 对插件的授权。即使以后装回同一发布者的插件，也必须重新授权。卸载与文件清理分开判断。
+
+### 卸载只清可重建缓存
+
+2026 年 12 月 18 日，蓝度确认：卸载可以清理 Draft 能确认只归该插件、可重建且不含恢复所需数据的缓存。插件设置、已发布的派生 Markdown 页和 Draft 的操作回执保留。不能确认归属或能否重建的文件不自动删除。是否随 Wiki 同步普通设置另行讨论。
 
 ## 已确认的方向：从第一天按第三方扩展设计
 
