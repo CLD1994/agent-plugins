@@ -3,13 +3,13 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/initialization-and-platform.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/lifecycle-and-handoff.md
+  - plugins/draft/docs/specs/runtime/recovery.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-operation-runtime-foundation/map.md
 Type: grilling
 Labels: wayfinder:grilling
@@ -33,9 +33,9 @@ Blocked by:
 ## 讨论依据与所需产物
 
 读取父任务 `Design-Refs` 指向的七份设计规格，并消费
-[页面编辑](../../../plugins/draft/docs/spec/draft/page-edits.md)、
-[状态与关系](../../../plugins/draft/docs/spec/draft/status-and-relations.md)以及
-[Check 门禁](../../../plugins/draft/docs/spec/draft/query-check-and-output.md#check-门禁与副作用)已定义的领域事实。
+[页面编辑](../../../plugins/draft/docs/specs/draft/page-edits.md)、
+[状态与关系](../../../plugins/draft/docs/specs/draft/status-and-relations.md)以及
+[Check 门禁](../../../plugins/draft/docs/specs/draft/query-check-and-output.md#check-门禁与副作用)已定义的领域事实。
 领域依赖不扩张本任务的 runtime 父范围；需要领域实现时另列对应入口。
 
 - 沿调用方请求、所消费事实、预演、自动阶段、最终计划、写入记录、内容与 authority、派生资料、

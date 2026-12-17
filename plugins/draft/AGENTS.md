@@ -6,7 +6,15 @@
 ## 规格入口
 
 现行设计规格从根目录 `CONTEXT-MAP.md`、本插件 `CONTEXT.md` 和
-[设计规格入口](docs/spec/index.md) 定位；`docs/adr/` 解释架构取舍。
+[设计规格入口](docs/specs/index.md) 定位；`docs/adr/` 解释架构取舍。
+
+## 变更文档
+
+启动新功能或改动行为前，先读取 [Sword brainstorming](../sword/skills/brainstorming/SKILL.md)。讨论放在 `docs/discussions/`。
+
+接手一项改动时，先读 `docs/proposals/<变更>/proposal.md`，看为什么改、改什么，再沿链接读目标规格和相关设计。想知道当前承诺什么，改读 [现行规格入口](docs/specs/index.md)，不把提案、计划或 ADR 当作现行行为。
+
+追查来源时沿反向链接读当时的讨论或固定 Git 版本，不改写历史定位符。已有 `.scratch/` 任务继续做执行跟踪，不复制提案正文。
 
 ## 测试布局
 

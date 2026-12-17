@@ -3,13 +3,13 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/initialization-and-platform.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/lifecycle-and-handoff.md
+  - plugins/draft/docs/specs/runtime/recovery.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-operation-runtime-foundation/spec.md
 Labels: wayfinder:map
 
@@ -20,7 +20,7 @@ Labels: wayfinder:map
 
 ## 说明与固定安排
 
-- 行为只从[当前规格入口](../../plugins/draft/docs/spec/index.md)及 owner 读取；本图只组织实施路线。
+- 行为只从[当前规格入口](../../plugins/draft/docs/specs/index.md)及 owner 读取；本图只组织实施路线。
 - 用户已确认 runtime 使用独立实施分支分阶段完成，配套链路验收后再合入 `main`。各阶段验证自己交付的契约；
   最终合入还必须有覆盖所有相关切片的集成与验证任务，追踪正常、失败、重试、恢复和可观察结果。建立该任务及其
   阻塞边属于路线拆分的必要产物，不能把若干局部门禁通过当作整条链路完成。

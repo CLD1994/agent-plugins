@@ -3,21 +3,21 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/page-edits.md
-  - plugins/draft/docs/spec/draft/structure.md
-  - plugins/draft/docs/spec/draft/resources-and-links.md
-  - plugins/draft/docs/spec/draft/conclusions.md
-  - plugins/draft/docs/spec/draft/trash-and-restore.md
-  - plugins/draft/docs/spec/draft/query-check-and-output.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/initialization-and-platform.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/lifecycle-and-handoff.md
+  - plugins/draft/docs/specs/runtime/recovery.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/draft/pages-and-navigation.md
+  - plugins/draft/docs/specs/draft/status-and-relations.md
+  - plugins/draft/docs/specs/draft/page-edits.md
+  - plugins/draft/docs/specs/draft/structure.md
+  - plugins/draft/docs/specs/draft/resources-and-links.md
+  - plugins/draft/docs/specs/draft/conclusions.md
+  - plugins/draft/docs/specs/draft/trash-and-restore.md
+  - plugins/draft/docs/specs/draft/query-check-and-output.md
 
 ## 用途
 

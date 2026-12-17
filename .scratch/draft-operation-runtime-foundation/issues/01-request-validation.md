@@ -3,9 +3,9 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-operation-runtime-foundation/spec.md
 
 ## 交付结果与范围
@@ -19,10 +19,10 @@ CLI 和非 CLI 公共调用使用同一套封闭请求校验规则。请求无�
 ## 父任务与权威来源
 
 - 父任务：[Draft operation runtime 基础实施任务](../spec.md)。本任务只收窄父范围，不修改父任务。
-- 从[上下文路由](../../../CONTEXT-MAP.md)、[Draft 词汇](../../../plugins/draft/CONTEXT.md)和[规格入口](../../../plugins/draft/docs/spec/index.md)读取当前行为。
-- [运行时公共接口](../../../plugins/draft/docs/spec/runtime/interface.md)：完整读取公开入口、共用值、输入校验、各封闭 request、CLI 语法及 mode 规则；它是输入规则的唯一来源。
-- [准入与操作计划](../../../plugins/draft/docs/spec/runtime/admission-and-effects.md)：request shape 先于 root 和所有副作用的顺序与零写边界。
-- [公共结果、错误与可观测性](../../../plugins/draft/docs/spec/runtime/errors-and-observability.md)：请求错误的 envelope、字段定位、reason、退出码和输出通道。
+- 从[上下文路由](../../../CONTEXT-MAP.md)、[Draft 词汇](../../../plugins/draft/CONTEXT.md)和[规格入口](../../../plugins/draft/docs/specs/index.md)读取当前行为。
+- [运行时公共接口](../../../plugins/draft/docs/specs/runtime/interface.md)：完整读取公开入口、共用值、输入校验、各封闭 request、CLI 语法及 mode 规则；它是输入规则的唯一来源。
+- [准入与操作计划](../../../plugins/draft/docs/specs/runtime/admission-and-effects.md)：request shape 先于 root 和所有副作用的顺序与零写边界。
+- [公共结果、错误与可观测性](../../../plugins/draft/docs/specs/runtime/errors-and-observability.md)：请求错误的 envelope、字段定位、reason、退出码和输出通道。
 
 本任务不复制请求字段全集或错误登记表；实现与测试都必须能对应到上述 owner 的具体规则。
 

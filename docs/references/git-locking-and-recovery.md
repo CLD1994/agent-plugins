@@ -62,6 +62,6 @@ Git 的对象库是内容寻址且大部分对象不可变，`git fsck` 可以�
 ## 对 Draft 的适用边界
 
 本参考保留 Git 源码观察，供比较本地锁与原子发布机制时查证。Draft 的当前行为由
-[运行时准入规格](../../plugins/draft/docs/spec/runtime/admission-and-effects.md) 和
-[运行时恢复规格](../../plugins/draft/docs/spec/runtime/recovery.md) 定义；架构取舍见
+[运行时准入规格](../../plugins/draft/docs/specs/runtime/admission-and-effects.md) 和
+[运行时恢复规格](../../plugins/draft/docs/specs/runtime/recovery.md) 定义；架构取舍见
 [受协调 writer 的显式恢复边界](../../plugins/draft/docs/adr/0001-coordinated-recovery-writers.md)。

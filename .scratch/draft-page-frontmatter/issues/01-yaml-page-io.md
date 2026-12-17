@@ -3,17 +3,17 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/page-edits.md
-  - plugins/draft/docs/spec/draft/structure.md
-  - plugins/draft/docs/spec/draft/resources-and-links.md
-  - plugins/draft/docs/spec/draft/conclusions.md
-  - plugins/draft/docs/spec/draft/trash-and-restore.md
-  - plugins/draft/docs/spec/draft/query-check-and-output.md
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/draft/pages-and-navigation.md
+  - plugins/draft/docs/specs/draft/status-and-relations.md
+  - plugins/draft/docs/specs/draft/page-edits.md
+  - plugins/draft/docs/specs/draft/structure.md
+  - plugins/draft/docs/specs/draft/resources-and-links.md
+  - plugins/draft/docs/specs/draft/conclusions.md
+  - plugins/draft/docs/specs/draft/trash-and-restore.md
+  - plugins/draft/docs/specs/draft/query-check-and-output.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 
 ## 交付结果与范围
 
@@ -26,15 +26,15 @@ Draft 能读取符合现行合同的 YAML 页面头部，所有生成或修改�
 ## 权威来源
 
 先按[上下文路由](../../../CONTEXT-MAP.md)、[Draft 词汇](../../../plugins/draft/CONTEXT.md)和
-[当前规格入口](../../../plugins/draft/docs/spec/index.md)定位行为，再读取以下对应章节及其直接依赖：
+[当前规格入口](../../../plugins/draft/docs/specs/index.md)定位行为，再读取以下对应章节及其直接依赖：
 
-- [页面头部与正文边界](../../../plugins/draft/docs/spec/draft/pages-and-navigation.md#页面头部与正文边界)：分隔行、解析次序、正文隔离与原始位置。
-- [YAML 页面头部结构](../../../plugins/draft/docs/spec/draft/status-and-relations.md#yaml-页面头部结构)：字段形状、认证顺序、稳定写回与正文保留；同页的状态／关系规则约束字段语义。
-- [创建、状态与关系编辑](../../../plugins/draft/docs/spec/draft/page-edits.md#创建状态与关系编辑)和[结构操作](../../../plugins/draft/docs/spec/draft/structure.md)：各入口拥有的字段变化、parent／关系目标与路径 mapping 的一致性。
-- [资源与链接](../../../plugins/draft/docs/spec/draft/resources-and-links.md)、[查询与检查](../../../plugins/draft/docs/spec/draft/query-check-and-output.md)：头部信息不进入正文资源；诊断选择、抑制与定位。
-- [结论快照](../../../plugins/draft/docs/spec/draft/conclusions.md)：结论制品的固定头部、解析和目标 span；本任务不重做结论成员资格或生成状态的持久化设计。
-- [Trash 与 Restore](../../../plugins/draft/docs/spec/draft/trash-and-restore.md)：页面字节保留及父页维护的消费边界。
-- [公共错误投影](../../../plugins/draft/docs/spec/runtime/errors-and-observability.md)：本任务涉及的页面诊断外壳、机器字段与输出通道。
+- [页面头部与正文边界](../../../plugins/draft/docs/specs/draft/pages-and-navigation.md#页面头部与正文边界)：分隔行、解析次序、正文隔离与原始位置。
+- [YAML 页面头部结构](../../../plugins/draft/docs/specs/draft/status-and-relations.md#yaml-页面头部结构)：字段形状、认证顺序、稳定写回与正文保留；同页的状态／关系规则约束字段语义。
+- [创建、状态与关系编辑](../../../plugins/draft/docs/specs/draft/page-edits.md#创建状态与关系编辑)和[结构操作](../../../plugins/draft/docs/specs/draft/structure.md)：各入口拥有的字段变化、parent／关系目标与路径 mapping 的一致性。
+- [资源与链接](../../../plugins/draft/docs/specs/draft/resources-and-links.md)、[查询与检查](../../../plugins/draft/docs/specs/draft/query-check-and-output.md)：头部信息不进入正文资源；诊断选择、抑制与定位。
+- [结论快照](../../../plugins/draft/docs/specs/draft/conclusions.md)：结论制品的固定头部、解析和目标 span；本任务不重做结论成员资格或生成状态的持久化设计。
+- [Trash 与 Restore](../../../plugins/draft/docs/specs/draft/trash-and-restore.md)：页面字节保留及父页维护的消费边界。
+- [公共错误投影](../../../plugins/draft/docs/specs/runtime/errors-and-observability.md)：本任务涉及的页面诊断外壳、机器字段与输出通道。
 - [页面头部使用 YAML 的理由](../../../plugins/draft/docs/adr/0012-page-metadata-uses-yaml-frontmatter.md)。
 
 这些引用是行为来源；下文只组织实现与验收，不构成另一份字段或错误登记表。
@@ -67,7 +67,7 @@ Draft 能读取符合现行合同的 YAML 页面头部，所有生成或修改�
 - [ ] 状态或关系编辑前后的正文按原字节比较；包含非 ASCII 内容、多行头部和不同换行形式的原文位置测试能发现偏移错误。
 - [ ] 上表所有入口均有相应单元或真实协作集成证据；验证写出后再次读取、头部形似 Markdown 的内容隔离，以及修改／恢复后的头部可读性。
 - [ ] 机器 code、details、退出码按对应 owner 精确验证；人类文案验证输入事实与结构，不复制整段文案作为协议。
-- [ ] 标题与导航、结论标签按[标题与链接文字](../../../plugins/draft/docs/spec/draft/pages-and-navigation.md#标题与链接文字)认证；纯文本请求经转义生成后，解析值与请求相同，且不会生成被禁止的内联结构。
+- [ ] 标题与导航、结论标签按[标题与链接文字](../../../plugins/draft/docs/specs/draft/pages-and-navigation.md#标题与链接文字)认证；纯文本请求经转义生成后，解析值与请求相同，且不会生成被禁止的内联结构。
 - [ ] 按[插件测试规范](../../../plugins/draft/AGENTS.md)分别运行受影响的核心与适配层单元、集成及静态检查，列明执行结果和未运行项；完成差异检查及同类读写入口审计。
 
 ## 依赖、集成与停止条件

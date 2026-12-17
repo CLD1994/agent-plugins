@@ -3,10 +3,10 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/resources-and-links.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/draft/pages-and-navigation.md
+  - plugins/draft/docs/specs/draft/status-and-relations.md
+  - plugins/draft/docs/specs/draft/resources-and-links.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 页面读取和检查能够识别合法的 YAML 头部，把头部事实与头部结束后的正文分开，并在不写入任何文件的情况下向调用者提供可验证的页面事实和诊断。

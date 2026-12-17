@@ -3,12 +3,12 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/lifecycle-and-handoff.md
+  - plugins/draft/docs/specs/runtime/recovery.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 让一条人类确认的普通操作从请求进入，到根目录和标记认证、纯计划、锁内重验、唯一事实来源提交、派生结果、清理、释放和公开结果，形成可重复演示的完整闭环；失败后只能由显式恢复继续处理。

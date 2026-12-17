@@ -3,11 +3,11 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/recovery.md
+  - plugins/draft/docs/specs/runtime/initialization-and-platform.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-operation-runtime-foundation/spec.md
 
 ## 交付结果与边界
@@ -24,13 +24,13 @@ Parent: .scratch/draft-operation-runtime-foundation/spec.md
 ## 权威来源
 
 先读取[上下文路由](../../../CONTEXT-MAP.md)、[Draft 词汇](../../../plugins/draft/CONTEXT.md)和
-[规格入口](../../../plugins/draft/docs/spec/index.md)，再按下列 owner 定义行为：
+[规格入口](../../../plugins/draft/docs/specs/index.md)，再按下列 owner 定义行为：
 
-- [准入与操作计划](../../../plugins/draft/docs/spec/runtime/admission-and-effects.md)：live owner、stale record、无 record、try-lock、模式差异、锁内重验及发布顺序。
-- [显式恢复](../../../plugins/draft/docs/spec/runtime/recovery.md)：不抢占 live owner，只有认证证据授权收敛或清理；证据不足、矛盾与耐久失败分别处理。
-- [初始化与平台](../../../plugins/draft/docs/spec/runtime/initialization-and-platform.md)：live OS lock 能力证明、初始化和运行期锁的责任分界；不从本任务推定新的初始页面集合。
-- [权威与派生投影](../../../plugins/draft/docs/spec/runtime/authority-and-projections.md)：私有记录边界、所有权证明、耐久清理和释放约束。
-- [公共错误与结果](../../../plugins/draft/docs/spec/runtime/errors-and-observability.md)：锁/恢复相关既有机器码与输出，不另造公共字段。
+- [准入与操作计划](../../../plugins/draft/docs/specs/runtime/admission-and-effects.md)：live owner、stale record、无 record、try-lock、模式差异、锁内重验及发布顺序。
+- [显式恢复](../../../plugins/draft/docs/specs/runtime/recovery.md)：不抢占 live owner，只有认证证据授权收敛或清理；证据不足、矛盾与耐久失败分别处理。
+- [初始化与平台](../../../plugins/draft/docs/specs/runtime/initialization-and-platform.md)：live OS lock 能力证明、初始化和运行期锁的责任分界；不从本任务推定新的初始页面集合。
+- [权威与派生投影](../../../plugins/draft/docs/specs/runtime/authority-and-projections.md)：私有记录边界、所有权证明、耐久清理和释放约束。
+- [公共错误与结果](../../../plugins/draft/docs/specs/runtime/errors-and-observability.md)：锁/恢复相关既有机器码与输出，不另造公共字段。
 
 架构理由见[受协调 writer](../../../plugins/draft/docs/adr/0001-coordinated-recovery-writers.md)、
 [私有记录](../../../plugins/draft/docs/adr/0004-runtime-records-are-private.md)及

@@ -10,7 +10,7 @@
 
 **不变量**：
 
-- 当前读取路径只能是 `CONTEXT-MAP.md` → `plugins/draft/CONTEXT.md` → `plugins/draft/docs/spec/index.md` → owner 页面或 ADR。
+- 当前读取路径只能是 `CONTEXT-MAP.md` → `plugins/draft/CONTEXT.md` → `plugins/draft/docs/specs/index.md` → owner 页面或 ADR。
 - 页面正文是行为唯一 authority；ADR 只说明取舍，不能补写、覆盖或裁决行为。
 - 资格按行为合同而非日期、目录、实现、测试、issue 状态或工具输出判定。显式 `supersedes` 只覆盖被点名的 section 和行为范围。
 - Git locator 一律为 `<完整 commit>:<仓库相对路径>#<真实 heading>`。历史签署转录固定指向 `#已签署决定迁移摘要`，并以 `signed-Qx` 或 `signed-S1` 旁注说明，不以 `#Qx` 代替 heading。

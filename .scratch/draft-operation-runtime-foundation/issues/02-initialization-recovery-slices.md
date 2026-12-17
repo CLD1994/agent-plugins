@@ -3,12 +3,12 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/initialization-and-platform.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/recovery.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-operation-runtime-foundation/map.md
 Type: grilling
 Labels: wayfinder:grilling
@@ -24,9 +24,9 @@ marker 提交和提交后恢复清理拆成可单独验证的阶段，并确定�
 ## 讨论依据与所需产物
 
 先读取父任务 `Design-Refs` 指向的七份设计规格，重点沿
-[初始化状态表](../../../plugins/draft/docs/spec/runtime/initialization-and-platform.md#初始化状态表)、
-[marker 发布、cleanup 与恢复](../../../plugins/draft/docs/spec/runtime/initialization-and-platform.md#marker-发布cleanup-与恢复)和
-[证据优先恢复表](../../../plugins/draft/docs/spec/runtime/recovery.md#证据优先恢复表)追踪同一现场：
+[初始化状态表](../../../plugins/draft/docs/specs/runtime/initialization-and-platform.md#初始化状态表)、
+[marker 发布、cleanup 与恢复](../../../plugins/draft/docs/specs/runtime/initialization-and-platform.md#marker-发布cleanup-与恢复)和
+[证据优先恢复表](../../../plugins/draft/docs/specs/runtime/recovery.md#证据优先恢复表)追踪同一现场：
 
 - 明确可复用的真实平台和持久化协作者，以及必须共同改变的认证、记录、清理和结果消费者；依据代码事实，不依据模块名称猜测。
 - 把 marker 前后中断、合法 pending、稳定损坏、认证后变化和保存不确定分别归到 owner 既有分区，

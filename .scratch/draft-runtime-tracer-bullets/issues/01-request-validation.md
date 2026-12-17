@@ -3,8 +3,8 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 所有公开命令和公共调用先检查请求的类型、字段、值和组合关系；请求不合法时，在选择或读取 Draft 根目录、创建计划、维护索引、调用外部协作者之前返回统一的请求错误。

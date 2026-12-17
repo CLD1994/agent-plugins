@@ -3,11 +3,11 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/page-edits.md
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/specs/draft/status-and-relations.md
+  - plugins/draft/docs/specs/draft/page-edits.md
+  - plugins/draft/docs/specs/runtime/interface.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/runtime/errors-and-observability.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 对一个合法的页面元数据变更请求，系统先生成可比较的变更前/变更后事实和稳定序列化结果；预演模式只展示计划，不写页面、操作记录、索引或临时材料。

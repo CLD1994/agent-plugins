@@ -3,9 +3,9 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/draft/query-check-and-output.md
+  - plugins/draft/docs/specs/runtime/authority-and-projections.md
+  - plugins/draft/docs/specs/runtime/admission-and-effects.md
+  - plugins/draft/docs/specs/draft/query-check-and-output.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 一次维护从开始到结束使用同一份根目录状态快照。快照包含判断根目录和结论制品状态所需的标记及摘要；如果扫描期间状态改变，系统报告外部变化并放弃混合版本的持久写入。
