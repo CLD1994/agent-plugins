@@ -81,3 +81,5 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 
 核心写入只发布通用的已确认变更，不导入或辨认具体插件。新增通知接线时，应验证
 锁已释放、无变化或未确认写入不通知，以及插件失败不改写核心写入的结果。
+移动、回收和恢复通知使用同一事务的已核验字节与领域移动事实。恢复的页面落盘
+不代表关联清理完成；应通过 `test_plugin_notices.py` 的真实 CLI / Wasm 场景验证。

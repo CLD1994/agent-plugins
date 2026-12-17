@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import uuid
@@ -12,40 +11,14 @@ from typing import Any
 
 import pytest
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "plugin_host" / "counter"
-
-
-def cli(tmp_path: Path, *args: str, no_wasm: bool = False) -> subprocess.CompletedProcess[str]:
-    script = (
-        (
-            "import sys\nclass NoWasm:\n"
-            " def find_spec(self, fullname, *args):\n"
-            '  if fullname == "wasmtime": raise AssertionError("runtime loaded")\n'
-            "sys.meta_path.insert(0, NoWasm())\n"
-        )
-        if no_wasm
-        else ""
-    )
-    return subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            script + "from draft.cli import main; raise SystemExit(main())",
-            *args,
-            "--json",
-        ],
-        env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")},
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-
-
-def result(tmp_path: Path, *args: str, no_wasm: bool = False) -> dict[str, Any]:
-    completed = cli(tmp_path, *args, no_wasm=no_wasm)
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    return json.loads(completed.stdout)
+from tests.integration.plugin_support import (
+    FIXTURE,
+    cli,
+    enable,
+    invoke,
+    manage,
+    result,
+)
 
 
 @pytest.fixture
@@ -81,31 +54,6 @@ def counter(tmp_path: Path) -> tuple[Path, Path, str]:
         no_wasm=True,
     )
     return root, package, installed["plugin_id"]
-
-
-def manage(tmp_path: Path, root: Path, action: str, *args: str) -> dict[str, Any]:
-    return result(tmp_path, "plugin", action, *args, "--root", str(root), "--experimental")
-
-
-def enable(tmp_path: Path, root: Path, plugin_id: str) -> None:
-    manage(tmp_path, root, "enable", plugin_id)
-    manage(tmp_path, root, "grant", plugin_id, "--read", "pages", "--publish", "pages/count.md")
-
-
-def invoke(
-    tmp_path: Path, root: Path, plugin_id: str, invocation_id: str | None = None
-) -> dict[str, Any]:
-    return manage(
-        tmp_path,
-        root,
-        "invoke",
-        plugin_id,
-        "refresh",
-        "--arguments",
-        '{"topic":"pages","target":"pages/count.md"}',
-        "--invocation-id",
-        invocation_id or uuid.uuid4().hex,
-    )
 
 
 def test_installed_counter_and_confirmed_notification(
@@ -161,6 +109,23 @@ def test_counter_preserves_output_template_while_reading_long_pages(
     published = (root / "pages/count.md").read_text()
     assert published.startswith("# 统计\n")
     assert published.endswith("2\n")
+
+
+def test_counter_refreshes_after_move_trash_and_restore(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    moved = result(tmp_path, "move", "pages/a.md", "pages/c.md", "--root", str(root))
+    assert len(moved["plugin_runs"]) == 1 and moved["plugin_runs"][0]["status"] == "completed"
+    assert (root / "pages/count.md").read_text().endswith("2\n")
+    trashed = result(tmp_path, "trash", "pages/c.md", "--root", str(root))
+    assert len(trashed["plugin_runs"]) == 1 and trashed["plugin_runs"][0]["status"] == "completed"
+    assert (root / "pages/count.md").read_text().endswith("1\n")
+    restored = result(tmp_path, "restore", trashed["operation_id"], "--root", str(root))
+    assert len(restored["plugin_runs"]) == 1 and restored["plugin_runs"][0]["status"] == "completed"
+    assert (root / "pages/count.md").read_text().endswith("2\n")
 
 
 def test_unknown_target_and_wiki_authorization(

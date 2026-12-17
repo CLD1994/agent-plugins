@@ -310,6 +310,7 @@ def trash_plan(
         ),
         metadata={"operation_id": operation_id},
         effects=tuple(effects),
+        additional_page_moves=((collapsed_hub, parent_final),) if collapsed_hub else (),
     )
     return plan, package_relative
 
@@ -783,6 +784,9 @@ def _build_restore_plan_impl(
         root_state=root_state,
         observations=observations,
         metadata={"operation_id": restore_id},
+        additional_page_moves=(
+            ((parent_path, hub_path),) if hub_path is not None and collapsed else ()
+        ),
     )
 
 
@@ -1174,7 +1178,7 @@ def restore_retained_trash(
             package=package,
             execution_error=error,
         )
-    return resolve_restore_execution(
+    result = resolve_restore_execution(
         resolved,
         trash_id=operation_id,
         restore_id=restore_id,
@@ -1182,6 +1186,10 @@ def restore_retained_trash(
         package=package,
         execution_error=None,
     )
+    from draft.confirmed_changes import record_confirmed_changes
+
+    record_confirmed_changes(plan, result)
+    return result
 
 
 def _restore_recovery_action(root: Path, restore_id: str, trash_id: str) -> RestoreRecoveryAction:

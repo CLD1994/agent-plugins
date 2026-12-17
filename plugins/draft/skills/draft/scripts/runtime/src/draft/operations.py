@@ -4616,6 +4616,9 @@ def _execute_allocated_plan(
                 applied=False,
             )
         )
+    from draft.confirmed_changes import stage_operation_changes
+
+    stage_operation_changes(plan, operation_id, original_contents)
     changed_paths = public_changed_paths(plan.effects) if plan.effects else None
     metadata = dict(journal.metadata)
     if changed_paths is not None:

@@ -6,13 +6,15 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import cast
 
 import wasmtime
 
 from draft.errors import DraftError
-from draft.plugin_host.contracts import ABI, FUEL, MAX_BYTES, MEMORY_BYTES
+from draft.plugin_host.contracts import ABI, FUEL, MAX_BYTES, MEMORY_BYTES, Capability
 from draft.plugin_host.host import HostSession
+from draft.plugin_host.paths import permits_read
 
 
 def run_module(host: HostSession) -> None:
@@ -77,6 +79,13 @@ def _run_module(host: HostSession) -> None:
                 return write(caller, dest, capacity, host.request.arguments[name].encode("utf-8"))
 
             def context(caller: wasmtime.Caller, ptr: int, capacity: int) -> int:
+                if host.request.notices:
+                    current = host.authorize(Capability.READ)
+                    if any(
+                        not permits_read(current.reads, Path(notice["path"]))
+                        for notice in host.request.notices
+                    ):
+                        raise DraftError("plugin.permission_denied")
                 body = json.dumps(
                     {
                         "command": host.request.command,

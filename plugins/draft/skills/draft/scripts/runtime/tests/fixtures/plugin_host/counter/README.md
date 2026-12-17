@@ -68,18 +68,31 @@ uv run --locked draft plugin invoke ID refresh \
 中断恢复沿用核心日志；插件回执的恢复接线和跨机器派生归属仍需后续验收。
 没有匹配通知、检查清单、查命令和查回执都不加载 Wasmtime。
 
-自动通知目前覆盖受管 `create`、`status set` 与 `relation` 写入确认后产生的页面
-新增和更新；同次写入最多调用一次该插件。普通 Markdown、候选根、其余通知类型
-和查询维护的产品边界与接线仍在计划内。
+自动通知覆盖受管根的页面新增、更新、移动、回收、恢复和链接变更。实验名称为
+`page.created`、`page.updated`、`page.moved`、`page.trashed`、`page.restored` 和
+`links.changed`。同次写入的类型与路径去重，按订阅和读权限合并，同一插件只调用一次。
+移动的旧位置和新位置各提供一条定位通知；只有获准路径会进入插件上下文。
+这仍是实验编码，不冻结正式移动协议或普通 Markdown、候选根的支持范围。
+
+通知依据来自执行器已经校验的写前和写后字节，链接使用同一 Markdown 解析器比较。
+回收在耐久保留态确认，恢复在关联记录清理完成、写锁释放后确认。文件已经可见但
+日志或清理未完成时不通知；Wasm 取得上下文前还会重新核对权限。派生输出不会递归
+触发自身。已有恢复冲突规则继续生效：若插件首次发布新页改变了父导航，不能据插件
+成功绕过恢复核验。计数器往返样本先生成目标页，之后的通知只更新该页。
+
+`notices.wat` 是同一实验 ABI 的独立记录器，将收到的上下文写成派生页，供六类通知
+测试回读核对。可通过 `build.py OUTPUT --wat FILE --manifest FILE` 构建不同清单的样本。
+它不读取 Draft 内部模块。查询维护补办、普通设置同步及其他平台验收仍在计划内。
 
 ## 可重复验证
 
 ```bash
 uv run --locked pytest tests/integration/test_plugin_counter.py -q
 uv run --locked pytest tests/integration/test_plugin_manifest.py -q
+uv run --locked pytest tests/integration/test_plugin_notices.py tests/integration/test_plugin_lifecycle.py -q
 uv run --locked pytest tests/integration/test_plugin_distribution.py -q -m network
 ```
 
 最后一条从实际 wheel 和冷 uv 缓存安装，工作目录没有源码树。它同时验证未授权拒绝、
-主动发布、保存后通知以及用户同名文件保留。固定 WAT、清单和构建脚本随测试维护，
+主动发布、保存/移动/回收/恢复后的通知以及用户同名文件保留。固定 WAT、清单和构建脚本随测试维护，
 不进入 Draft wheel。
