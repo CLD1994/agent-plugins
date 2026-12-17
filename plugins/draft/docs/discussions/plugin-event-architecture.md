@@ -75,3 +75,13 @@
 外部编辑器不参加 Draft 的锁。Draft 可按授权重新检查正文及查询范围、检测冲突，但外部保存可能落在最终校验和发布之间。Linux [建议锁](https://man7.org/linux/man-pages/man2/flock.2.html)不会约束不使用它的编辑器，[原子替换](https://man7.org/linux/man-pages/man2/rename.2.html)也不是同一时刻提交多份源文件和汇总的事务。若系统必须提供严格的一致性，参与该承诺的修改必须走同一事务边界，或先提交到 Draft 管理的不可变版本；后一方案只能承诺该版本的新鲜度，不等于外部工作区最新。
 
 建议保留外部 Markdown 编辑：Draft 内部并发承诺严谨的重验与提交；直接编辑使用发现冲突、下次显式读取补办的契约，不能把已经发现过期或无法验证的汇总当最新。若检测持续变化，可有限重试或明确失败，不长时间锁库；已成功页面写入保持成功，派生结果失败另报。不承诺文件发布后没有新的修改。保障范围先确认，依赖集合还是全库校验、重试上限和并行调度再谈。
+
+#### 文本编辑器的可借鉴做法
+
+- [VS Code 保存冲突](https://code.visualstudio.com/docs/editing/getting-started/tips-and-tricks#_save-conflicts)：保存发现磁盘版已变化，先比较盘上版本与未保存文本，再让人选择如何处理，不静默覆盖。
+- [Vim 的外部变更提示](https://vimhelp.org/editing.txt.html)：某些路径发现文件在读取后被改动时提示；[autoread](https://vimhelp.org/options.txt.html#%27autoread%27)可自动重新读取外部变更且没有未保存编辑的缓冲区。不是跨应用写锁。
+- [GNU Emacs 手册的 Interlocking](https://www.gnu.org/software/emacs/manual/pdf/emacs.pdf#page=192)：应用间遵守同一锁协议可以提醒或阻止同时编辑；另在保存前检查文件是否已从外部修改，两层机制都保留。不能让不识别锁的应用变成协作写者。
+- [Obsidian Vault 指南](https://docs.obsidian.md/plugins/vault)直接描述异步更新：读原文 → 异步计算 → 进入 `Vault.process()` 时比对实际传入的当前文本。不同即重试或询问。这是 Obsidian API 内的单文件处理方式，不是 Draft 可借用的跨进程、跨多页事务。
+- [Git update-ref](https://git-scm.com/docs/git-update-ref)有预期旧对象的条件更新，是共享提交边界中的参考；[git merge-file](https://git-scm.com/docs/git-merge-file)用共同底稿、当前版和另一版合并，仅解决文本层面，不证明领域规则仍成立。
+
+建议根据写入性质分流：**用户正文的有意编辑**冲突时保留磁盘现状、保留候选和差异；有共同底稿时可显式生成三方合并预览，校验后再应用，不静默覆盖。**可重建的派生产物**不合并两份旧输出；来源变化时从最新已授权的来源重算，目标文件有人改过属于独立冲突，不能因重算就覆盖。来源验证不仅是比较已读文件摘要，还要考虑查询成员变化。外部编辑自由和拒写粒度仍待确认；没有实施。
