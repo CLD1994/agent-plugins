@@ -136,9 +136,9 @@ def test_literal_owner_gate_reports_unregistered_consumer_literal(tmp_path: Path
     consumer = tmp_path / "consumer.py"
     consumer.write_text('code = "operation.plan_invalid"\n', encoding="utf-8")
 
-    assert _literal_owner_offenders_in_paths(
-        (consumer,), frozenset({OPERATION_PLAN_INVALID})
-    ) == {consumer: [(1, OPERATION_PLAN_INVALID)]}
+    assert _literal_owner_offenders_in_paths((consumer,), frozenset({OPERATION_PLAN_INVALID})) == {
+        consumer: [(1, OPERATION_PLAN_INVALID)]
+    }
 
 
 def test_root_and_query_codes_have_one_literal_owner() -> None:
@@ -335,6 +335,43 @@ VOCABULARY_OWNER = RUNTIME_ROOT / "src/draft/vocabulary.py"
 _VOCABULARY_VALUES: frozenset[str] = frozenset(
     member.value for enum in (StatusCode, RelationCode) for member in enum
 )
+# 回收回执与页面状态是独立协议；只认可其明确的枚举定义，不豁免整个模块。
+_INDEPENDENT_STATUS_DECLARATION = (
+    Path("src/draft/plugin_host/handoff_receipts.py"),
+    "HandoffStatus",
+    "CONFIRMED",
+    "confirmed",
+)
+
+
+def _vocabulary_literals_in_source(path: Path, source: str) -> list[tuple[int, str]]:
+    tree = ast.parse(source, filename=str(path))
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    hits: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            continue
+        if node.value not in _VOCABULARY_VALUES:
+            continue
+        parent = parents.get(node)
+        # JSON 字段名（dict 键）不是协议值发射。
+        if isinstance(parent, ast.Dict) and node in parent.keys:
+            continue
+        if isinstance(parent, ast.Assign) and len(parent.targets) == 1:
+            target = parent.targets[0]
+            owner = parents.get(parent)
+            if (
+                isinstance(target, ast.Name)
+                and isinstance(owner, ast.ClassDef)
+                and any(isinstance(base, ast.Name) and base.id == "StrEnum" for base in owner.bases)
+                and (path, owner.name, target.id, node.value) == _INDEPENDENT_STATUS_DECLARATION
+            ):
+                continue
+        hits.append((node.lineno, node.value))
+    return sorted(set(hits))
 
 
 def _vocabulary_literal_offenders() -> dict[str, list[tuple[int, str]]]:
@@ -342,23 +379,9 @@ def _vocabulary_literal_offenders() -> dict[str, list[tuple[int, str]]]:
     for path in sorted((RUNTIME_ROOT / "src/draft").rglob("*.py")):
         if path == VOCABULARY_OWNER:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        parents: dict[ast.AST, ast.AST] = {}
-        for node in ast.walk(tree):
-            for child in ast.iter_child_nodes(node):
-                parents[child] = node
-        hits: list[tuple[int, str]] = []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
-                continue
-            if node.value not in _VOCABULARY_VALUES:
-                continue
-            parent = parents.get(node)
-            # JSON 字段名（dict 键）不是协议值发射；只有作为值出现的字面量才计数。
-            if isinstance(parent, ast.Dict) and node in parent.keys:
-                continue
-            hits.append((node.lineno, node.value))
-        hits = sorted(set(hits))
+        hits = _vocabulary_literals_in_source(
+            path.relative_to(RUNTIME_ROOT), path.read_text(encoding="utf-8")
+        )
         if hits:
             offenders[path.relative_to(RUNTIME_ROOT).as_posix()] = hits
     return offenders
@@ -366,6 +389,38 @@ def _vocabulary_literal_offenders() -> dict[str, list[tuple[int, str]]]:
 
 def test_status_and_relation_values_have_one_literal_owner() -> None:
     assert _vocabulary_literal_offenders() == {}
+
+
+def test_independent_handoff_enum_is_not_a_page_status_definition() -> None:
+    assert (
+        _vocabulary_literals_in_source(
+            _INDEPENDENT_STATUS_DECLARATION[0],
+            'class HandoffStatus(StrEnum):\n    CONFIRMED = "confirmed"\n',
+        )
+        == []
+    )
+
+
+def test_independent_owner_still_rejects_raw_values_in_consumers() -> None:
+    assert _vocabulary_literals_in_source(
+        _INDEPENDENT_STATUS_DECLARATION[0],
+        'class HandoffStatus(StrEnum):\n    CONFIRMED = "confirmed"\n'
+        'def emit():\n    return "confirmed"\n',
+    ) == [(4, "confirmed")]
+
+
+def test_same_enum_name_in_another_module_is_not_exempt() -> None:
+    assert _vocabulary_literals_in_source(
+        Path("src/draft/other.py"),
+        'class HandoffStatus(StrEnum):\n    CONFIRMED = "confirmed"\n',
+    ) == [(2, "confirmed")]
+
+
+def test_independent_declaration_does_not_exempt_other_page_states() -> None:
+    assert _vocabulary_literals_in_source(
+        _INDEPENDENT_STATUS_DECLARATION[0],
+        'class HandoffStatus(StrEnum):\n    PENDING = "pending"\n',
+    ) == [(2, "pending")]
 
 
 # result_type 与预演 operation 值只由 cli_results.py 拥有。生产源码中的裸字面量

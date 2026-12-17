@@ -83,13 +83,11 @@ KINDS = (
 )
 
 
-def install_recorder(
+def build_recorder(
     tmp_path: Path,
-    root: Path,
     *,
     subscriptions: tuple[str, ...] = KINDS,
-    reads: tuple[str, ...] = ("pages", "index.md"),
-) -> str:
+) -> Path:
     declaration = json.loads((FIXTURE / "manifest.json").read_text())
     declaration["name"] = "notice-recorder"
     declaration["runtime"]["subscriptions"] = subscriptions
@@ -110,6 +108,17 @@ def install_recorder(
         check=True,
         capture_output=True,
     )
+    return package
+
+
+def install_recorder(
+    tmp_path: Path,
+    root: Path,
+    *,
+    subscriptions: tuple[str, ...] = KINDS,
+    reads: tuple[str, ...] = ("pages", "index.md"),
+) -> str:
+    package = build_recorder(tmp_path, subscriptions=subscriptions)
     plugin_id = manage(
         tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
     )["plugin_id"]
