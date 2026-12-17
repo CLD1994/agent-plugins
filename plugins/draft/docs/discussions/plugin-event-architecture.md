@@ -2,6 +2,8 @@
 
 [主讨论](current-spec-review.md#功能插件的公共边界) · [回收推进](../proposals/event-driven-trash/proposal.md) · [结论汇总](../proposals/reactive-conclusions/proposal.md)
 
+**讨论已结束。** 本页保留决策过程和已替换的备选方案；[定版提案](../proposals/plugin-host-interface/proposal.md)与[目标规格](../proposals/plugin-host-interface/specs/plugin-host.md)是首版交付依据。
+
 ## 为什么单独讨论
 
 蓝度明确提出要讨论整体事件驱动架构，包括 hook 生命周期及哪些接口开放给插件。回收和汇总应共用扩展边界，但不能因为某个插件需要一个行为，就把它提前固化成所有插件的公共协议。
@@ -184,4 +186,4 @@
 
 ## 20:34 决定：普通插件内嵌，只隔离阻塞动作
 
-蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](../proposals/plugin-host-interface/design.md#端到端设计走查拟作后续验收不是实测)覆盖命令、授权、保存、发布、补办、异常与回执。仅更新目标草案，未实施。
+蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](../proposals/plugin-host-interface/design.md#端到端验收场景)覆盖命令、授权、保存、发布、补办、异常与回执。仅更新目标草案，未实施。
