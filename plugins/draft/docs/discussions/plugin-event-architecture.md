@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：同一条关系要写入一页还是两页。** 插件首版只写自己的页头字段。接下来决定关系插件保存一条主动关系并在查询时算出反向关系，还是沿用现行两页同时保存的方式。
+**下一项讨论：批量更新页头时如何处理并发编辑。** 正反关系分别保存在两页，并作为一次操作写入。接下来决定等待写入期间页面内容发生无关变化时，Draft 是否要求重新计算整笔修改。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -276,3 +276,7 @@
 ### 插件只写自己负责的页头字段
 
 2026 年 12 月 18 日，蓝度确认：首版的通用页头更新接口只允许插件写它负责、且在当前 Wiki 中获准写入的字段。Draft 核对权限、字段归属和页面版本。不通过此接口改正文、页面状态、父页或其他插件的字段；首版不提供多个插件共同写同一字段的授权。若一个业务操作需要修改多页，如何确认提交和恢复仍待设计。
+
+### 正反关系作为一次操作写入
+
+2026 年 12 月 18 日，蓝度确认：需要正反记录的正式关系在两个端点的 Markdown 页头各保存一条。例如 A 写「质疑 B」，B 写「被 A 质疑」。关系插件负责准备两条记录；Draft 的通用页头更新接口把两页作为同一次操作处理，确认完整结果后才报告成功并发出该次写入的通知。异常时保留可供查证或恢复的证据，不把一页写入报告成整笔成功。这个约定不表示外部编辑器在磁盘上看不到写入中间状态。现行规格不变。
