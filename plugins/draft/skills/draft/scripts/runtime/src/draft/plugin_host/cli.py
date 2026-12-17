@@ -14,6 +14,7 @@ from draft.confirmed_changes import ConfirmedWrite, changes_for_write
 from draft.errors import DraftError
 from draft.paths import FilesystemProbe, select_managed_root
 from draft.plugin_host import registry
+from draft.plugin_host.capability_declarations import parse_interface_argument
 from draft.plugin_host.contracts import InvocationOutcome, InvocationRequest, RunStatus
 from draft.plugin_host.package import parse_arguments
 
@@ -32,6 +33,8 @@ def add_commands(
         "uninstall",
         "invoke",
         "receipt",
+        "capabilities",
+        "select-capability",
     ):
         parser = subparsers.add_parser(name, parents=[shared], help=f"实验插件入口：{name}")
         parser.add_argument("--root", help="隔离的已登记 Wiki")
@@ -47,6 +50,19 @@ def add_commands(
             parser.add_argument("--read", action="append", default=[])
             parser.add_argument("--publish", action="append", default=[])
             parser.add_argument("--settings", help="授权读取该插件的 Wiki 内相对 JSON 设置文件")
+            parser.add_argument(
+                "--use", action="append", default=[], help="授权使用能力 NAME@MAJOR"
+            )
+            parser.add_argument(
+                "--provide", action="append", default=[], help="授权提供能力 NAME@MAJOR"
+            )
+        if name in ("capabilities", "select-capability"):
+            parser.add_argument("interface", help="能力名与主版本 NAME@MAJOR")
+            parser.add_argument("--scope", required=True, help="请求的 Wiki 相对页面范围")
+        if name == "select-capability":
+            selection = parser.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--provider", help="已获准提供方的完整身份")
+            selection.add_argument("--clear", action="store_true", help="清除本机选择")
         if name == "invoke":
             parser.add_argument("entry")
             parser.add_argument("--arguments", required=True)
@@ -77,6 +93,15 @@ def run(
         }, 0
     if action == "receipt":
         return asdict(registry.read_receipt(root, args.invocation_id)), 0
+    if action in ("capabilities", "select-capability"):
+        from draft.plugin_host.capabilities import discover_capability, select_capability
+
+        interface = parse_interface_argument(args.interface)
+        if action == "select-capability":
+            select_capability(root, args.plugin_id, interface, args.scope, args.provider)
+            return {"result_type": "plugin_capability_selection", "interface": asdict(interface)}, 0
+        resolution = discover_capability(root, args.plugin_id, interface, args.scope)
+        return {"result_type": "plugin_capabilities", **asdict(resolution)}, 0
     if action == "invoke":
         from draft.plugin_host.service import invoke
 
@@ -95,6 +120,8 @@ def run(
         tuple(getattr(args, "read", ())),
         tuple(getattr(args, "publish", ())),
         settings_file=getattr(args, "settings", None),
+        uses=tuple(parse_interface_argument(item) for item in getattr(args, "use", ())),
+        provides=tuple(parse_interface_argument(item) for item in getattr(args, "provide", ())),
     )
     return {"result_type": "plugin_registration", "action": action, "plugin_id": args.plugin_id}, 0
 

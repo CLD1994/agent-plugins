@@ -27,6 +27,47 @@ class SettingKind(StrEnum):
     PAGE_PATH = "page-path"
 
 
+class CapabilityAccess(StrEnum):
+    USE = "use"
+    PROVIDE = "provide"
+
+
+class ResolutionStatus(StrEnum):
+    AVAILABLE = "available"
+    ABSENT = "absent"
+    AMBIGUOUS = "ambiguous"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, order=True)
+class CapabilityInterface:
+    name: str
+    major: int
+
+
+@dataclass(frozen=True)
+class ProvidedCapability:
+    interface: CapabilityInterface
+    command: str
+
+
+@dataclass(frozen=True)
+class CapabilityProvider:
+    plugin_id: str
+    package_digest: str
+    plugin_version: str
+    command: str
+
+
+@dataclass(frozen=True)
+class CapabilityResolution:
+    interface: CapabilityInterface
+    scope: str
+    status: ResolutionStatus
+    providers: tuple[CapabilityProvider, ...] = ()
+    selected: CapabilityProvider | None = None
+
+
 class RunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
@@ -48,6 +89,8 @@ class RuntimeDeclaration:
     notification_command: str | None
     notification_arguments: dict[str, str]
     wiki_settings: dict[str, SettingKind] = field(default_factory=dict[str, SettingKind])
+    uses: tuple[CapabilityInterface, ...] = ()
+    provides: tuple[ProvidedCapability, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -61,6 +104,8 @@ class InstalledPlugin:
     reads: tuple[str, ...]
     publishes: tuple[str, ...]
     settings_file: str | None = None
+    uses: tuple[CapabilityInterface, ...] = ()
+    provides: tuple[CapabilityInterface, ...] = ()
 
 
 @dataclass(frozen=True)
