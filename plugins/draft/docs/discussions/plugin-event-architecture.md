@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：批量更新页头时如何处理并发编辑。** 正反关系分别保存在两页，并作为一次操作写入。接下来决定等待写入期间页面内容发生无关变化时，Draft 是否要求重新计算整笔修改。
+**下一项讨论：收齐首版的核心变更通知清单。** 页面新增、页面更新已经确定分开；正式关系通知由插件发布。还要确定移动、回收、恢复和链接改写是否列入首版的核心通知。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -280,3 +280,9 @@
 ### 正反关系作为一次操作写入
 
 2026 年 12 月 18 日，蓝度确认：需要正反记录的正式关系在两个端点的 Markdown 页头各保存一条。例如 A 写「质疑 B」，B 写「被 A 质疑」。关系插件负责准备两条记录；Draft 的通用页头更新接口把两页作为同一次操作处理，确认完整结果后才报告成功并发出该次写入的通知。异常时保留可供查证或恢复的证据，不把一页写入报告成整笔成功。这个约定不表示外部编辑器在磁盘上看不到写入中间状态。现行规格不变。
+
+### 能核实为无关的编辑不阻止页头更新
+
+2026 年 12 月 18 日，蓝度确认：如果 Draft 能核实并发修改没有改变这次插件更新所依据的页面事实，就以页面当前内容为基础，只改获准的插件字段，保留其他人的修改。不能仅凭「目标字段没变」判断无关，因为插件也可能读取了正文或其他页面事实。
+
+例如准备写入「A 质疑 B」的正反记录时，若有可核实的证据表明判断只依赖页面身份和关系数据，且这两项都没变，B 正文里的错字修订不阻止整组写入。发现依赖变化或无法核实时，在写入任何一端前返回冲突，Agent 重读后再判断。外部编辑器不必遵守 Draft 写锁，这不构成对磁盘所有并发改动的原子保证。
