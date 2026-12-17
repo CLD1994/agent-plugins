@@ -41,6 +41,7 @@ from draft.paths import FilesystemProbe, ManagedRoot, select_managed_root
 from draft.plan_effects import PlanEffect
 from draft.query import LocalPageSnapshot, SnapshotView, TolerantView
 from draft.vocabulary import EditableRelationCode, StatusCode
+from draft.write_outcome import WriteOutcome, observe_page_write, page_write_outcome
 
 _EXIT_DOMAIN = 2
 
@@ -1551,6 +1552,8 @@ def main(
             return _run_wiki_move_write(wiki_root, None, json_mode=json_mode)
         return _run_wiki_check(wiki_root, json_mode=json_mode, anchors=args.anchors)
 
+    report_page_outcome = command in ("create", "status", "relation")
+    preflight_outcome = WriteOutcome.NOT_WRITTEN if report_page_outcome else None
     # 只解析一次受管根：init 不用选择器（位置 ROOT）；其余命令统一经 select_managed_root
     # 定位并验证 marker，规范绝对根传给后续层。
     managed: ManagedRoot | None = None
@@ -1567,7 +1570,7 @@ def main(
             )
             root = managed.path
         except DraftError as error:
-            _emit_error(error, json_mode)
+            _emit_error(error, json_mode, write_outcome=preflight_outcome)
             return _exit_for_error(error)
 
     # 顶层命令通过 argparse 分派属性声明是否推进回收生命周期；受管命令在业务前恰好一次。
@@ -1575,7 +1578,7 @@ def main(
         try:
             _advance_for_command(managed.path, now=captured_now)
         except DraftError as error:
-            _emit_error(error, json_mode)
+            _emit_error(error, json_mode, write_outcome=preflight_outcome)
             return _exit_for_error(error)
 
     if command == "check":
@@ -1591,23 +1594,27 @@ def main(
             _emit_error(error, json_mode)
             return _exit_for_error(error)
         return code
-    try:
-        payload, human, code = _dispatch(args, root=root, now=captured_now)
-    except DraftError as error:
-        _emit_error(error, json_mode)
-        return _exit_for_error(error)
-    except OSError as error:
-        _emit_error(
-            DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
-            json_mode,
-        )
-        return _EXIT_RUNTIME
+    with observe_page_write(report_page_outcome):
+        try:
+            payload, human, code = _dispatch(args, root=root, now=captured_now)
+        except DraftError as error:
+            _emit_error(error, json_mode, write_outcome=page_write_outcome())
+            return _exit_for_error(error)
+        except OSError as error:
+            _emit_error(
+                DraftError("runtime.os_error", details=(f"{type(error).__name__}: {error}",)),
+                json_mode,
+                write_outcome=page_write_outcome(),
+            )
+            return _EXIT_RUNTIME
     # 成功 JSON 不重复 ok: true（规格 §14）；check 与错误信封各自显式携带 ok。
     _emit(payload, json_mode, human)
     return code
 
 
-def _emit_error(error: DraftError, json_mode: bool) -> None:
+def _emit_error(
+    error: DraftError, json_mode: bool, *, write_outcome: WriteOutcome | None = None
+) -> None:
     payload: dict[str, object] = {
         "ok": False,
         "result_type": ResultType.ERROR.value,
@@ -1618,6 +1625,10 @@ def _emit_error(error: DraftError, json_mode: bool) -> None:
             "details": list(error.details),
         },
     }
+    if write_outcome is not None:
+        payload["write_outcome"] = write_outcome.value
+        if write_outcome is WriteOutcome.UNCONFIRMED:
+            payload["next_step"] = "verify_or_recover"
     if json_mode:
         print(json.dumps(payload, ensure_ascii=False))
     else:

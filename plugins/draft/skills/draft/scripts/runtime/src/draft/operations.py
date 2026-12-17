@@ -3579,6 +3579,8 @@ def _apply_write(
     日志只授权把摘要精确的节点转换为目标状态，绝不覆盖最后复核后才出现的不同节点；
     崩溃遗留的 ``{目标}.pending/.quarantine`` 由恢复按授权摘要收敛。
     """
+    from draft.write_outcome import potential_page_write
+
     if preflight is not None:
         preflight.require_effect("mutation")
     cursor = root
@@ -3603,10 +3605,12 @@ def _apply_write(
         if expected_current is None:
             if node is not EntryKind.MISSING:
                 raise DraftError("operation.external_change", code_path)
+            potential_page_write()
             leaf.write(content)
             return
         if node is not EntryKind.FILE or sha256_bytes(leaf.read()) != expected_current:
             raise DraftError("operation.external_change", code_path)
+        potential_page_write()
         _quarantine_before_then_publish(
             leaf, expected_digest=expected_current, content=content, code_path=code_path
         )
@@ -3621,6 +3625,8 @@ def _apply_delete(
 ) -> None:
     """摘要绑定受管删：目标必须当前为 expected_digest 的精确普通文件，
     经节点事务隔离验证后消费；缺失（提交点后幂等清理）容忍。"""
+    from draft.write_outcome import potential_page_write
+
     if preflight is not None:
         preflight.require_effect("mutation")
     with anchored_leaf(
@@ -3633,6 +3639,7 @@ def _apply_delete(
             return
         if node is not EntryKind.FILE or sha256_bytes(leaf.read()) != expected_digest:
             raise DraftError("operation.external_change", root / target)
+        potential_page_write()
         leaf.quarantine_delete(expected_digest)
 
 
