@@ -95,3 +95,7 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 
 `test_plugin_metadata_boundary.py` 用旧关系 CLI 和真实 Wasm 验证现有多页确认、进程中断
 恢复及移页兼容。它不代表插件字段批量更新或新页头格式已接入；任务 03 单独维护这些验收。
+
+`test_plugin_handoff_adapter.py` 只验证现有 Linux Freedesktop 回收适配器。测试在子进程
+导入 Send2Trash 前设置独立 `XDG_DATA_HOME`，并先核对后端和设备，避免写入日常回收站。
+不满足隔离条件的环境跳过；这项验证不代表插件交接入口或其他系统回收后端已交付。
