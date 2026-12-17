@@ -23,7 +23,7 @@
 
 蓝度倾向默认限制权限，而不是把插件等同于一个以用户身份运行的本地程序。独立进程不是权限隔离证明；声明不能自行授予权限，插件不应因取得有限 Draft 能力就能直接读取其他 Wiki、用户文件或发网络请求。不能落实限制的环境不应静默降级。
 
-[隔离方案对照](plugin-isolation-options.md)比较 Wasmtime、Extism、Deno 和本机沙箱。Wasmtime 是首选建议，不代表已定运行时或已通过平台验收。下一步用最小概念验证决定技术入口；生产插件生命周期、协议形状和具体能力另行设计。
+[隔离方案对照](plugin-isolation-options.md)记录了 2026-12-17 已确认的决定：首版可执行插件按需采用 Wasmtime，不开放通用 WASI，也不把 Wasmtime 的 API 作为 Draft 插件协议。Linux / WSL2 / Dev Container 优先。下一步以结论汇总走通第三方插件付诸使用的一条完整路径；生产生命周期、协议形状和具体能力仍待设计和验收。
 
 [DeepSeek Harness 插件对照](dsh-plugin-architecture-comparison.md)：借鉴清单、挂载与协议边界，不把工具沙箱当作第三方插件隔离。
 

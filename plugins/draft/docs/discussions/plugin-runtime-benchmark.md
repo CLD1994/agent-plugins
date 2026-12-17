@@ -33,7 +33,7 @@ Python 3.12.16，AMD EPYC 云环境，Draft 固定版 `05ffa7f`。测试包装�
 | [Luau](https://luau.org/sandbox/) / [QuickJS-NG](https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0) | 受限宿主可为 Lua/JS 作者提供轻量脚本体验 | 改变插件输入和 SDK；需定制宿主与 ARM64 验收，不拿通用脚本解释器当沙箱，本页下方已补 Linux 同任务对照，Windows ARM64 仍未测。 |
 | OS 原生沙箱 | [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) / [Linux Bubblewrap](https://github.com/containers/bubblewrap) | 更适合额外的进程隔离或确需原生程序时评估，非统一 ABI，不把普通子进程当降级。 |
 
-建议下一轮只做 **Wasmtime 与 Wasmi** 的同任务对照：Windows ARM64 先补原生触发组，Linux 保留相同无触发基线。用同一份无 WASI、无安装钩子的 Wasm，以相同宿主能力和资源上限跑真实受限维护；再判断是否值得维护第二运行时。此轮不选定生产运行时，也没有开工。
+**首轮的历史建议（已被下方补测和选型决定取代）**：继续做 Wasmtime 与 Wasmi 的同任务对照。Windows ARM64 先补原生触发组，Linux 保留相同无触发基线。用同一份无 WASI、无安装钩子的 Wasm，以相同宿主能力和资源上限跑真实受限维护；再判断是否值得维护第二运行时。此轮不选定生产运行时，也没有开工。
 
 ## 同任务补测：Luau 与 Wasmtime
 
@@ -52,3 +52,7 @@ Python 3.12.16，AMD EPYC 云环境，Draft 固定版 `05ffa7f`。测试包装�
 Luau 比无缓存 Wasmtime 的端到端中位快约 16–21 ms；2 页 P95 并未随之降低。挂钩段约快 5–6 倍，差距主要在绑定和动态库加载（2.9 vs 14.9–15.3 ms），不是语言运算。Luau 挂钩包括 VM 销毁，Wasmtime 的同段不含显式销毁，两者完整进程退出均被计入端到端。小模块缓存节省编译/装载时间，没有稳定降低整条命令耗时。Luau 裁剪构建动态库为 1,230,448 字节，Wasmtime 通用随包动态库为 29,652,264 字节；不是同功能构建或完整产品安装体积。此结果不能推出 Luau 在复杂业务里更快、在 Windows ARM64 更快，或已经适合执行第三方代码。支持生产前先补 ARM64 工件与同任务验证，并将宿主调用、超时和授权路径纳入试验。
 
 [复现入口](fixtures/plugin-runtime-luau/README.md) · [原始观测](fixtures/plugin-runtime-luau/results.json)
+
+## 选型结果
+
+蓝度在 2026-12-17 确认首版采用 Wasmtime；速度不再是区分 Wasmtime 与 Luau 的门槛。原生 Windows ARM64 暂不影响本轮选型。详情见[选型与后续验收](plugin-isolation-options.md)。本页的测试版本只提供性能证据，不是产品依赖锁定。
