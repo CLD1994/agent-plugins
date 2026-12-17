@@ -35,6 +35,7 @@ class OperationKind(StrEnum):
     GENERATE_CONCLUSIONS = "generate-conclusions"
     ADOPT = "adopt"
     LINK_INDEX_UPDATE = "link-index.update"
+    PLUGIN_PUBLISH = "plugin.publish"
 
 
 class LinkIndexResult(StrEnum):

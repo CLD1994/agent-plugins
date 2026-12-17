@@ -1,2 +1,5 @@
 markdown-it-py==4.2.0
 Send2Trash==2.1.0
+
+cryptography==46.0.7
+wasmtime==51.0.0

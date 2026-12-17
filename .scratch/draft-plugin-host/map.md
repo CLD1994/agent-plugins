@@ -8,12 +8,12 @@
 
 **参考：** [提案](../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [参考插件验收](../../plugins/draft/docs/proposals/plugin-host-interface/specs/relations-and-summary.md)
 
-Status: needs-triage  
+Status: ready-for-agent
 Tracker-State: open
 
 ## 全局约束
 
-- 计划基线：`d21dae2cd73b753bcc5131dc610da0b4c2ccb1fc`。先评审计划，再认领任务。当前没有获准改代码，不更新现行规格。
+- 实施基线：`f3d2633199988960185fbe8f5ed6fa3a5e4ce2a6`。蓝度授权在 `dot/draft-plugin-host` 直接实施，计划与代码一并评审；只推进已验证成果。现行规格的同步另按提案验收流程处理。
 - 首版用 Wasmtime 按需运行 WebAssembly。Linux、WSL2 和 Dev Container 在验证范围内；不声明原生 Windows ARM64 已支持。沿用现有项目 Python 约束 `>=3.12,<3.15`，新版本依赖须经兼容核对和锁定。
 - 第三方参考插件只走公开清单、命令、通知和接口，不导入 Draft 私有模块。无匹配时不加载引擎，查命令和回执不启动维护。
 - 插件按当前 Wiki 的有效授权运行；不开放通用 WASI、任意本机路径、网络或启动任意命令。插件间查询只允许一层。
@@ -26,12 +26,14 @@ Tracker-State: open
 
 | 子任务 | 可以单独验证的结果 | 前置 |
 | --- | --- | --- |
-| [从安装包运行首个第三方计数器](issues/01-installed-counter.md) | 干净环境用安装包完结计数发布 | 无；需评审本计划 |
+| [从安装包运行首个第三方计数器](issues/01-installed-counter.md) | 干净环境用安装包完结计数发布 | 无 |
 | [验证六类变更通知与插件启停](issues/02-lifecycle-notices.md) | 触发、停用、重装、撤销的公开行为 | 01 |
 | [一次写入两页插件字段](issues/03-metadata-batch.md) | 成对更新、并发保留及中断恢复 | 01 |
 | [按能力查询关系并生成汇总](issues/04-relation-query.md) | 可选关系增强与查证语义 | 02、03 |
 | [单条系统回收与丢失回执查证](issues/05-trash-handoff.md) | 真实适配器成功及故障回执 | 02；可与 03 并行分析，不并写公共调度或结果模块 |
 | [用发布包验收新 Wiki 和既有 Wiki](issues/06-release-gate.md) | 同一待发布包的兼容与发布门禁 | 01–05 |
+
+01 已在 Linux x86_64 / Python 3.12.14 跑通签名包安装、Wiki 授权、真实 Wasm 计数发布和确认通知，具体证据见子任务。实验 CLI / ABI 与代码一起评审；其余任务及发布门禁仍开放。
 
 ## 如何验收到接缝
 

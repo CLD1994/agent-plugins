@@ -1,0 +1,88 @@
+"""实验宿主的调用、授权和单项效果类型。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from draft.plugin_host.manifest import CommandDeclaration, PluginManifest
+
+ABI = "draft_experimental_1"
+MAX_MODULE = 4 * 1024 * 1024
+MAX_BYTES = 1024 * 1024
+MAX_PAGES = 10000
+FUEL = 10_000_000
+MEMORY_BYTES = 16 * 1024 * 1024
+TIMEOUT_SECONDS = 5.0
+
+
+class Capability(StrEnum):
+    READ = "pages.read"
+    PUBLISH = "derived.publish"
+
+
+class RunStatus(StrEnum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+    UNCONFIRMED = "unconfirmed"
+    BUSY = "busy"
+
+
+class EffectStatus(StrEnum):
+    PUBLISHED = "published"
+    REJECTED = "rejected"
+    UNCONFIRMED = "unconfirmed"
+
+
+@dataclass(frozen=True)
+class RuntimeDeclaration:
+    capabilities: tuple[Capability, ...]
+    subscriptions: tuple[str, ...]
+    notification_command: str | None
+    notification_arguments: dict[str, str]
+
+
+@dataclass(frozen=True)
+class InstalledPlugin:
+    plugin_id: str
+    digest: str
+    manifest: PluginManifest
+    runtime: RuntimeDeclaration
+    module: bytes
+    enabled: bool
+    reads: tuple[str, ...]
+    publishes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CommandInfo:
+    plugin_id: str
+    enabled: bool
+    command: CommandDeclaration
+
+
+@dataclass(frozen=True)
+class InvocationRequest:
+    plugin_id: str
+    command: str
+    arguments: dict[str, str]
+    invocation_id: str
+    notices: tuple[dict[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class EffectOutcome:
+    path: str
+    operation_id: str
+    status: EffectStatus
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class InvocationOutcome:
+    plugin_id: str
+    invocation_id: str
+    status: RunStatus
+    effects: tuple[EffectOutcome, ...] = ()
+    error: str | None = None
+    notices: tuple[dict[str, str], ...] = field(default_factory=tuple)

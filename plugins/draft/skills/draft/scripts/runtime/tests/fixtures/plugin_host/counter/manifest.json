@@ -1,0 +1,12 @@
+{
+  "interface": "1.0",
+  "name": "topic-counter",
+  "version": "0.1.0",
+  "commands": [{"name": "refresh", "summary": "统计授权主题页面", "arguments": [{"name":"topic","type":"string","required":true},{"name":"target","type":"string","required":true}], "effects":["读取页面并发布计数"]}],
+  "runtime": {
+    "abi": "draft_experimental_1",
+    "required_capabilities": ["pages.read", "derived.publish"],
+    "subscriptions": ["page.created", "page.updated"],
+    "notification": {"command": "refresh", "arguments": {"topic":"pages","target":"pages/count.md"}}
+  }
+}

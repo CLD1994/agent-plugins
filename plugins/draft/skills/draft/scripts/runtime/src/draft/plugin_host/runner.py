@@ -1,0 +1,172 @@
+"""仅在授权调度后导入 Wasmtime；只链接明确声明的宿主函数。"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable
+from typing import cast
+
+import wasmtime
+
+from draft.errors import DraftError
+from draft.plugin_host.contracts import ABI, FUEL, MAX_BYTES, MEMORY_BYTES
+from draft.plugin_host.host import HostSession
+
+
+def run_module(host: HostSession) -> None:
+    try:
+        _run_module(host)
+    except wasmtime.WasmtimeError as error:
+        raise DraftError("plugin.abi_invalid") from error
+
+
+def _run_module(host: HostSession) -> None:
+    config = wasmtime.Config()
+    config.consume_fuel = True
+    config.epoch_interruption = True
+    config.wasm_threads = False
+    config.wasm_multi_memory = False
+    failure: DraftError | None = None
+    with wasmtime.Engine(config) as engine, wasmtime.Store(engine) as store:
+        store.set_fuel(FUEL)
+        store.set_limits(
+            memory_size=MEMORY_BYTES, table_elements=10000, instances=1, tables=1, memories=1
+        )
+        store.set_epoch_deadline(1)
+        with (
+            wasmtime.Module(engine, host.plugin.module) as module,
+            wasmtime.Linker(engine) as linker,
+        ):
+
+            def memory(caller: wasmtime.Caller) -> wasmtime.Memory:
+                value = caller.get("memory")
+                if not isinstance(value, wasmtime.Memory):
+                    raise DraftError("plugin.abi_invalid")
+                return value
+
+            def bounds(caller: wasmtime.Caller, ptr: int, size: int) -> wasmtime.Memory:
+                mem = memory(caller)
+                if ptr < 0 or size < 0 or size > MAX_BYTES or ptr + size > mem.data_len(caller):
+                    raise DraftError("plugin.memory_invalid")
+                return mem
+
+            def read(caller: wasmtime.Caller, ptr: int, size: int) -> bytes:
+                return bytes(bounds(caller, ptr, size).read(caller, ptr, ptr + size))
+
+            def text(caller: wasmtime.Caller, ptr: int, size: int) -> str:
+                try:
+                    return read(caller, ptr, size).decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise DraftError("plugin.abi_invalid") from error
+
+            def write(caller: wasmtime.Caller, ptr: int, capacity: int, body: bytes) -> int:
+                mem = bounds(caller, ptr, capacity)
+                if len(body) > capacity:
+                    raise DraftError("plugin.buffer_too_small")
+                mem.write(caller, body, ptr)
+                return len(body)
+
+            def argument(
+                caller: wasmtime.Caller, ptr: int, size: int, dest: int, capacity: int
+            ) -> int:
+                name = text(caller, ptr, size)
+                if name not in host.request.arguments:
+                    raise DraftError("plugin.arguments_invalid")
+                return write(caller, dest, capacity, host.request.arguments[name].encode("utf-8"))
+
+            def context(caller: wasmtime.Caller, ptr: int, capacity: int) -> int:
+                body = json.dumps(
+                    {
+                        "command": host.request.command,
+                        "invocation_id": host.request.invocation_id,
+                        "notices": host.request.notices,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                return write(caller, ptr, capacity, body)
+
+            def pages(
+                caller: wasmtime.Caller, ptr: int, size: int, exclude: int, length: int
+            ) -> int:
+                return host.query_pages(text(caller, ptr, size), text(caller, exclude, length))
+
+            def page_count(_caller: wasmtime.Caller, handle: int) -> int:
+                return len(host.query(handle))
+
+            def page_read(
+                caller: wasmtime.Caller, handle: int, index: int, ptr: int, capacity: int
+            ) -> int:
+                return write(caller, ptr, capacity, host.read_page(handle, index))
+
+            def publish(
+                caller: wasmtime.Caller, ptr: int, size: int, body: int, length: int
+            ) -> int:
+                content = read(caller, body, length)
+                try:
+                    content.decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise DraftError("plugin.abi_invalid") from error
+                return host.publish(text(caller, ptr, size), content)
+
+            def bind(name: str, arity: int, action: Callable[..., int]) -> None:
+                def guarded(caller: wasmtime.Caller, *args: int) -> int:
+                    nonlocal failure
+                    try:
+                        host.check_budget()
+                        return action(caller, *args)
+                    except DraftError as error:
+                        failure = error
+                        raise wasmtime.Trap(error.code) from error
+                    except OSError as error:
+                        failure = DraftError("plugin.host_io_failed")
+                        raise wasmtime.Trap(failure.code) from error
+
+                linker.define_func(
+                    ABI,
+                    name,
+                    wasmtime.FuncType([wasmtime.ValType.i32()] * arity, [wasmtime.ValType.i32()]),
+                    guarded,
+                    access_caller=True,
+                )
+
+            for name, arity, action in (
+                ("argument", 4, argument),
+                ("context", 2, context),
+                ("pages", 4, pages),
+                ("page_count", 1, page_count),
+                ("page_read", 4, page_read),
+                ("publish", 4, publish),
+            ):
+                bind(name, arity, cast(Callable[..., int], action))
+            host.check_budget()
+            timer = threading.Timer(
+                max(0, host.deadline - time.monotonic()), engine.increment_epoch
+            )
+            timer.daemon = True
+            timer.start()
+            try:
+                instance = linker.instantiate(store, module)
+                entry = instance.exports(store).get("run")
+                if not isinstance(entry, wasmtime.Func):
+                    raise DraftError("plugin.abi_invalid")
+                signature = entry.type(store)
+                if signature.params or [str(item) for item in signature.results] != ["i32"]:
+                    raise DraftError("plugin.abi_invalid")
+                if entry(store) != 0:
+                    raise DraftError("plugin.guest_failed")
+                host.check_budget()
+            except wasmtime.Trap as error:
+                if failure is not None:
+                    raise failure from error
+                if error.trap_code == wasmtime.TrapCode.OUT_OF_FUEL:
+                    raise DraftError("plugin.fuel_exhausted") from error
+                if error.trap_code == wasmtime.TrapCode.INTERRUPT:
+                    raise DraftError("plugin.timeout") from error
+                raise DraftError("plugin.trapped") from error
+            except wasmtime.WasmtimeError as error:
+                raise DraftError("plugin.abi_invalid") from error
+            finally:
+                timer.cancel()
+                timer.join()
