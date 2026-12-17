@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：发现能力后怎样取得关系数据。** 汇总向 Draft 查询是否有可用的关系查询能力。接下来讨论由 Draft 按需转交查询，还是由提供关系能力的插件先产出供汇总读取的快照。
+**下一项讨论：谁发出关系变更通知。** 已确认汇总通过 Draft 按需查询关系；接下来决定由核心发普通页面变更通知，还是由关系插件另发专门通知。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -255,4 +255,10 @@
 
 ### 汇总向 Draft 发现关系查询能力
 
-2026 年 12 月 18 日，蓝度确认：汇总插件向 Draft 查询当前 Wiki 是否有可用的关系查询能力，不依赖固定的关系插件标识。Draft 按安装、启用、接口兼容性及授权判断能力是否可用。发现能力不执行查询、不扩大授权。如何选定提供者、怎样调用以及如何传递来源证据仍需设计。
+2026 年 12 月 18 日，蓝度确认：汇总插件向 Draft 查询当前 Wiki 是否有可用的关系查询能力，不依赖固定的关系插件标识。Draft 按安装、启用、接口兼容性及授权判断能力是否可用。发现能力不执行查询、不扩大授权。如何选定提供者及如何传递来源证据仍需设计。
+
+### Draft 按需转交关系查询
+
+2026 年 12 月 18 日，蓝度确认：汇总插件查关系时，由 Draft 核验所需权限并转交查询。关系插件负责判断已有索引能否回答当前问题；索引没有建立、已过期或无法核实覆盖范围时，从当前页头查证。索引即使存在，也只是关系插件可重建的内部优化；Draft 不绕过关系插件读取索引，首版不要求持久索引。
+
+通知与查询负责不同的事：通知让汇总有机会刷新，查询取得当前输入。漏掉通知时，后续显式读取仍需要核对当前来源，不能只靠旧通知证明结果是最新。
