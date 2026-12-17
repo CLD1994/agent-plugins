@@ -30,6 +30,8 @@
 
 可证实操作未写入时，机器可读结果明确表示未写入；写入结果未确认时，结果要与前者不同，引导调用方按恢复指引处理并回读，再决定是否重试。进程没有返回结果，不能被当成没写过。具体验收覆盖写前拒绝和可能已写入但结果未确认两类；具体字段或错误码留待设计。依据：[页面编辑](../spec/draft/page-edits.md)、[恢复](../spec/runtime/recovery.md)、[错误与可观测性](../spec/runtime/errors-and-observability.md)。
 
+现有 CLI 已复现：在写入前和页面已改变后注入相同的日志 I/O 错误，两个响应都是退出 4、`runtime.os_error`，JSON 完全相同。只有第二个样本通过恢复和回读确认完成。见[证据](../proposals/current-spec-migration/inventory.md#第四批基线验证写入结果未确认)与[写入结果提案](../proposals/write-outcome-certainty/proposal.md)。字段和编码为后续设计，不据此更新现行规格。
+
 ### 可以逐条移除已点名的非法关系
 
 如果正式根中有两条互不相关的旧错误，且调用方明确请求删除其中一条，Draft 可只修这条：只改变该修复所必需的内容，且不得引入新错误。已有的另一条错误仍然报告，但不阻断这次窄修复；普通业务写入不借用这个例外。验收覆盖「两条错误修掉一条」「删了旧错误又引入新错误」「普通写入尝试绕过门禁」。依据：[状态与关系](../spec/draft/status-and-relations.md)、[准入与副作用](../spec/runtime/admission-and-effects.md)。
