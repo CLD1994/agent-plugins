@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import suppress
 from pathlib import Path
 
 from draft.checker import check_draft
-from draft.diagnostic_codes import CheckCode, RootCode
+from draft.diagnostic_codes import OPERATION_EXTERNAL_CHANGE, CheckCode, RootCode
 from draft.errors import DraftError
 from draft.graph import (
     FORMAT_VERSION,
@@ -95,24 +96,37 @@ def initialize(root: Path, *, root_state: RootState = RootState.REGISTERED) -> N
         raise
 
 
-def adopt(root: Path) -> OperationResult:
-    """把 root_state=candidate 的受管根原子推进为 registered。
+def adopt(root: Path) -> OperationResult | None:
+    """Register a candidate, or return None for an already settled registered root.
 
-    只接受 candidate marker：未受管目录（无 marker）与已登记根都拒绝。完整候选检查
-    通过后以 kind="adopt" 的普通计划执行，marker 的 candidate→registered 替换作为
-    唯一受管根 mutation 原子提交；恢复按 OperationKind.ADOPT 单向收敛。
+    Initial registration still checks the whole candidate and commits only the marker.
+    A repeat request verifies the marker and recovery state without scheduling maintenance.
     """
     from draft.graph import load_graph_tolerant, read_marker_snapshot
-    from draft.operations import execute_plan, sha256_bytes
+    from draft.operations import execute_plan, require_settled_operation_state, sha256_bytes
 
     target = resolve_draft_root(root)
     # marker 身份、before bytes、state 与观察摘要全部来自同一次 snapshot（round-15 H1）；
     # .draft/marker symlink 与非普通节点由 snapshot 读取器分类，不再有 is_file/read_bytes
     # 旁路。ENOENT -> format.missing，不得改写为 adopt.invalid_candidate。
+    root_identity = target.stat(follow_symlinks=False)
     snapshot = read_marker_snapshot(target)
     state = snapshot.state
-    if state.root_state is not RootState.CANDIDATE:
-        raise DraftError("adopt.already_registered", target)
+    if state.root_state is RootState.REGISTERED:
+        # The managed operation observer needs the same no-follow descriptor support as recovery.
+        if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+            raise DraftError("adopt.already_registered", target)
+        internal_identity = (target / INTERNAL_DIR).stat(follow_symlinks=False)
+        require_settled_operation_state(target)
+        if (
+            read_marker_snapshot(target) != snapshot
+            or not os.path.samestat(root_identity, target.stat(follow_symlinks=False))
+            or not os.path.samestat(
+                internal_identity, (target / INTERNAL_DIR).stat(follow_symlinks=False)
+            )
+        ):
+            raise DraftError(OPERATION_EXTERNAL_CHANGE, target / MARKER_PATH)
+        return None
     if (target / INTERNAL_DIR / "operation.lock").exists():
         raise DraftError("adopt.locked", target)
     # 完整候选检查（无过滤无分页）：candidate 与 registered 共享检查协议；预检查先

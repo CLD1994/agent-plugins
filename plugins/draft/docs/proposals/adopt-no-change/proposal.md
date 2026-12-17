@@ -7,4 +7,4 @@
 - [目标规格](specs/root-registration.md)
 - [讨论、旧承诺与基线实测](../../discussions/current-spec-review.md#重试登记时现行规格与实现不一致)
 
-实际实现和验收尚未开始。本提案不把目标行为提前写进现行规格。
+[实现计划和 Linux 验收](implementation-plan.md)。候选在开发分支实现，未合并、部署或同步现行规格。

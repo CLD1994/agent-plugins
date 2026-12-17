@@ -7322,6 +7322,20 @@ def _discover_unlocked_recovery_candidates(
         return _classify_unlocked_recovery_candidates(discoveries)
 
 
+def require_settled_operation_state(root: Path) -> None:
+    """Only inspect recovery evidence; never acquire a lock or perform recovery."""
+    if read_lock(root) is not None:
+        raise DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value, root / LOCK_RELATIVE)
+    for candidate in _discover_unlocked_recovery_candidates(root):
+        if candidate.action is not _UnlockedRecoveryAction.RETAIN:
+            raise DraftError(
+                CheckCode.OPERATION_RECOVERY_REQUIRED.value,
+                root / OPERATIONS_RELATIVE / candidate.operation_id,
+            )
+    if read_lock(root) is not None:
+        raise DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value, root / LOCK_RELATIVE)
+
+
 def _recover_unlocked_candidate_locked(
     root: Path,
     operation_id: str,

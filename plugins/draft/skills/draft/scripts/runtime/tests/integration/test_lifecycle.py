@@ -5,7 +5,8 @@ import pytest
 
 import draft.lifecycle as lifecycle_module
 from draft.checker import check_draft
-from draft.diagnostic_codes import CheckCode
+from draft.cli import main
+from draft.diagnostic_codes import OPERATION_EXTERNAL_CHANGE, CheckCode
 from draft.errors import DraftError
 from draft.lifecycle import adopt, initialize
 from draft.models import OperationPhase, RootState
@@ -209,12 +210,86 @@ def test_adopt_registers_a_complete_candidate(tmp_path: Path) -> None:
     assert check_draft(root).errors == ()
 
 
-def test_adopt_rejects_registered_root(tmp_path: Path) -> None:
+@pytest.mark.parametrize("adopt_first", [False, True])
+def test_adopt_registered_root_succeeds_without_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], adopt_first: bool
+) -> None:
     root = tmp_path / "registered"
-    initialize(root)
+    assert main(["init", *(["--candidate"] if adopt_first else []), str(root)]) == 0
+    args = ["adopt", "--root", str(root), "--json"]
+    if adopt_first:
+        assert main(args) == 0
+        assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
+            "result_type": "adopt",
+            "root": str(root),
+        }
+    # After registration, even unrelated broken Wiki content must not trigger a full check.
+    (root / "pages/broken.md").write_text("# No managed metadata\n", encoding="utf-8")
+    assert check_draft(root).errors
+    before = snapshot_tree(root)
+    paths = sorted(root.rglob("*"))
+    capsys.readouterr()
 
-    with pytest.raises(DraftError, match="adopt.already_registered"):
-        adopt(root)
+    assert main(args) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {"result_type": "adopt", "root": str(root), "outcome": "no_change"}
+    assert snapshot_tree(root) == before
+    assert sorted(root.rglob("*")) == paths
+
+
+@pytest.mark.parametrize("orphaned", [False, True])
+def test_adopt_registered_root_does_not_mask_pending_recovery(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    orphaned: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "root"
+    if orphaned:
+        initialize(root)
+        (root / ".draft/operations" / ("f" * 32)).mkdir(parents=True)
+    else:
+        build_valid_candidate(root)
+        _crash_during_adopt(root, monkeypatch, on_verify=False)
+        assert (root / ".draft/draft.json").read_bytes() == FINAL_MARKER_BYTES
+    before = snapshot_tree(root)
+    paths = sorted(root.rglob("*"))
+    capsys.readouterr()
+
+    assert main(["adopt", "--root", str(root), "--json"]) == 3
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == CheckCode.OPERATION_RECOVERY_REQUIRED.value
+    assert snapshot_tree(root) == before
+    assert sorted(root.rglob("*")) == paths
+
+
+def test_adopt_registered_root_rejects_identity_change(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from draft import operations
+
+    root = tmp_path / "root"
+    other = tmp_path / "replacement"
+    displaced = tmp_path / "displaced"
+    initialize(root)
+    initialize(other)
+    observe = operations.require_settled_operation_state
+
+    def observe_then_replace(path: Path) -> None:
+        observe(path)
+        root.rename(displaced)
+        other.rename(root)
+
+    monkeypatch.setattr(operations, "require_settled_operation_state", observe_then_replace)
+    before = snapshot_tree(root)
+    replacement = snapshot_tree(other)
+    capsys.readouterr()
+
+    assert main(["adopt", "--root", str(root), "--json"]) == 3
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == OPERATION_EXTERNAL_CHANGE
+    assert snapshot_tree(displaced) == before
+    assert snapshot_tree(root) == replacement
 
 
 def test_adopt_rejects_unmanaged_root(tmp_path: Path) -> None:

@@ -942,8 +942,12 @@ def _dispatch(
     if command == "adopt":
         from draft.lifecycle import adopt
 
-        adopt(root)
-        return {"result_type": ResultType.ADOPT.value, "root": str(root)}, f"已接管草稿：{root}", 0
+        result = adopt(root)
+        adopt_payload = {"result_type": ResultType.ADOPT.value, "root": str(root)}
+        if result is None:
+            adopt_payload["outcome"] = "no_change"
+            return adopt_payload, f"草稿已登记，无变化：{root}", 0
+        return adopt_payload, f"已接管草稿：{root}", 0
     if command == "move":
         from draft.structure import move_entries, plan_move_from_arguments
 
