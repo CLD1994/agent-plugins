@@ -13,3 +13,11 @@
 待定：是否接受固定命名空间，具体参数编码和命令状态；作用域的标识与变化证据；执行、写回及核查的精确机器结果；事件补办的交付边界。尚未动产品代码。
 
 [其他 CLI 的注册、发现与命名规则](../../discussions/plugin-cli-registration-comparison.md)：重点对照显式限定名称、静态签名发现和命令冲突，不复制原生扩展执行模型。
+
+## 名字冲突：身份、命令名与显示名分离（建议）
+
+- **显示名可重复。** Agent 发现时列出完整插件 ID、可核验的来源和版本，不能只凭两个“结论汇总”猜选一个。程序调用建议采用限定来源的命令，例如 `draft plugin run ROOT github.com/alice/conclusions latest --json`。命名样式为草案。
+- **插件身份不由清单自封。** 安装时绑定经过明确选择、可核验的发布来源或本地命名项；固定包摘要与版本不代替发布身份。允许多来源使用相同短名，身份仍不同。已有完整 ID 被另一来源声明时拒绝，而不是覆盖旧项或继承授权；合法迁移走单独身份验证与授权。首版不必有中心市场，无法验证的本地包不占用受信来源名。
+- **命令名只在本插件内唯一。** 绝不覆盖核心命令。短别名若提供，应由维护者明确配置；发现重名返回明确的机器错误与完整候选，不按 PATH、安装顺序或最近一次使用抢占。候选只从当前库的可见范围返回。
+
+参考 [npm scope](https://docs.npmjs.com/cli/using-npm/scope/) 的同名包隔离和 [PowerShell 限定命令名](https://learn.microsoft.com/en-us/powershell/scripting/developer/module/installing-a-powershell-module?view=powershell-7) 的显式消歧；不复制二者的信任或自动导入规则。顶层命名空间选型与完整 ID 的精确格式仍待确认。
