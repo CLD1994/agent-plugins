@@ -26,3 +26,5 @@
 [隔离方案对照](plugin-isolation-options.md)比较 Wasmtime、Extism、Deno 和本机沙箱。Wasmtime 是首选建议，不代表已定运行时或已通过平台验收。下一步用最小概念验证决定技术入口；生产插件生命周期、协议形状和具体能力另行设计。
 
 [DeepSeek Harness 插件对照](dsh-plugin-architecture-comparison.md)：借鉴清单、挂载与协议边界，不把工具沙箱当作第三方插件隔离。
+
+[Steam 创意工坊安全对照](steam-workshop-mod-security.md)：分发治理不能替代受限装载；部分声明式扩展可以保持核心快路径。
