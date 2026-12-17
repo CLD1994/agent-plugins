@@ -21,7 +21,7 @@
 | 插件停用、卸载或升级后，数据怎么办？ | 分别决定按 Wiki 配置、可重建缓存、派生 Markdown、Draft 的操作回执各由谁管理、是否随库同步、何时可清理。还要决定装包来源、版本如何固定、换设备是否需要重新启用或授权。 |
 | Agent 和第三方开发者怎样判断接入成功？ | Agent 按结果区分未启用、缺授权、忙、超时或动作未确认。第三方作者拿独立示例和公开接口验收，不依赖 Draft 私有模块。 |
 
-**下一项讨论：谁发出关系变更通知。** 已确认汇总通过 Draft 按需查询关系；接下来决定由核心发普通页面变更通知，还是由关系插件另发专门通知。
+**下一项讨论：同一次写入的通知什么时候收齐。** 已确定 Draft 发页面通知、关系插件核实后发关系通知、汇总订阅所需通知。接下来决定关系插件没能及时完成时，该次自动汇总怎么安排。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -262,3 +262,9 @@
 2026 年 12 月 18 日，蓝度确认：汇总插件查关系时，由 Draft 核验所需权限并转交查询。关系插件负责判断已有索引能否回答当前问题；索引没有建立、已过期或无法核实覆盖范围时，从当前页头查证。索引即使存在，也只是关系插件可重建的内部优化；Draft 不绕过关系插件读取索引，首版不要求持久索引。
 
 通知与查询负责不同的事：通知让汇总有机会刷新，查询取得当前输入。漏掉通知时，后续显式读取仍需要核对当前来源，不能只靠旧通知证明结果是最新。
+
+### 关系插件发布关系变更通知
+
+2026 年 12 月 18 日，蓝度确认：Draft 发出已确认的页面变更通知；关系插件核实正式关系确有变化时，通过 Draft 发布关系变更通知。两类通知关联到造成变化的同一次写入。Draft 核心不解释「依赖」或「质疑」，关系插件没有核实变化时不把页面改动当成关系改动。
+
+汇总仍订阅它需要的页面通知，关系通知用于补充；没有关系插件时，基础汇总仍可运作。同一次写入产生的相关通知由 Draft 收齐后向同一个插件投递一次。查询关系是取数据，不是再次投递通知。漏掉通知不证明没有变化，显式请求最新汇总仍核对当前来源。任意插件互相触发不在这项决定内；首版调度和未收齐的处理仍待定。
