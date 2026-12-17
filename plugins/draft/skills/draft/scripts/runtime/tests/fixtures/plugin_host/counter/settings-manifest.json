@@ -1,0 +1,13 @@
+{
+  "interface": "1.0",
+  "name": "configured-counter",
+  "version": "0.1.0",
+  "commands": [{"name": "refresh", "summary": "按普通 Wiki 设置统计主题页面", "arguments": [], "effects": ["读取自身设置和获准页面并发布计数"]}],
+  "runtime": {
+    "abi": "draft_experimental_1",
+    "required_capabilities": ["pages.read", "derived.publish", "settings.read"],
+    "wiki_settings": {"topic": "wiki-path", "target": "page-path"},
+    "subscriptions": ["page.created", "page.updated"],
+    "notification": {"command": "refresh", "arguments": {}}
+  }
+}

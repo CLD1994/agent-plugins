@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS ownership (
 CREATE TABLE IF NOT EXISTS maintenance (
  wiki TEXT NOT NULL, plugin TEXT NOT NULL, generation TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
+CREATE TABLE IF NOT EXISTS settings_grants (
+ wiki TEXT NOT NULL, plugin TEXT NOT NULL, path TEXT NOT NULL,
+ PRIMARY KEY (wiki, plugin));
 """
 
 
@@ -97,13 +100,26 @@ def database(*, write: bool = False) -> Generator[sqlite3.Connection | None, Non
         connection.close()
 
 
-def _decode(row: sqlite3.Row) -> InstalledPlugin:
+def _decode(row: sqlite3.Row, db: sqlite3.Connection) -> InstalledPlugin:
     raw = cast(bytes, row["manifest"])
     module = cast(bytes, row["module"])
     digest = verify_package(raw, module, cast(bytes, row["signature"]), cast(bytes, row["key"]))
     if digest != row["digest"]:
         raise DraftError("plugin.package_invalid")
     manifest = parse_manifest(raw)
+    settings_file: str | None = None
+    if (
+        db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='settings_grants'"
+        ).fetchone()
+        is not None
+    ):
+        settings = db.execute(
+            "SELECT path FROM settings_grants WHERE wiki=? AND plugin=?",
+            (row["wiki"], row["plugin"]),
+        ).fetchone()
+        if settings is not None:
+            settings_file = cast(str, settings["path"])
     return InstalledPlugin(
         cast(str, row["plugin"]),
         digest,
@@ -113,6 +129,7 @@ def _decode(row: sqlite3.Row) -> InstalledPlugin:
         bool(row["enabled"]),
         tuple(json.loads(row["reads"])),
         tuple(json.loads(row["publishes"])),
+        settings_file,
     )
 
 
@@ -122,7 +139,7 @@ def installed_plugins(wiki: Path) -> tuple[InstalledPlugin, ...]:
         if db is None:
             return ()
         return tuple(
-            _decode(row)
+            _decode(row, db)
             for row in db.execute(
                 "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (identity,)
             )
@@ -136,7 +153,7 @@ def select_plugin(
         plugins = installed_plugins(wiki)
     else:
         plugins = tuple(
-            _decode(row)
+            _decode(row, db)
             for row in db.execute(
                 "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (wiki_identity(wiki),)
             )
@@ -151,7 +168,7 @@ def select_plugin(
 
 def list_commands(wiki: Path) -> tuple[CommandInfo, ...]:
     return tuple(
-        CommandInfo(plugin.plugin_id, plugin.enabled, command)
+        CommandInfo(plugin.plugin_id, plugin.enabled, command, plugin.runtime.wiki_settings)
         for plugin in installed_plugins(wiki)
         for command in plugin.manifest.commands
     )
@@ -186,6 +203,8 @@ def change_registration(
     action: str,
     reads: tuple[str, ...] = (),
     publishes: tuple[str, ...] = (),
+    *,
+    settings_file: str | None = None,
 ) -> None:
     identity = wiki_identity(wiki)
     with database(write=True) as db:
@@ -209,6 +228,17 @@ def change_registration(
                 publishes and Capability.PUBLISH not in allowed
             ):
                 raise DraftError("plugin.permission_denied")
+            if settings_file is not None:
+                from draft.plugin_host.settings import read_values
+
+                if Capability.SETTINGS not in allowed:
+                    raise DraftError("plugin.permission_denied")
+                read_values(wiki, plugin.plugin_id, plugin.runtime.wiki_settings, settings_file)
+                db.execute(
+                    "INSERT INTO settings_grants VALUES (?,?,?) ON CONFLICT(wiki,plugin) "
+                    "DO UPDATE SET path=excluded.path",
+                    (*key, settings_file),
+                )
             db.execute(
                 "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
                 (
@@ -218,6 +248,7 @@ def change_registration(
                 ),
             )
         elif action == "revoke":
+            db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)
             db.execute(
                 "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
                 ("[]", "[]", *key),
@@ -225,6 +256,7 @@ def change_registration(
         elif action == "uninstall":
             db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM maintenance WHERE wiki=? AND plugin=?", key)
+            db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)
         else:
             raise DraftError("plugin.request_invalid")
 
@@ -232,8 +264,10 @@ def change_registration(
 def require_authorized(plugin: InstalledPlugin) -> None:
     if not plugin.enabled:
         raise DraftError("plugin.disabled")
-    if (Capability.READ in plugin.runtime.capabilities and not plugin.reads) or (
-        Capability.PUBLISH in plugin.runtime.capabilities and not plugin.publishes
+    if (
+        (Capability.READ in plugin.runtime.capabilities and not plugin.reads)
+        or (Capability.PUBLISH in plugin.runtime.capabilities and not plugin.publishes)
+        or (Capability.SETTINGS in plugin.runtime.capabilities and plugin.settings_file is None)
     ):
         raise DraftError("plugin.permission_denied")
 

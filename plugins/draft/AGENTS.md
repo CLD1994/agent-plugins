@@ -87,3 +87,8 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 维护补办使用本机待办代次，不重放旧通知。改动调度或回执时，运行
 `test_plugin_maintenance.py`，核对同 Wiki 并发、不同 Wiki 隔离、权限变化、超时前后
 的单项效果，以及只读查证不消费待办。设置、派生页和恢复凭据不能作为卸载缓存清理。
+
+普通内容设置通过实验清单声明与 `grant --settings` 明确绑定，宿主只读 Wiki 内的
+该插件设置，不接管配置目录。修改设置接线时，运行 `test_plugin_settings.py`，核对
+复制后重新安装与授权、设置来源变化、当前权限，以及卸载保留设置和恢复证据。
+当前实验只验收 Wiki 相对路径设置；通用缓存登记与清理仍由任务 02 维护边界。
