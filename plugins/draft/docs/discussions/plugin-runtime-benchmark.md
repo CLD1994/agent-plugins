@@ -30,7 +30,25 @@ Python 3.12.16，AMD EPYC 云环境，Draft 固定版 `05ffa7f`。测试包装�
 | Wasmtime / Python | 原生 ARM64 wheel、已测 Linux；现有 Python 外壳改动最少 | 保留首选，不定案。不在 stock Python SDK 假定能切 Winch；公开 `Config.strategy` 仅接受 auto/cranelift。 |
 | [Wasmi](https://github.com/wasmi-labs/wasmi/releases/tag/v2.0.6) | 解释执行、同一个 Core Wasm、原生 Windows ARM64 发布包，支持指令预算 | **第一对照**。没有同等易用的已验证 Python wheel；对比需把原生适配层或 worker 启动也算进去。 |
 | [WAMR](https://github.com/wasm-micro-runtime/wasm-micro-runtime/blob/main/doc/build_wamr.md) / [wazero](https://github.com/wazero/wazero) | WAMR 可做小构建，wazero 可做无 CGO 的 Go worker | Windows ARM64 未核到可直接复用的同类发布包；构建与集成成本高于 Wasmi，后备而非下一轮必做。 |
-| [Luau](https://luau.org/sandbox/) / [QuickJS-NG](https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0) | 受限宿主可为 Lua/JS 作者提供轻量脚本体验 | 改变插件输入和 SDK；需定制宿主与 ARM64 验收，不拿通用脚本解释器当沙箱，也没有同任务实测可比较。 |
+| [Luau](https://luau.org/sandbox/) / [QuickJS-NG](https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0) | 受限宿主可为 Lua/JS 作者提供轻量脚本体验 | 改变插件输入和 SDK；需定制宿主与 ARM64 验收，不拿通用脚本解释器当沙箱，本页下方已补 Linux 同任务对照，Windows ARM64 仍未测。 |
 | OS 原生沙箱 | [Windows AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/appcontainer-isolation) / [Linux Bubblewrap](https://github.com/containers/bubblewrap) | 更适合额外的进程隔离或确需原生程序时评估，非统一 ABI，不把普通子进程当降级。 |
 
 建议下一轮只做 **Wasmtime 与 Wasmi** 的同任务对照：Windows ARM64 先补原生触发组，Linux 保留相同无触发基线。用同一份无 WASI、无安装钩子的 Wasm，以相同宿主能力和资源上限跑真实受限维护；再判断是否值得维护第二运行时。此轮不选定生产运行时，也没有开工。
+
+## 同任务补测：Luau 与 Wasmtime
+
+同一台 Linux x86-64 云机（AMD EPYC 9V74），Python 3.12.16、Draft `05ffa7f`。Luau [0.750](https://github.com/luau-lang/luau/releases/tag/0.750) 用 GCC 14.2、`-O2` 构建为仅按需加载的 C++/ctypes 小适配器，不带 JIT；Wasmtime 51.0.0 使用官方 Python wheel 和默认编译器。Luau 与 Wasm 模块各调用一次同一个 Python 宿主函数 `count_due()` 返回 1，再返回 42；检验返回值及调用次数。没有开放通用文件、网络或进程 API，也没有用该微基准验证资源隔离。在 Luau 组每次从源码编译；Wasmtime 从普通 Wasm 加载，分别使用无缓存和已预热的编译缓存。
+
+固定 wrapper 先跑真正的 `draft wiki check --json`，再模拟挂钩；两个未触发组均不载入引擎，未命中组只有合成布尔判断，未做生产级发现、清单读取或匹配。计时包含新 Python 进程启动、完整退出及收集输出。各组先热身三次；用固定随机序交错，一次一个新进程，2 页每组 60 次、120 页每组 40 次，合计 500 个计时样本。操作系统页缓存已预热；不是机器冷启动，也没有并发压测。
+
+| 组 | 2 页端到端 中位 / P95 (ms) | 120 页端到端 中位 / P95 (ms) | 挂钩中位，2 / 120 页 (ms) | 峰值 RSS 中位，2 / 120 页 (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| 不运行插件 | 129.71 / 160.77 | 156.42 / 181.48 | — | 20.56 / 21.06 |
+| 有订阅但未命中 | 132.22 / 155.31 | 153.57 / 186.65 | — | 20.56 / 21.06 |
+| Luau | 133.88 / 184.79 | 159.91 / 195.29 | 3.05 / 3.09 | 22.87 / 23.24 |
+| Wasmtime，无编译缓存 | 154.38 / 178.24 | 175.75 / 223.29 | 16.85 / 18.11 | 34.90 / 34.94 |
+| Wasmtime，热编译缓存 | 154.41 / 196.60 | 181.33 / 201.93 | 15.72 / 16.30 | 30.79 / 30.82 |
+
+Luau 比无缓存 Wasmtime 的端到端中位快约 16–21 ms；2 页 P95 并未随之降低。挂钩段约快 5–6 倍，差距主要在绑定和动态库加载（2.9 vs 14.9–15.3 ms），不是语言运算。Luau 挂钩包括 VM 销毁，Wasmtime 的同段不含显式销毁，两者完整进程退出均被计入端到端。小模块缓存节省编译/装载时间，没有稳定降低整条命令耗时。Luau 裁剪构建动态库为 1,230,448 字节，Wasmtime 通用随包动态库为 29,652,264 字节；不是同功能构建或完整产品安装体积。此结果不能推出 Luau 在复杂业务里更快、在 Windows ARM64 更快，或已经适合执行第三方代码。支持生产前先补 ARM64 工件与同任务验证，并将宿主调用、超时和授权路径纳入试验。
+
+[复现入口](fixtures/plugin-runtime-luau/README.md) · [原始观测](fixtures/plugin-runtime-luau/results.json)
