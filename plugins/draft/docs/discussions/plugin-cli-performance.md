@@ -19,3 +19,5 @@ Linux 与 Windows ARM64 分开，每种样本对同一 Wiki 与同一结果测�
 [Wasmtime 文档](https://docs.wasmtime.dev/cli-cache.html)提供编译缓存，[预编译](https://docs.wasmtime.dev/examples-pre-compiling-wasm.html)可作为另一优化选项。两者不是消除 CLI 启动开销的证明；只复用本机可信生成的、与目标和运行时匹配的编译结果，不接受插件随包提供的任意原生缓存。先验证裸核心快路径和一个 Wasmtime 插件，再决定是否值得对比第二轮运行时。不因性能压力放宽默认隔离。
 
 首轮先建立基线再提毫秒预算；无匹配路径不加载运行时是架构验收项，不需要等到性能数据出来才决定。不在正式 Wiki 或用户现有安装上做基准。
+
+[首轮实测与扩大候选](plugin-runtime-benchmark.md)：Linux 已有端到端样本，Windows 实际触发尚未验证；后续优先同任务对照 Wasmi。
