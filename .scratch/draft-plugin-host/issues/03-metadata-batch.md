@@ -53,6 +53,19 @@ Parent: .scratch/draft-plugin-host/map.md
 旧关系继续可用。需要由该接入安排明确隔离新格式样本如何进入公开 CLI，不能仅在插件
 命令中绕过 Check。具体字段编码和 ABI 可以继续保持实验；它们不构成等待公开冻结的理由。
 
+### 需要确认的一个格式决定
+
+是否允许新建隔离 Wiki 在初始化时显式绑定实验页头协议，并要求该根的所有可达命令统一
+消费它？当前 [初始化接口](../../../plugins/draft/docs/spec/runtime/interface.md#公开入口与-root)
+只有 `init ROOT [--candidate]` 和根状态选择，[登记合同](../../../plugins/draft/docs/spec/draft/lifecycle.md#根生命周期)
+只推进根状态且不改页面字节；它们尚未定义协议选择。marker 的编码属于私有实现，并不
+等于可以从中推导新的格式政策。
+
+复现：在隔离目录用当前 CLI `init`、`create pages/a.md --title a --status pending`，
+把该页替换为上表的合法 YAML 样本，再运行 `check`；直接头部认证成功，而公开检查报告
+`page.missing_title`。建议沿现有 YAML 总任务形成统一读写候选，并明确旧根兼容与新根
+进入方式后复用；宿主继续推进不依赖此决定的独立切片，不自行新增格式切换或命令回退。
+
 接入安排明确后，继续下面两份业务切片，不另建一套恢复协议：
 
 1. **两页字段批量更新。** 宿主的窄读取返回已认证的页头事实，并在本次调用内记录实际
@@ -106,3 +119,12 @@ Wasmtime 51.0.0；样本全部通过真实 `init` 登记，机器安装与授权
 任务保持 open：没有交付 Wasm 两页插件字段接口，也没有验证新标记引用、字段级授权、
 无关正文合并或批量效果回执。这些都需要上述页头接入；本次没有扩大写入能力或改变现行
 核心结果，旧关系测试不能作为这些能力已完成的证据。
+
+2026-12-17（UTC，后续远端核对）：远端 `main` 为
+`122ddb21aaf89d5de12e91e76eaaff579545244f`，YAML 总任务及相关页面、根生命周期和初始化
+接口与本分支相同。`parse_frontmatter` 仍只被自身的重写函数调用，没有公开读取接入。
+远端 `tests/draft-frontmatter-write-contract`（`d881236bcc683133a73d41211bfc973912f0484f`）
+和 `test/draft-metadata-byte-contracts`（`d0dfc1d3f9a0c9193636c8aba16d51e07fc71aab`）
+是测试改动，`dot/draft-sdd-layout`（`74f475ad83659093805f7939c3114ec9fb4895dd`）的
+页面解析器亦未接入 YAML。远端没有计划所指的 YAML 归档引用；GitHub 当前开放 PR 列表
+为空。没有核实到可直接采用的统一接入候选，未导入其他分支或另写 YAML 实现。
