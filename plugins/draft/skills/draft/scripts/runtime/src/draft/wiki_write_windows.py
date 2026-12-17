@@ -6,6 +6,7 @@ import ctypes
 import hashlib
 import os
 import re
+import sys
 import uuid
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, suppress
@@ -15,6 +16,9 @@ from pathlib import Path
 from typing import Never
 
 from draft.errors import DraftError
+
+if sys.platform != "win32":
+    raise ImportError("Native Windows Wiki writes require Windows")
 
 _KERNEL = ctypes.WinDLL("kernel32", use_last_error=True)
 _ADVAPI = ctypes.WinDLL("advapi32", use_last_error=True)
