@@ -46,3 +46,7 @@ Blocked by:
 - [ ] 回滚到旧版本准备已有正式关系的 Wiki 快照，再升级到候选版。不开参考插件或迁移，重复关系查询、修改、检查、移页和结论；比较机器结果与实际字节，旧格式仍可用且没有自动改写。
 - [ ] 分别记录 Linux、WSL2 与 Dev Container 实测证据。系统回收适配器至少有获邀支持的平台上一次隔离成功；没有测试的平台不写成支持。
 - [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_host_release.py -q`，以及 Draft AGENTS.md 的核心和适配层单元、非联网集成及静态检查。仅当包和旧根兼容证据都通过，提交整体验收结论；主线合并、发布和现行规格同步分别等待相应授权。
+
+## 普通 Markdown Wiki 兼容性
+
+用与插件验收相同的候选制品，在没有 Draft marker 的隔离 Wiki 中运行 `draft wiki read`、`append`、`check` 和 `move`。准备一篇入口页和两篇相互链接的笔记；追加一段正文后移页，核对正文仍在、入链仍指向同一笔记，且 Draft 没有登记或改造 Wiki。这个验收不要求普通目录开放插件权限，也不能替代正式根的关系兼容性测试。
