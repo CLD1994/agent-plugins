@@ -1252,20 +1252,44 @@ def _check_conclusions_product(
     from draft.conclusions import (
         is_conclusions_document,
         is_conclusions_nav_canonical,
+        parse_yaml_conclusions,
+        read_yaml_conclusions_navigation,
     )
+    from draft.graph import WikiPageProtocol
 
     issues: list[CheckIssue] = []
+    yaml = graph.page_protocol is WikiPageProtocol.YAML
+    index = graph.pages.get(ROOT_PAGE)
     if state is ConclusionsState.NOT_GENERATED:
-        # 规格 §12.6：not_generated 时意外出现 conclusions.md 必须报告，不能被当作普通页。
         if _conclusions_unexpected(resolved):
             issues.append(_error(CheckCode.CONCLUSIONS_UNEXPECTED_FILE, CONCLUSIONS_PAGE, None))
+        if yaml and index is not None:
+            try:
+                unexpected = bool(read_yaml_conclusions_navigation(index.text, resolved).entries)
+            except DraftError:
+                unexpected = True
+            if unexpected:
+                issues.append(_error(CheckCode.CONCLUSIONS_NAVIGATION_INVALID, ROOT_PAGE, None))
         return issues
     document = graph.pages.get(CONCLUSIONS_PAGE)
-    if document is not None and not is_conclusions_document(document, resolved):
-        issues.append(_error(CheckCode.CONCLUSIONS_SHAPE_INVALID, CONCLUSIONS_PAGE, None))
-    index = graph.pages.get(ROOT_PAGE)
-    if index is not None and not is_conclusions_nav_canonical(index.text, resolved):
-        issues.append(_error(CheckCode.CONCLUSIONS_NAVIGATION_INVALID, ROOT_PAGE, None))
+    if document is not None:
+        valid = (
+            parse_yaml_conclusions(document.text, resolved) is not None
+            if yaml
+            else is_conclusions_document(document, resolved)
+        )
+        if not valid:
+            issues.append(_error(CheckCode.CONCLUSIONS_SHAPE_INVALID, CONCLUSIONS_PAGE, None))
+    if index is not None:
+        if yaml:
+            try:
+                valid_nav = read_yaml_conclusions_navigation(index.text, resolved).canonical
+            except DraftError:
+                valid_nav = False
+        else:
+            valid_nav = is_conclusions_nav_canonical(index.text, resolved)
+        if not valid_nav:
+            issues.append(_error(CheckCode.CONCLUSIONS_NAVIGATION_INVALID, ROOT_PAGE, None))
     return issues
 
 

@@ -211,7 +211,16 @@ def _render_pages(
     if extra_moved_targets is not None:
         moved_targets.update(extra_moved_targets)
 
+    yaml_conclusions = None
+    if skip_conclusions_links and graph.page_protocol is WikiPageProtocol.YAML:
+        from draft.conclusions import remap_yaml_conclusions
+
+        yaml_conclusions = remap_yaml_conclusions(graph, expanded)
+
     for path, page in graph.pages.items():
+        if path == CONCLUSIONS_PAGE and yaml_conclusions is not None:
+            rendered[path] = yaml_conclusions
+            continue
         final_path = expanded.get(path, path)
         edits: dict[SourceSpan, str] = {}
         parent_relation = next(
@@ -244,7 +253,7 @@ def _render_pages(
             destination = _relative_destination(final_path, final_target, None)
             if destination != relation.link.destination:
                 edits.setdefault(relation.link.destination_span, destination)
-        # 机器结论列表允许过时：所有权为 generated 时结构命令不重写结论页正文链接。
+        # 旧格式结论是允许过时的快照；YAML 的改链由专用解析器处理。
         if not (skip_conclusions_links and path == CONCLUSIONS_PAGE):
             body_by_span = {
                 reference.link.whole_span: reference
