@@ -610,6 +610,13 @@ def test_unconfirmed_effect_receipt_never_repeats_the_write(
         "--experimental",
         no_wasm=True,
     )
+    assert receipt.pop("publication_evidence") == [
+        {
+            "operation_id": outcome["effects"][0]["operation_id"],
+            "target": "pages/count.md",
+            "state": "file_write_confirmed",
+        }
+    ]
     assert receipt == outcome
     replay = cli(
         tmp_path,
@@ -628,6 +635,60 @@ def test_unconfirmed_effect_receipt_never_repeats_the_write(
     )
     assert json.loads(replay.stdout) == outcome
     assert (root / "pages/count.md").stat().st_mtime_ns == before
+
+    # Later edits do not erase historical proof, and receipt must not undo them.
+    page = root / "pages/count.md"
+    edited = page.read_bytes() + b"\nLater edit.\n"
+    page.write_bytes(edited)
+    later = result(
+        tmp_path,
+        "plugin",
+        "receipt",
+        outcome["invocation_id"],
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert later["publication_evidence"][0]["state"] == "file_write_confirmed"
+    assert page.read_bytes() == edited
+
+
+def test_receipt_does_not_confirm_visible_file_before_core_commit(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from draft.operations import DurabilityStep, durability_observer_scope
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    page = root / "pages/count.md"
+
+    class RefuseCompletion:
+        def checkpoint(self, step: DurabilityStep) -> None:
+            if step is DurabilityStep.JOURNAL_WRITE and page.is_file():
+                raise OSError("journal unavailable once the output is visible")
+
+    with durability_observer_scope(RefuseCompletion()):
+        code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
+    assert code == 3
+    assert outcome["effects"][0]["status"] == "unconfirmed"
+    assert page.read_bytes().endswith(b"2\n")
+
+    receipt = result(
+        tmp_path,
+        "plugin",
+        "receipt",
+        outcome["invocation_id"],
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert receipt["publication_evidence"][0]["state"] == "unconfirmed"
+    assert page.read_bytes().endswith(b"2\n")
 
 
 def test_unconfirmed_core_write_does_not_notify_plugin(
