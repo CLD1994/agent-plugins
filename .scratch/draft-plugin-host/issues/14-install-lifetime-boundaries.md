@@ -12,8 +12,9 @@
 
 ---
 
-Status: done
+Status: ready-for-agent
 Tracker-State: closed
+Closure-Reason: applied
 Design-Refs:
   - plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md
   - plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md
