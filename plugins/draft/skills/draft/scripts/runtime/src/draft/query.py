@@ -124,19 +124,29 @@ def _strict_page(root: Path, value: str) -> Path:
     return resolved.relative
 
 
-def load_registered_page(root: Path, page: Path) -> LocalPageSnapshot:
-    """验证登记标记与严格页面参数，只读取并解析该文件。"""
-    from draft.graph import read_marker, resolve_local_destination
-    from draft.markdown import parse_page
+def load_registered_page(
+    root: Path, page: Path, *, marker_state: MarkerState | None = None
+) -> LocalPageSnapshot:
+    """消费 Wiki 登记，只读取并解析一篇受管理页面。"""
+    from draft.graph import (
+        read_managed_page,
+        read_marker,
+        resolve_local_destination,
+        yaml_declared_relations,
+    )
 
     resolved = resolve_draft_root(root)
-    read_marker(resolved)
+    state = marker_state if marker_state is not None else read_marker(resolved)
     relative = _strict_page(resolved, page.as_posix())
     path = resolved / relative
     if not path.is_file() or path.is_symlink():
         raise DraftError(PAGE_NOT_FOUND, relative)
     text = path.read_text(encoding="utf-8")
-    document = parse_page(relative, text)
+    parsed = read_managed_page(state.page_protocol, relative, text)
+    if parsed.document is None:
+        first = parsed.issues[0]
+        raise DraftError(first.code, relative, details=first.details, line=first.line)
+    document = parsed.document
     body = resolve_page_resources(resolved, document, host_os=HostOS.LINUX)
     relations: dict[RelationCode, list[tuple[Path, Path, int]]] = {}
     for relation in document.relations:
@@ -147,6 +157,9 @@ def load_registered_page(root: Path, page: Path) -> LocalPageSnapshot:
         except DraftError:
             continue
         relations.setdefault(relation.code, []).append((document.path, target, relation.link.line))
+    if parsed.metadata is not None:
+        for label, target, line in yaml_declared_relations(parsed.metadata):
+            relations.setdefault(label, []).append((document.path, target, line))
     return LocalPageSnapshot(
         document=document,
         body_resources=body,

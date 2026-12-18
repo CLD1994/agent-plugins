@@ -807,6 +807,7 @@ def test_yaml_graph_uses_header_relations_without_treating_them_as_body_links(
     tmp_path: Path,
 ) -> None:
     from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.query import load_registered_page
     from draft.vocabulary import RelationCode
 
     root = tmp_path / "yaml"
@@ -840,3 +841,51 @@ def test_yaml_graph_uses_header_relations_without_treating_them_as_body_links(
     assert graph.body_resources[Path("pages/a.md")] == ()
     assert graph.inbound_links[Path("pages/b.md")][0][0] == Path("index.md")
     assert len(graph.inbound_links[Path("pages/b.md")]) == 1
+    single = load_registered_page(root, Path("pages/a.md"), marker_state=state)
+    assert single.document == graph.pages[Path("pages/a.md")]
+    assert single.relations[RelationCode.DEPENDS_ON] == graph.relations[RelationCode.DEPENDS_ON]
+    assert single.body_resources == graph.body_resources[Path("pages/a.md")]
+
+
+def test_yaml_create_plan_writes_yaml_and_preserves_the_existing_parent_header(
+    tmp_path: Path,
+) -> None:
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.observations import ObservationManifest
+    from draft.page_create import plan_create_page
+    from draft.vocabulary import StatusCode
+    from draft.yaml_page_io import read_yaml_page
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    header = '---\nstatus: closed\nnote: "## 子主题"\n---\n'
+    (root / "index.md").write_text(header + "# 入口\n\n## 子主题\n", encoding="utf-8")
+    state = read_marker_snapshot(root, allow_yaml=True).state
+    graph = load_graph(root, marker_state=state)
+    path = Path("pages/new.md")
+    title = "新页 <文字> &amp;"
+
+    plan = plan_create_page(
+        graph,
+        path,
+        title=title,
+        status=StatusCode.PROPOSED,
+        root_state=state.root_state,
+        observations=ObservationManifest(()),
+    )
+
+    contents = {
+        mutation.path: mutation.content.decode("utf-8")
+        for mutation in plan.mutations
+        if mutation.content is not None
+    }
+    child = read_yaml_page(path, contents[path])
+    assert child.title == title
+    assert child.metadata is not None and child.metadata.parent == Path("index.md")
+    assert contents[Path("index.md")].startswith(header)
+    parent = read_yaml_page(Path("index.md"), contents[Path("index.md")])
+    assert [link.destination for link in parent.links] == ["pages/new.md"]
+    assert not (root / path).exists()
