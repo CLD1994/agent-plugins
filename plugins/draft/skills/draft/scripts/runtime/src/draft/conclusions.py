@@ -15,7 +15,7 @@ from typing import Protocol
 
 from markdown_it.tree import SyntaxTreeNode
 
-from draft.diagnostic_codes import CheckCode
+from draft.diagnostic_codes import CheckCode, NavigationReason
 from draft.errors import DraftError
 from draft.graph import (
     CONCLUSIONS_PAGE,
@@ -706,17 +706,25 @@ def plan_generation(
             raise DraftError("runtime.closure_incomplete", graph.root)
         from draft.checker import check_graph
 
+        navigation = read_yaml_conclusions_navigation(root_document.text, graph.root)
+        replaceable_lines = {link.line for link, _span in navigation.entries}
         for issue in check_graph(yaml_graph).errors:
-            if issue.path == CONCLUSIONS_PAGE or (
-                issue.code == CheckCode.PARENT_NAVIGATION_MISSING.value
+            if issue.path == CONCLUSIONS_PAGE:
+                continue
+            if (
+                issue.code == CheckCode.NAVIGATION_INVALID.value
                 and issue.path == ROOT_PAGE
-                and issue.details == (CONCLUSIONS_PAGE.as_posix(),)
+                and issue.line in replaceable_lines
+                and issue.details
+                in (
+                    (NavigationReason.CONTENT_INVALID.value,),
+                    (NavigationReason.TARGET_INVALID.value,),
+                )
             ):
                 continue
             raise DraftError(
                 issue.code, issue.path or graph.root, details=issue.details, line=issue.line
             )
-        navigation = read_yaml_conclusions_navigation(root_document.text, graph.root)
     state = marker.state.conclusions_state
     root_state = marker.state.root_state
     confirmed = _confirmed_pages(graph)

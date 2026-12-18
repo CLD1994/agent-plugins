@@ -34,6 +34,7 @@ from draft.vocabulary import ConclusionsState, RelationCode
 
 if TYPE_CHECKING:
     from draft.frontmatter import FrontmatterMetadata
+    from draft.yaml_page_io import YamlNavigation
 
 
 def _sha256_hex(value: bytes) -> str:
@@ -76,13 +77,14 @@ class DraftGraph:
         default_factory=lambda: dict[Path, "FrontmatterMetadata"]()
     )
 
-    yaml_navigation: Mapping[Path, tuple[MarkdownLink, ...]] = field(
-        default_factory=dict[Path, tuple[MarkdownLink, ...]]
+    yaml_navigation: Mapping[Path, YamlNavigation] = field(
+        default_factory=lambda: dict[Path, "YamlNavigation"]()
     )
 
     def parent_navigation_links(self, path: Path) -> tuple[MarkdownLink, ...]:
         if self.page_protocol is WikiPageProtocol.YAML:
-            return self.yaml_navigation.get(path, ())
+            result = self.yaml_navigation.get(path)
+            return result.links if result is not None else ()
         return self.pages[path].links
 
     def page_digest(self, path: Path) -> str:
@@ -400,7 +402,7 @@ class ManagedPageRead:
     document: PageDocument | None
     metadata: FrontmatterMetadata | None = None
     issues: tuple[CheckIssue, ...] = ()
-    navigation: tuple[MarkdownLink, ...] = ()
+    navigation: YamlNavigation | None = None
 
 
 def read_managed_page(protocol: WikiPageProtocol, relative: Path, text: str) -> ManagedPageRead:
@@ -444,7 +446,7 @@ def _load(
 
     pages: dict[Path, PageDocument] = {}
     yaml_metadata: dict[Path, FrontmatterMetadata] = {}
-    yaml_navigation: dict[Path, tuple[MarkdownLink, ...]] = {}
+    yaml_navigation: dict[Path, YamlNavigation] = {}
     for relative in managed_paths:
         try:
             # 解析与重写基于原始解码文本保留 \r\n：编码回 UTF-8 即磁盘原始字节，
@@ -460,6 +462,7 @@ def _load(
                 pages[relative] = parsed.document
             if parsed.metadata is not None:
                 yaml_metadata[relative] = parsed.metadata
+            if parsed.navigation is not None:
                 yaml_navigation[relative] = parsed.navigation
         except (UnicodeDecodeError, OSError) as exc:
             issues.append(
@@ -606,11 +609,8 @@ def _load(
         positions: dict[Path, int] = {}
         document = pages.get(parent)
         if document is not None:
-            links = (
-                yaml_navigation.get(parent, ())
-                if protocol is WikiPageProtocol.YAML
-                else document.links
-            )
+            navigation = yaml_navigation.get(parent)
+            links = navigation.links if navigation is not None else document.links
             for link in links:
                 try:
                     target, _anchor = resolve_local_destination(parent, link.destination, root)

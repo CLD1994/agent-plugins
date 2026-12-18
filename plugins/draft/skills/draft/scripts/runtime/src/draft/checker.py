@@ -10,6 +10,8 @@ from types import MappingProxyType
 
 from draft.diagnostic_codes import (
     CheckCode,
+    NavigationReason,
+    PageRoleReason,
     ReplacementStatusReason,
     RootMissingKind,
 )
@@ -18,6 +20,7 @@ from draft.graph import (
     CONCLUSIONS_PAGE,
     INTERNAL_DIR,
     MARKER_PATH,
+    PAGES_DIR,
     ROOT_PAGE,
     DraftGraph,
     MarkerState,
@@ -292,19 +295,104 @@ def _check_parents(graph: DraftGraph) -> list[CheckIssue]:
             continue
         issues.append(_error(CheckCode.PARENT_UNREACHABLE, path))
 
-    for child, parent in sorted(graph.parents.items()):
-        if graph.page_protocol is WikiPageProtocol.YAML and child == CONCLUSIONS_PAGE:
-            continue  # 结论根导航与所有权由结论制品检查。
-        if parent not in graph.pages:
-            continue
-        if child not in _body_links_to(graph, parent):
-            issues.append(
-                _error(CheckCode.PARENT_NAVIGATION_MISSING, parent, None, child.as_posix())
-            )
+    if graph.page_protocol is WikiPageProtocol.YAML:
+        issues.extend(_check_yaml_navigation(graph))
+    else:
+        for child, parent in sorted(graph.parents.items()):
+            if parent in graph.pages and child not in _body_links_to(graph, parent):
+                issues.append(
+                    _error(CheckCode.PARENT_NAVIGATION_MISSING, parent, None, child.as_posix())
+                )
+        for path in graph.pages:
+            if path.name == ROOT_PAGE.name and path != ROOT_PAGE and not graph.children.get(path):
+                issues.append(_error(CheckCode.HUB_EMPTY, path))
+    return issues
 
-    for path in graph.pages:
-        if path.name == ROOT_PAGE.name and path != ROOT_PAGE and not graph.children.get(path):
-            issues.append(_error(CheckCode.HUB_EMPTY, path))
+
+def _check_yaml_navigation(graph: DraftGraph) -> list[CheckIssue]:
+    """核对真实栏目与直接子页；结论保留项由结论页检查单独核对。"""
+    issues: list[CheckIssue] = []
+    for path, facts in graph.yaml_navigation.items():
+        if path == CONCLUSIONS_PAGE:
+            continue
+        expected = set(graph.children.get(path, ()))
+        if path == PAGES_DIR / ROOT_PAGE:
+            issues.append(
+                _error(CheckCode.PAGE_ROLE_INVALID, path, None, PageRoleReason.RESERVED_PATH)
+            )
+            continue
+        if path.name != ROOT_PAGE.name:
+            if facts.heading_line is not None or expected:
+                issues.append(
+                    _error(
+                        CheckCode.PAGE_ROLE_INVALID,
+                        path,
+                        facts.heading_line,
+                        PageRoleReason.LEAF_HAS_CHILDREN,
+                    )
+                )
+            continue
+        if facts.heading_line is None:
+            issues.append(
+                _error(CheckCode.NAVIGATION_INVALID, path, None, NavigationReason.SECTION_MISSING)
+            )
+            continue
+        if facts.problems:
+            issues.extend(
+                _error(CheckCode.NAVIGATION_INVALID, path, line, reason)
+                for reason, line in facts.problems
+            )
+            if any(reason is NavigationReason.SECTION_DUPLICATE for reason, _ in facts.problems):
+                # 无法认证栏目边界时不猜测哪一项缺少。
+                continue
+        if path != ROOT_PAGE and not expected:
+            issues.append(
+                _error(
+                    CheckCode.PAGE_ROLE_INVALID,
+                    path,
+                    facts.heading_line,
+                    PageRoleReason.EMPTY_NON_ROOT_HUB,
+                )
+            )
+        seen: set[Path] = set()
+        for link in facts.links:
+            try:
+                target, anchor = resolve_local_destination(path, link.destination, graph.root)
+            except DraftError:
+                issues.append(
+                    _error(
+                        CheckCode.NAVIGATION_INVALID,
+                        path,
+                        link.line,
+                        NavigationReason.TARGET_INVALID,
+                    )
+                )
+                continue
+            if path == ROOT_PAGE and target == CONCLUSIONS_PAGE and anchor is None:
+                continue
+            if anchor is not None or target not in graph.pages:
+                reason = NavigationReason.TARGET_INVALID
+            elif target not in expected:
+                reason = NavigationReason.UNEXPECTED_CHILD
+            elif target in seen:
+                reason = NavigationReason.CHILD_DUPLICATE
+            elif link.label != graph.pages[target].title:
+                reason = NavigationReason.TITLE_MISMATCH
+            else:
+                reason = None
+            if target in expected:
+                seen.add(target)
+            if reason is not None:
+                issues.append(_error(CheckCode.NAVIGATION_INVALID, path, link.line, reason))
+        if expected - seen:
+            issues.append(
+                _error(
+                    CheckCode.NAVIGATION_INVALID,
+                    path,
+                    facts.heading_line,
+                    NavigationReason.CHILD_MISSING,
+                )
+            )
     return issues
 
 
@@ -1271,9 +1359,16 @@ def _check_conclusions_product(
             try:
                 unexpected = bool(read_yaml_conclusions_navigation(index.text, resolved).entries)
             except DraftError:
-                unexpected = True
+                unexpected = False  # 栏目结构问题已由页面导航检查报告。
             if unexpected:
-                issues.append(_error(CheckCode.CONCLUSIONS_NAVIGATION_INVALID, ROOT_PAGE, None))
+                issues.append(
+                    _error(
+                        CheckCode.NAVIGATION_INVALID,
+                        ROOT_PAGE,
+                        None,
+                        NavigationReason.CONCLUSIONS_ENTRY_INVALID,
+                    )
+                )
         return issues
     document = graph.pages.get(CONCLUSIONS_PAGE)
     if document is not None:
@@ -1293,7 +1388,16 @@ def _check_conclusions_product(
         else:
             valid_nav = is_conclusions_nav_canonical(index.text, resolved)
         if not valid_nav:
-            issues.append(_error(CheckCode.CONCLUSIONS_NAVIGATION_INVALID, ROOT_PAGE, None))
+            issues.append(
+                _error(
+                    CheckCode.NAVIGATION_INVALID,
+                    ROOT_PAGE,
+                    None,
+                    NavigationReason.CONCLUSIONS_ENTRY_INVALID,
+                )
+                if yaml
+                else _error(CheckCode.CONCLUSIONS_NAVIGATION_INVALID, ROOT_PAGE, None)
+            )
     return issues
 
 

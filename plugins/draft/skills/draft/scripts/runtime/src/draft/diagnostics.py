@@ -12,8 +12,10 @@ from draft.diagnostic_codes import (
     InvalidRelationReason,
     InvalidStatusReason,
     LinkEscapeKind,
+    NavigationReason,
     PageNoteReason,
     PageParentReason,
+    PageRoleReason,
     PageStatusReason,
     ParseErrorReason,
     RelationDeclarationReason,
@@ -245,6 +247,24 @@ _LINE = frozenset({LocationKind.LINE})
 _FILE = frozenset({LocationKind.FILE})
 _LINE_OR_FILE = frozenset({LocationKind.LINE, LocationKind.FILE})
 
+_NAVIGATION_MESSAGES = {
+    NavigationReason.SECTION_MISSING: "缺少「子主题」栏目",
+    NavigationReason.SECTION_DUPLICATE: "「子主题」栏目出现多次",
+    NavigationReason.CONTENT_INVALID: "「子主题」包含不符合格式的导航条目或其他内容",
+    NavigationReason.TARGET_INVALID: "导航链接没有指向有效的直接子页面",
+    NavigationReason.CHILD_MISSING: "导航缺少直接子页面",
+    NavigationReason.CHILD_DUPLICATE: "同一个子页面有多个导航条目",
+    NavigationReason.UNEXPECTED_CHILD: "导航指向不属于本页的子页面",
+    NavigationReason.TITLE_MISMATCH: "导航标签与子页面标题不一致",
+    NavigationReason.CONCLUSIONS_ENTRY_INVALID: "结论保留项与结论页生成状态不符",
+}
+_ROLE_MESSAGES = {
+    PageRoleReason.RESERVED_PATH: "页面占用了保留路径",
+    PageRoleReason.ROOT_INVALID: "Wiki 根页角色不合法",
+    PageRoleReason.LEAF_HAS_CHILDREN: "叶页不能包含「子主题」栏目或子页",
+    PageRoleReason.EMPTY_NON_ROOT_HUB: "非根枢纽已没有子页，应折叠为叶页",
+}
+
 _SPECS: dict[CheckCode, DiagnosticSpec] = {
     CheckCode.INTERNAL_UNEXPECTED_ENTRY: DiagnosticSpec(
         _FILE, _fixed(0), _text("内部命名空间出现未登记条目")
@@ -321,6 +341,16 @@ _SPECS: dict[CheckCode, DiagnosticSpec] = {
     ),
     CheckCode.PAGE_PARENT_INVALID: DiagnosticSpec(
         _LINE_OR_FILE, _reason_only(PageParentReason), _render_page_parent
+    ),
+    CheckCode.NAVIGATION_INVALID: DiagnosticSpec(
+        _LINE_OR_FILE,
+        _reason_only(NavigationReason),
+        lambda details: _NAVIGATION_MESSAGES[NavigationReason(details[0])],
+    ),
+    CheckCode.PAGE_ROLE_INVALID: DiagnosticSpec(
+        _LINE_OR_FILE,
+        _reason_only(PageRoleReason),
+        lambda details: _ROLE_MESSAGES[PageRoleReason(details[0])],
     ),
     CheckCode.RELATION_DECLARATION_INVALID: DiagnosticSpec(
         _LINE_OR_FILE, _reason_only(RelationDeclarationReason), _render_relation_declaration
@@ -448,6 +478,11 @@ _SPECS: dict[CheckCode, DiagnosticSpec] = {
 
 KNOWN_CHECK_CODES: frozenset[str] = frozenset(code.value for code in _SPECS)
 _HEAD_DIAGNOSTIC_VALUES: frozenset[str] = frozenset(code.value for code in HEAD_DIAGNOSTIC_CODES)
+_STRUCTURED_CODES = HEAD_DIAGNOSTIC_CODES | {
+    CheckCode.NAVIGATION_INVALID,
+    CheckCode.PAGE_ROLE_INVALID,
+}
+_STRUCTURED_VALUES = frozenset(code.value for code in _STRUCTURED_CODES)
 
 
 def is_head_diagnostic(code: str) -> bool:
@@ -475,7 +510,7 @@ def _is_valid(issue: CheckIssue, spec: DiagnosticSpec | None) -> bool:
         registered_code = CheckCode(issue.code)
     except ValueError:
         return False
-    if registered_code in HEAD_DIAGNOSTIC_CODES and issue.severity is not IssueSeverity.ERROR:
+    if registered_code in _STRUCTURED_CODES and issue.severity is not IssueSeverity.ERROR:
         return False
     location_kind, _location_text = _location(issue)
     return (
@@ -492,6 +527,8 @@ def _message_for(issue: CheckIssue, spec: DiagnosticSpec | None, valid: bool) ->
     # turn their untrusted tuple into a second public schema or leak a raw YAML value.
     if is_head_diagnostic(issue.code):
         return "页面头部诊断事实无效"
+    if issue.code in _STRUCTURED_VALUES:
+        return "页面诊断事实无效"
     return _fallback(issue.details)
 
 
@@ -508,7 +545,7 @@ def render_issue(issue: CheckIssue) -> str:
 
 
 def issue_payload(issue: CheckIssue) -> dict[str, object]:
-    if not is_head_diagnostic(issue.code):
+    if issue.code not in _STRUCTURED_VALUES:
         return {
             "code": issue.code,
             "severity": issue.severity.value,
@@ -534,8 +571,8 @@ def issue_payload(issue: CheckIssue) -> dict[str, object]:
 
 
 def error_payload(error: DraftError) -> dict[str, object] | None:
-    """Project a page-header ``DraftError`` to the public error object, if applicable."""
-    if not is_head_diagnostic(error.code):
+    """投影受管理页面的结构化错误，不公开未认证的参数。"""
+    if error.code not in _STRUCTURED_VALUES:
         return None
     path = error.paths[0] if len(error.paths) == 1 else None
     issue = CheckIssue(

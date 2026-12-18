@@ -33,6 +33,8 @@ class CheckCode(StrEnum):
     PAGE_STATUS_INVALID = "page.status_invalid"
     PAGE_NOTE_INVALID = "page.note_invalid"
     PAGE_PARENT_INVALID = "page.parent_invalid"
+    PAGE_ROLE_INVALID = "page.role_invalid"
+    NAVIGATION_INVALID = "navigation.invalid"
     RELATION_DECLARATION_INVALID = "relation.declaration_invalid"
     LINK_MISSING = "link.missing"
     LINK_INVALID = "link.invalid"
@@ -144,6 +146,25 @@ class PageParentReason(StrEnum):
     UNEXPECTED = "unexpected"
     MISSING = "missing"
     INVALID_PATH = "invalid_path"
+
+
+class NavigationReason(StrEnum):
+    SECTION_MISSING = "section_missing"
+    SECTION_DUPLICATE = "section_duplicate"
+    CONTENT_INVALID = "content_invalid"
+    TARGET_INVALID = "target_invalid"
+    CHILD_MISSING = "child_missing"
+    CHILD_DUPLICATE = "child_duplicate"
+    UNEXPECTED_CHILD = "unexpected_child"
+    TITLE_MISMATCH = "title_mismatch"
+    CONCLUSIONS_ENTRY_INVALID = "conclusions_entry_invalid"
+
+
+class PageRoleReason(StrEnum):
+    RESERVED_PATH = "reserved_path"
+    ROOT_INVALID = "root_invalid"
+    LEAF_HAS_CHILDREN = "leaf_has_children"
+    EMPTY_NON_ROOT_HUB = "empty_non_root_hub"
 
 
 class RelationDeclarationReason(StrEnum):

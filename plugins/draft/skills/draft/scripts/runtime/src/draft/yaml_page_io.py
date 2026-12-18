@@ -8,7 +8,7 @@ from pathlib import Path
 
 from markdown_it.tree import SyntaxTreeNode
 
-from draft.diagnostic_codes import CheckCode
+from draft.diagnostic_codes import CheckCode, NavigationReason
 from draft.errors import DraftError
 from draft.frontmatter import (
     FrontmatterDiagnostic,
@@ -25,13 +25,20 @@ _BARE_CR = re.compile(r"\r(?!\n)")
 
 
 @dataclass(frozen=True)
+class YamlNavigation:
+    links: tuple[MarkdownLink, ...] = ()
+    heading_line: int | None = None
+    problems: tuple[tuple[NavigationReason, int], ...] = ()
+
+
+@dataclass(frozen=True)
 class YamlPageContent:
     title: str | None
     metadata: FrontmatterMetadata | None
     diagnostics: tuple[FrontmatterDiagnostic, ...]
     body: str | None
     links: tuple[MarkdownLink, ...]
-    navigation: tuple[MarkdownLink, ...] = ()
+    navigation: YamlNavigation = YamlNavigation()
 
 
 def read_yaml_page(path: Path, text: str) -> YamlPageContent:
@@ -84,11 +91,22 @@ def _read_navigation(
     links: tuple[MarkdownLink, ...],
     offset: int,
     preceding_lines: int,
-) -> tuple[MarkdownLink, ...]:
-    """只把「子主题」栏目内各占一行的顶层单链接列表项识别为导航。"""
+) -> YamlNavigation:
+    """读取真实栏目和原文位置；不把非法条目静默当作缺失。"""
     headings = _subtopic_headings(document)
-    if len(headings) != 1:
-        return ()
+    if not headings:
+        return YamlNavigation()
+    first_heading, *duplicates = headings
+    heading = document.children[first_heading].map
+    assert heading is not None
+    heading_line = heading[0] + preceding_lines + 1
+    if duplicates:
+        duplicate = document.children[duplicates[0]].map
+        assert duplicate is not None
+        return YamlNavigation(
+            heading_line=heading_line,
+            problems=((NavigationReason.SECTION_DUPLICATE, duplicate[0] + preceding_lines + 1),),
+        )
     lines_ends = tuple(_LINE_BREAK.finditer(body))
     starts = (offset, *(offset + end.end() for end in lines_ends))
     ends = (*(offset + end.start() for end in lines_ends), offset + len(body))
@@ -96,19 +114,29 @@ def _read_navigation(
     for link in links:
         by_line.setdefault(link.line - preceding_lines - 1, []).append(link)
     found: list[MarkdownLink] = []
-    for node in document.children[headings[0] + 1 :]:
+    problems: list[tuple[NavigationReason, int]] = []
+    for node in document.children[first_heading + 1 :]:
         if node.type == "heading" and node.tag in ("h1", "h2"):
             break
         if node.type != "bullet_list":
+            mapped = node.map
+            position = mapped[0] + preceding_lines + 1 if mapped is not None else heading_line
+            problems.append((NavigationReason.CONTENT_INVALID, position))
             continue
         for item in node.children:
+            mapped = item.map
+            position = mapped[0] + preceding_lines + 1 if mapped is not None else heading_line
+            reason = NavigationReason.CONTENT_INVALID
             if len(item.children) != 1:
+                problems.append((reason, position))
                 continue
             paragraph = item.children[0]
             if paragraph.type != "paragraph" or paragraph.map is None:
+                problems.append((reason, position))
                 continue
             start, end = paragraph.map
             if end != start + 1 or len(paragraph.children) != 1:
+                problems.append((reason, position))
                 continue
             inline = paragraph.children[0].token
             parts = inline.children if inline is not None else None
@@ -118,24 +146,31 @@ def _read_navigation(
                 or parts[-1].type != "link_close"
                 or parts[0].attrGet("title") is not None
             ):
+                problems.append((reason, position))
                 continue
             candidates = by_line.get(start, ())
             if len(candidates) != 1:
+                problems.append((reason, position))
                 continue
             (link,) = candidates
             if (
                 link.is_image
                 or link.reference_label is not None
-                or "#" in link.destination
                 or link.whole_span.start != starts[start] + 2
                 or body[starts[start] - offset : link.whole_span.start - offset] != "- "
                 or link.whole_span.end != ends[start]
             ):
+                problems.append((reason, position))
+                continue
+            if "#" in link.destination:
+                problems.append((NavigationReason.TARGET_INVALID, position))
                 continue
             label = decode_visible_text(parts[1:-1])
             if not isinstance(label, VisibleTextError) and label.strip():
                 found.append(replace(link, label=label))
-    return tuple(found)
+            else:
+                problems.append((reason, position))
+    return YamlNavigation(tuple(found), heading_line, tuple(problems))
 
 
 def make_yaml_page(path: Path, metadata: FrontmatterMetadata, title: str, body: str) -> str:
@@ -157,8 +192,11 @@ def add_yaml_parent_navigation(path: Path, text: str, title: str, destination: s
         raise DraftError("page.frontmatter_invalid", path)
     tree = SyntaxTreeNode(COMMONMARK.parse(page.body, {}))
     headings = _subtopic_headings(tree)
-    if len(headings) > 1:
-        raise DraftError("navigation.invalid", path, details=("section_duplicate",))
+    if page.navigation.problems:
+        reason, position = page.navigation.problems[0]
+        raise DraftError(
+            CheckCode.NAVIGATION_INVALID.value, path, details=(reason.value,), line=position
+        )
     line_breaks = tuple(_LINE_BREAK.finditer(page.body))
     ending = line_breaks[0].group() if line_breaks else "\n"
     entry = f"- [{escape_visible_text(title)}]({destination}){ending}"
@@ -175,8 +213,8 @@ def add_yaml_parent_navigation(path: Path, text: str, title: str, destination: s
         if node.map is not None:
             last = node.map
     insertion = starts[last[1]]
-    if path == ROOT_PAGE and page.navigation:
-        last_link = page.navigation[-1]
+    if path == ROOT_PAGE and page.navigation.links:
+        last_link = page.navigation.links[-1]
         if last_link.destination == CONCLUSIONS_PAGE.as_posix():
             insertion = last_link.whole_span.start - 2
     if not text[:insertion].endswith(("\n", "\r")):
