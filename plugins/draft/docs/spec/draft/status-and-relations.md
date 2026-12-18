@@ -45,7 +45,7 @@ relations:
 ---
 ```
 
-顶层只允许以下四个区分大小写的键：
+本节定义核心 YAML 页头。核心格式顶层只允许以下四个区分大小写的键。显式启用的隔离实验库可按[插件实验接口](../../proposals/plugin-host-interface/specs/experimental-yaml.md#哪种-wiki-使用插件页头扩展)额外采用 `plugins` 字段；该扩展不改变已有 Wiki 的格式，也不放宽其他未知键的检查。
 
 | 键 | YAML 类型与值 | 出现规则 | 领域含义 |
 | --- | --- | --- | --- |
