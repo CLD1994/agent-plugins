@@ -324,8 +324,18 @@ def test_old_registry_remains_read_only_and_no_grants_are_inferred(
     provider(tmp_path, root, "source")
     db_path = tmp_path / "state/draft/plugin-host/registry.sqlite3"
     with sqlite3.connect(db_path) as db:
-        db.execute("DROP TABLE capability_grants")
-        db.execute("DROP TABLE capability_selections")
+        db.execute("CREATE TABLE capability_grants (wiki, plugin, access, name, major)")
+        db.execute(
+            "INSERT INTO capability_grants SELECT wiki, plugin, 'use', 'example.lookup', 1 "
+            "FROM installations WHERE plugin=?",
+            (caller,),
+        )
+    [caller_grant] = (
+        path
+        for path in (tmp_path / "state/draft/plugin-host/grants").glob("*/*.json")
+        if json.loads(path.read_text())["plugin"] == caller
+    )
+    caller_grant.unlink()
     before = snapshot_tree(tmp_path / "state")
     denied(tmp_path, root, "capabilities", caller, "example.lookup@1", "--scope", "pages")
     result(tmp_path, "plugin", "commands", "--root", str(root), "--experimental", no_wasm=True)

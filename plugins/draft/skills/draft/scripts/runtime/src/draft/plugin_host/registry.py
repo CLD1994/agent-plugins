@@ -18,7 +18,6 @@ from draft.graph import WikiPageProtocol, read_marker
 from draft.models import RootState
 from draft.plugin_host.contracts import (
     Capability,
-    CapabilityAccess,
     CapabilityInterface,
     CommandInfo,
     EffectOutcome,
@@ -30,6 +29,7 @@ from draft.plugin_host.contracts import (
     RunStatus,
     RuntimeDeclaration,
 )
+from draft.plugin_host.grant_files import Grants, read_grants, save_grants
 from draft.plugin_host.manifest import parse_manifest
 from draft.plugin_host.package import read_package, read_runtime, verify_package
 
@@ -59,16 +59,6 @@ CREATE TABLE IF NOT EXISTS maintenance (
 CREATE TABLE IF NOT EXISTS noticed_writes (
  wiki TEXT NOT NULL, operation TEXT NOT NULL,
  PRIMARY KEY (wiki, operation));
-CREATE TABLE IF NOT EXISTS settings_grants (
- wiki TEXT NOT NULL, plugin TEXT NOT NULL, path TEXT NOT NULL,
- PRIMARY KEY (wiki, plugin));
-CREATE TABLE IF NOT EXISTS metadata_grants (
- wiki TEXT NOT NULL, plugin TEXT NOT NULL, scope TEXT NOT NULL,
- PRIMARY KEY (wiki, plugin, scope));
-CREATE TABLE IF NOT EXISTS capability_grants (
- wiki TEXT NOT NULL, plugin TEXT NOT NULL, access TEXT NOT NULL,
- name TEXT NOT NULL, major INTEGER NOT NULL,
- PRIMARY KEY (wiki, plugin, access, name, major));
 CREATE TABLE IF NOT EXISTS capability_selections (
  wiki TEXT NOT NULL, caller TEXT NOT NULL, name TEXT NOT NULL,
  major INTEGER NOT NULL, provider TEXT NOT NULL,
@@ -142,60 +132,46 @@ def database(*, write: bool = False) -> Generator[sqlite3.Connection | None, Non
         connection.close()
 
 
-def _decode(row: sqlite3.Row, db: sqlite3.Connection) -> InstalledPlugin:
+def _validate_grants(runtime: RuntimeDeclaration, grants: Grants) -> None:
+    allowed = runtime.capabilities
+    if (
+        (grants.reads and Capability.READ not in allowed)
+        or (grants.publishes and Capability.PUBLISH not in allowed)
+        or (grants.metadata_writes and Capability.WRITE_METADATA not in allowed)
+        or (grants.settings_file is not None and Capability.SETTINGS not in allowed)
+        or any(item not in runtime.uses for item in grants.uses)
+        or any(
+            item not in tuple(offer.interface for offer in runtime.provides)
+            for item in grants.provides
+        )
+    ):
+        raise DraftError("plugin.permission_denied")
+
+
+def _decode(row: sqlite3.Row) -> InstalledPlugin:
     raw = cast(bytes, row["manifest"])
     module = cast(bytes, row["module"])
     digest = verify_package(raw, module, cast(bytes, row["signature"]), cast(bytes, row["key"]))
     if digest != row["digest"]:
         raise DraftError("plugin.package_invalid")
     manifest = parse_manifest(raw)
-    settings_file: str | None = None
-    if (
-        db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='settings_grants'"
-        ).fetchone()
-        is not None
-    ):
-        settings = db.execute(
-            "SELECT path FROM settings_grants WHERE wiki=? AND plugin=?",
-            (row["wiki"], row["plugin"]),
-        ).fetchone()
-        if settings is not None:
-            settings_file = cast(str, settings["path"])
-    grants: dict[CapabilityAccess, list[CapabilityInterface]] = {
-        access: [] for access in CapabilityAccess
-    }
-    if has_table(db, "capability_grants"):
-        for grant in db.execute(
-            "SELECT access, name, major FROM capability_grants WHERE wiki=? AND plugin=? "
-            "ORDER BY name, major",
-            (row["wiki"], row["plugin"]),
-        ):
-            grants[CapabilityAccess(grant["access"])].append(
-                CapabilityInterface(str(grant["name"]), int(grant["major"]))
-            )
-    metadata_writes = ()
-    if has_table(db, "metadata_grants"):
-        metadata_writes = tuple(
-            cast(str, grant["scope"])
-            for grant in db.execute(
-                "SELECT scope FROM metadata_grants WHERE wiki=? AND plugin=? ORDER BY scope",
-                (row["wiki"], row["plugin"]),
-            )
-        )
+    runtime = read_runtime(raw, manifest)
+    plugin = cast(str, row["plugin"])
+    grants = read_grants(state_directory(), cast(str, row["wiki"]), plugin)
+    _validate_grants(runtime, grants)
     return InstalledPlugin(
-        cast(str, row["plugin"]),
+        plugin,
         digest,
         manifest,
-        read_runtime(raw, manifest),
+        runtime,
         module,
         bool(row["enabled"]),
-        tuple(json.loads(row["reads"])),
-        tuple(json.loads(row["publishes"])),
-        settings_file,
-        tuple(grants[CapabilityAccess.USE]),
-        tuple(grants[CapabilityAccess.PROVIDE]),
-        metadata_writes,
+        grants.reads,
+        grants.publishes,
+        grants.settings_file,
+        grants.uses,
+        grants.provides,
+        grants.metadata_writes,
     )
 
 
@@ -214,7 +190,7 @@ def installed_plugins(
         with database() as connection:
             return () if connection is None else installed_plugins(wiki, db=connection)
     return tuple(
-        _decode(row, db)
+        _decode(row)
         for row in db.execute(
             "SELECT * FROM installations WHERE wiki=? ORDER BY plugin", (identity,)
         )
@@ -258,6 +234,7 @@ def install(wiki: Path, directory: Path, key_path: Path) -> str:
             if previous["digest"] != digest:
                 raise DraftError("plugin.upgrade_unverified")
             return plugin_id
+        save_grants(state_directory(), identity, plugin_id, Grants())
         db.execute(
             "INSERT INTO installations VALUES (?,?,?,?,?,?,?,0,?,?)",
             (identity, plugin_id, digest, raw, module, signature, key, "[]", "[]"),
@@ -294,64 +271,27 @@ def change_registration(
                 validate_relative(value)
             if any(not value.endswith(".md") for value in publishes):
                 raise DraftError("plugin.path_invalid")
-            allowed = plugin.runtime.capabilities
-            if (
-                (reads and Capability.READ not in allowed)
-                or (publishes and Capability.PUBLISH not in allowed)
-                or (metadata_writes and Capability.WRITE_METADATA not in allowed)
-            ):
-                raise DraftError("plugin.permission_denied")
-            db.executemany(
-                "INSERT OR IGNORE INTO metadata_grants VALUES (?,?,?)",
-                ((*key, scope) for scope in metadata_writes),
+            grants = Grants(
+                tuple(sorted(set(plugin.reads + reads))),
+                tuple(sorted(set(plugin.publishes + publishes))),
+                tuple(sorted(set(plugin.metadata_writes + metadata_writes))),
+                settings_file if settings_file is not None else plugin.settings_file,
+                tuple(sorted(set(plugin.uses + uses))),
+                tuple(sorted(set(plugin.provides + provides))),
             )
-            if any(item not in plugin.runtime.uses for item in uses) or any(
-                item not in tuple(offer.interface for offer in plugin.runtime.provides)
-                for item in provides
-            ):
-                raise DraftError("plugin.permission_denied")
-            for access, interfaces in (
-                (CapabilityAccess.USE, uses),
-                (CapabilityAccess.PROVIDE, provides),
-            ):
-                db.executemany(
-                    "INSERT OR IGNORE INTO capability_grants VALUES (?,?,?,?,?)",
-                    ((*key, access, item.name, item.major) for item in interfaces),
-                )
+            _validate_grants(plugin.runtime, grants)
             if settings_file is not None:
                 from draft.plugin_host.settings import read_values
 
-                if Capability.SETTINGS not in allowed:
-                    raise DraftError("plugin.permission_denied")
                 read_values(wiki, plugin.plugin_id, plugin.runtime.wiki_settings, settings_file)
-                db.execute(
-                    "INSERT INTO settings_grants VALUES (?,?,?) ON CONFLICT(wiki,plugin) "
-                    "DO UPDATE SET path=excluded.path",
-                    (*key, settings_file),
-                )
-            db.execute(
-                "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
-                (
-                    json.dumps(sorted(set(plugin.reads + reads))),
-                    json.dumps(sorted(set(plugin.publishes + publishes))),
-                    *key,
-                ),
-            )
+            save_grants(state_directory(), *key, grants)
         elif action == "revoke":
-            db.execute("DELETE FROM metadata_grants WHERE wiki=? AND plugin=?", key)
-            db.execute("DELETE FROM capability_grants WHERE wiki=? AND plugin=?", key)
-            db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)
-            db.execute(
-                "UPDATE installations SET reads=?, publishes=? WHERE wiki=? AND plugin=?",
-                ("[]", "[]", *key),
-            )
+            save_grants(state_directory(), *key, Grants())
         elif action == "uninstall":
-            db.execute("DELETE FROM metadata_grants WHERE wiki=? AND plugin=?", key)
-            db.execute("DELETE FROM capability_grants WHERE wiki=? AND plugin=?", key)
+            save_grants(state_directory(), *key, Grants())
             db.execute("DELETE FROM capability_selections WHERE wiki=? AND caller=?", key)
             db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM maintenance WHERE wiki=? AND plugin=?", key)
-            db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)
         else:
             raise DraftError("plugin.request_invalid")
 
