@@ -16,6 +16,7 @@ from draft.errors import DraftError
 from draft.paths import FilesystemProbe, select_managed_root
 from draft.plugin_host import registry
 from draft.plugin_host.capability_declarations import parse_interface_argument
+from draft.plugin_host.command_scope import CommandSnapshot, capture_command_snapshot
 from draft.plugin_host.contracts import (
     TIMEOUT_SECONDS,
     InvocationOutcome,
@@ -194,15 +195,19 @@ def run(
         except (ValueError, RecursionError) as error:
             raise DraftError("plugin.arguments_invalid") from error
         request = InvocationRequest(args.plugin_id, args.entry, arguments, args.invocation_id)
+        snapshot = capture_command_snapshot(root)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
         yaml_wiki = read_marker(root).page_protocol is WikiPageProtocol.YAML
         with collect_confirmed_changes(
-            persist_for_maintenance=yaml_wiki and needs_durable_maintenance(root)
+            persist_for_maintenance=yaml_wiki and snapshot.has_enabled_plugins
         ) as confirmed:
-            outcome = invoke(root, request)
+            outcome = invoke(root, request, snapshot=snapshot, deadline=deadline)
         # 即使插件在写入后报错，已确认的核心写入仍应通知。不可把调用失败混同写入失败。
         payload = asdict(outcome)
         if yaml_wiki and confirmed:
-            runs = after_changes(root, tuple(confirmed), maintenance=True)
+            runs = after_changes(
+                root, tuple(confirmed), snapshot=snapshot, deadline=deadline, maintenance=True
+            )
             if runs:
                 payload["plugin_runs"] = runs
         return payload, 0 if outcome.status is RunStatus.COMPLETED else 3
@@ -230,30 +235,33 @@ def run(
     return registration, 0
 
 
-def needs_durable_maintenance(root: Path) -> bool:
-    """只有启用了插件的库才为新事务保留额外的补办依据。"""
+def capture_maintenance_snapshot(root: Path) -> tuple[CommandSnapshot | None, str | None]:
+    """插件配置不可读时，核心照常保存并保留补办依据。"""
     try:
-        return registry.has_enabled_installations(root)
-    except (DraftError, OSError, sqlite3.Error, UnicodeError):
-        # 本机插件状态不可读时仍允许核心写入；尽量保留可用于下次补办的依据。
-        return True
+        return capture_command_snapshot(root), None
+    except (DraftError, OSError, sqlite3.Error, UnicodeError) as error:
+        return None, error.code if isinstance(error, DraftError) else "plugin.host_io_failed"
 
 
 def after_changes(
-    root: Path, changes: tuple[ConfirmedWrite, ...], *, maintenance: bool = False
+    root: Path,
+    changes: tuple[ConfirmedWrite, ...],
+    *,
+    snapshot: CommandSnapshot | None,
+    snapshot_error: str | None = None,
+    deadline: float | None = None,
+    maintenance: bool = False,
 ) -> list[dict[str, object]]:
     # Existing commands remain independent of plugin configuration failures.
     if not changes and not maintenance:
         return []
+    if snapshot_error is not None:
+        return [{"status": RunStatus.FAILED, "error": snapshot_error}]
+    if snapshot is None or not snapshot.has_enabled_plugins:
+        return []
     outcomes: list[InvocationOutcome] = []
     try:
-        if not (registry.state_directory() / "registry.sqlite3").exists():
-            return []
         from draft.graph import read_marker
-        from draft.models import RootState
-
-        if read_marker(root).root_state is not RootState.REGISTERED:
-            return []
         from draft.plugin_host.service import (
             dispatch_maintenance,
             dispatch_notices,
@@ -261,7 +269,7 @@ def after_changes(
         )
 
         marker = read_marker(root)
-        deadline = time.monotonic() + TIMEOUT_SECONDS
+        end = time.monotonic() + TIMEOUT_SECONDS if deadline is None else deadline
         with collect_confirmed_changes(persist_for_maintenance=True, marker=marker) as followups:
 
             def deliver(write: ConfirmedWrite) -> None:
@@ -269,12 +277,14 @@ def after_changes(
                     dispatch_notices(
                         root,
                         tuple(asdict(change) for change in changes_for_write(write)),
+                        snapshot=snapshot,
+                        deadline=end,
                         origin_plugin=write.origin_plugin,
                     )
                 )
 
             def deliver_followups(start: int) -> int:
-                while start < len(followups) and time.monotonic() < deadline:
+                while start < len(followups) and time.monotonic() < end:
                     deliver(followups[start])
                     start += 1
                 return start
@@ -283,10 +293,13 @@ def after_changes(
                 deliver(write)
             delivered = deliver_followups(0)
             if maintenance and delivered == len(followups):
-                reconcile_confirmed_writes(root)
+                reconcile_confirmed_writes(root, snapshot=snapshot, deadline=end)
                 outcomes.extend(
                     dispatch_maintenance(
-                        root, attempted=frozenset(outcome.plugin_id for outcome in outcomes)
+                        root,
+                        snapshot=snapshot,
+                        deadline=end,
+                        attempted=frozenset(outcome.plugin_id for outcome in outcomes),
                     )
                 )
                 deliver_followups(delivered)

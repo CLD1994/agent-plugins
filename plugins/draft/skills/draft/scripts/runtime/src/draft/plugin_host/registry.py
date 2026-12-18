@@ -191,9 +191,13 @@ def installed_plugins(
 
 
 def select_plugin(
-    wiki: Path, value: str, *, db: sqlite3.Connection | None = None
+    wiki: Path,
+    value: str,
+    *,
+    db: sqlite3.Connection | None = None,
+    installed: tuple[InstalledPlugin, ...] | None = None,
 ) -> InstalledPlugin:
-    plugins = installed_plugins(wiki, db=db)
+    plugins = installed_plugins(wiki, db=db) if installed is None else installed
     matches = [plugin for plugin in plugins if value in (plugin.plugin_id, plugin.manifest.name)]
     if not matches:
         raise DraftError("plugin.not_installed")
@@ -201,6 +205,20 @@ def select_plugin(
         raise DraftError("plugin.ambiguous", details=tuple(plugin.plugin_id for plugin in matches))
     require_package_protocol(wiki, matches[0].runtime)
     return matches[0]
+
+
+def package_is_current(wiki: Path, plugin_id: str, digest: str) -> bool:
+    """校验仍启用的安装包身份，不替换正在运行的授权快照。"""
+    with database() as db:
+        return (
+            db is not None
+            and has_table(db, "installations")
+            and db.execute(
+                "SELECT 1 FROM installations WHERE wiki=? AND plugin=? AND digest=? AND enabled=1",
+                (wiki_identity(wiki), plugin_id, digest),
+            ).fetchone()
+            is not None
+        )
 
 
 def list_commands(wiki: Path) -> tuple[CommandInfo, ...]:
