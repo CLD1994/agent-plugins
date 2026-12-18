@@ -10,7 +10,7 @@ Draft 是 Agent 用来维护 Markdown Wiki 的命令行工具。保存正文、�
 
 ## 首版交付范围
 
-正式插件接口只面向**已登记的 YAML Wiki**。旧格式 Markdown Wiki 继续使用原核心入口；不要求迁移，不装载正式插件。根的适用规则见[首版行为规格](specs/plugin-host.md#首版支持的-wiki)。正式命令和 Wasm 接口在[清单评审](specs/stable-interface-review.md)后再冻结。
+正式插件接口只面向**已登记的 YAML Wiki**。旧格式 Markdown Wiki 继续使用原核心入口；不要求迁移，不装载正式插件。根的适用规则见[首版行为规格](specs/plugin-host.md#首版支持的-wiki)。正式命令和 Wasm 接口在[清单评审](specs/stable-interface-review.md)后再冻结。首版支持从本地、Git 和 npm 安装同类签名插件包；[安装设计评审](specs/package-sources-review.md)说明三种获取路径与统一校验的边界。
 
 例如，维护者允许结论汇总插件读指定主题、更新汇总页。Agent 保存正文后，Draft 确认保存成功，再通知插件。插件读取获准的页面并请求写入汇总。汇总未能更新时，Agent 会分别看到正文保存成功和汇总失败。Agent 也可以通过 `draft plugin` 主动调用插件，不必等下一次页面改动。
 

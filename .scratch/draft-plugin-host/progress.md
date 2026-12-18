@@ -1,5 +1,9 @@
 # Draft 插件宿主开发进度
 
+## 接口对抗评审与安装来源
+
+首版安装范围包括本地、Git 和 npm；支持范围仍为已登记的 YAML Wiki。[对抗评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/adversarial-interface-review.md)和[安装设计评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md)已同步。签名信任、Wasm 启动边界、读取入口的副作用、升级中断、实验回执和机器输出是冻结前的评审项。未改运行时代码或已验收的候选包。
+
 ## 首版接口评审
 
 首版正式插件只支持已登记的 YAML Wiki；旧格式核心功能照常，不要求迁移。[接口评审清单](../../plugins/draft/docs/proposals/plugin-host-interface/specs/stable-interface-review.md)与[任务 12](issues/12-stable-interface-review.md)已从提案分支同步，等待接口评审。未冻结接口，未改运行时代码、发布包或现用安装。
