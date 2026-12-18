@@ -45,7 +45,7 @@ Blocked by:
 ## 步骤与验收
 
 - [ ] 从同一份带摘要的候选安装包在干净环境跑计数器、关系、汇总和回收，不依赖业务插件的正式发布。确认六类核心通知、四组能力和管理入口都至少有一个正向用例。
-- [ ] 用候选版新建统一 YAML 页头的受管理 Wiki。检查页面和插件字段，改状态并移页；分别核对正文、已标记的页头引用、普通备注及中断恢复结果。
+- [ ] 用候选版新建统一 YAML 页头的受管理 Wiki。复用任务 04 的同一份 Wiki：写 A/B 正反关系、受限查询、发布增强汇总，并独立核实无提供方的基础汇总和已启用提供方的失败状态。检查页面和插件字段，改状态并移页；分别核对正文、已标记的页头引用、普通备注及中断恢复结果。
 - [ ] 分别记录 Linux、WSL2 与 Dev Container 实测证据。系统回收适配器至少有获邀支持的平台上一次隔离成功；没有测试的平台不写成支持。
 - [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_host_release.py -q`，以及 Draft AGENTS.md 的核心和适配层单元、非联网集成及静态检查。仅当同一候选包的整体验收通过，提交整体验收结论；主线合并、发布和现行规格同步分别等待相应授权。
 
