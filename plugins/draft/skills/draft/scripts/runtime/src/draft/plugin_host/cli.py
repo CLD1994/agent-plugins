@@ -196,7 +196,14 @@ def run(
             select_capability(root, args.plugin_id, interface, args.scope, args.provider)
             return {"result_type": "plugin_capability_selection", "interface": asdict(interface)}, 0
         resolution = discover_capability(root, args.plugin_id, interface, args.scope)
-        return {"result_type": "plugin_capabilities", **asdict(resolution)}, 0
+        # 本次转交的读取约束用于宿主内部核验，不改变静态发现响应。
+        payload = asdict(
+            resolution,
+            dict_factory=lambda fields: dict(
+                (key, value) for key, value in fields if key != "reads"
+            ),
+        )
+        return {"result_type": "plugin_capabilities", **payload}, 0
     if action == "read-derived":
         return read_derived(args, root), 0
     if action == "invoke":

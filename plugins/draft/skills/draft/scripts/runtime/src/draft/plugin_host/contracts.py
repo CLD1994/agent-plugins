@@ -59,6 +59,7 @@ class CapabilityProvider:
     package_digest: str
     plugin_version: str
     command: str
+    reads: tuple[str, ...]
 
 
 @dataclass(frozen=True)

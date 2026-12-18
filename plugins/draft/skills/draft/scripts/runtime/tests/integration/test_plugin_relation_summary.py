@@ -5,12 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.integration.capability_support import build_capability_package, wat_literal
 from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
 from tests.integration.plugin_support import cli, manage, result
 
 
-def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path) -> None:
+@pytest.mark.parametrize("allow_unavailable_base", [False, True])
+def test_same_yaml_wiki_relation_write_query_and_summary_publish(
+    tmp_path: Path, allow_unavailable_base: bool
+) -> None:
     root, writer = install_metadata_writer(tmp_path)
     scope = ("--root", str(root), "--experimental")
     a, b = root / "pages/a.md", root / "pages/b.md"
@@ -34,7 +39,10 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
  (data (i32.const 1280) "{wat_literal(empty)}")
  (func (export "run") (result i32)
    (drop (call $query (i32.const 0) (i32.const {len(request)}) (i32.const 4096) (i32.const 512)))
-   (if (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 97))
+   (if (i32.or
+          (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 97))
+          (i32.and (i32.const {int(allow_unavailable_base)})
+            (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 117))))
        (then (drop (call $publish (i32.const 1024) (i32.const 16) (i32.const 512)
          (i32.const {len(base)}))) (return (i32.const 0))))
    (if (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 111))
@@ -264,6 +272,22 @@ registry.finish_call = fail_receipt
     assert "A challenges B." in summary.read_text()
     original = summary.read_bytes()
     manage(tmp_path, root, "disable", provider)
+    if allow_unavailable_base:
+        fallback = run("e")
+        assert fallback.returncode == 0, fallback.stdout + fallback.stderr
+        assert "Base only." in summary.read_text()
+        old_base = summary.read_bytes()
+        still_unavailable = latest("7")
+        assert still_unavailable.returncode != 0
+        assert "content" not in json.loads(still_unavailable.stdout)
+        assert summary.read_bytes() == old_base
+        manage(tmp_path, root, "enable", provider)
+        resumed = latest("2")
+        assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+        restored = json.loads(resumed.stdout)
+        assert restored["refreshed"] is True
+        assert "A challenges B." in restored["content"]
+        return
     failed = run("e")
     assert failed.returncode != 0 and summary.read_bytes() == original
     rejected_latest = latest("7")

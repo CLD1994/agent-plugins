@@ -171,7 +171,11 @@ def test_discovery_checks_both_scopes_and_explicit_capability_grants(
     assert discover(tmp_path, root, caller)["status"] == ResolutionStatus.UNAVAILABLE
     manage(tmp_path, root, "revoke", target)
     grant(tmp_path, root, target, "provide", "pages/public")
-    assert discover(tmp_path, root, caller)["status"] == ResolutionStatus.UNAVAILABLE
+    assert discover(tmp_path, root, caller)["status"] == ResolutionStatus.AVAILABLE
+    assert (
+        discover(tmp_path, root, caller, scope="pages/other")["status"]
+        == ResolutionStatus.UNAVAILABLE
+    )
     assert (
         discover(tmp_path, root, caller, scope="pages/public")["status"]
         == ResolutionStatus.AVAILABLE
@@ -181,7 +185,8 @@ def test_discovery_checks_both_scopes_and_explicit_capability_grants(
     denied(tmp_path, root, "capabilities", caller, "example.lookup@1", "--scope", "pages")
     manage(tmp_path, root, "revoke", caller)
     grant(tmp_path, root, caller, "use", "pages/public")
-    denied(tmp_path, root, "capabilities", caller, "example.lookup@1", "--scope", "pages")
+    denied(tmp_path, root, "capabilities", caller, "example.lookup@1", "--scope", "pages/other")
+    assert discover(tmp_path, root, caller)["selected"]["plugin_id"] == target
     assert discover(tmp_path, root, caller, scope="pages/public")["selected"]["plugin_id"] == target
     before = snapshot_tree(tmp_path / "state")
     denied(tmp_path, root, "grant", caller, "--read", "private", "--use", "unknown.interface@1")

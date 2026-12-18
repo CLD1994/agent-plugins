@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -62,8 +63,11 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
     if resolution.status is not ResolutionStatus.AVAILABLE or selected is None:
         if resolution.status is ResolutionStatus.ABSENT:
             caller.capability_evidence.append((interface, scope, resolution.status, None, (), ()))
+        else:
+            caller.unverified_capability_query = True
         return _encode(resolution.status)
     if selected.plugin_id == caller.plugin.plugin_id:
+        caller.unverified_capability_query = True
         return _encode("failed")
     provider = next(
         plugin for plugin in caller.available_plugins if plugin.plugin_id == selected.plugin_id
@@ -75,10 +79,11 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
         validate_arguments(provider.manifest, selected.command, arguments)
         with claim_plugin(registry.wiki_identity(caller.wiki), provider.plugin_id) as claimed:
             if not claimed:
+                caller.unverified_capability_query = True
                 return _encode("failed")
             execution = HostSession(
                 caller.wiki,
-                provider,
+                replace(provider, reads=selected.reads),
                 invocation,
                 caller.deadline,
                 query_scope=scope,
@@ -87,6 +92,7 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
         if execution.query_output is None or not (
             execution.metadata_reads or execution.observations
         ):
+            caller.unverified_capability_query = True
             return _encode("failed")
         output: object = json.loads(execution.query_output.decode())
         caller.capability_evidence.append(
@@ -101,6 +107,7 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
         )
         return _encode("ok", output)
     except (DraftError, OSError, sqlite3.Error, ValueError, RecursionError):
+        caller.unverified_capability_query = True
         return _encode("failed")
 
 
@@ -127,7 +134,7 @@ def verify_query_sources(caller: HostSession) -> dict[Path, Observation]:
             if query.path in observations and observations[query.path] != query:
                 raise DraftError("plugin.sources_changed", query.path)
             observations[query.path] = query
-        authority = MetadataAuthority(provider.plugin_id, (scope,), ())
+        authority = MetadataAuthority(provider.plugin_id, provider.reads, ())
         for witness in witnesses:
             observation = observe_query_dependency(caller.wiki, witness, authority)
             if witness.page in observations and observations[witness.page] != observation:
