@@ -1162,7 +1162,9 @@ def test_maintain_scan_failure_records_rebuild_required(
     root = _maintenance_root(tmp_path, {"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -1412,7 +1414,9 @@ def test_maintain_lock_held_returns_unpublished_without_scan(
     scanned: dict[str, bool] = {"called": False}
     import draft.link_index_maintenance as maintenance
 
-    def scan_spy(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def scan_spy(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         scanned["called"] = True
         raise AssertionError("must not scan when lock is held")
 
@@ -1522,7 +1526,9 @@ def test_interrupt_at_link_index_rebuild_required_preserves_scene(
     root = _maintenance_root(tmp_path, {"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -1681,7 +1687,9 @@ def test_recover_maintenance_rebuild_required_completes(
     root = _maintenance_root(tmp_path, {"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)

@@ -2855,7 +2855,13 @@ def test_index_build_failure_records_rebuild_required_and_completes(
     plan, _old_a, _old_b, new_a, new_b = two_write_plan(root)
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(_root: Path, baseline: object = None, known_documents: object = ()) -> object:
+    def fail_scan(
+        _root: Path,
+        baseline: object = None,
+        known_documents: object = (),
+        *,
+        marker_state: object = None,
+    ) -> object:
         raise DraftError("operation.index_update_failed", _root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -3051,7 +3057,13 @@ def _persist_interrupted_operation(
     if phase is OperationPhase.LINK_INDEX_REBUILD_REQUIRED:
         import draft.link_index_maintenance as maintenance
 
-        def fail_scan(_root: Path, baseline: object = None, known_documents: object = ()) -> object:
+        def fail_scan(
+            _root: Path,
+            baseline: object = None,
+            known_documents: object = (),
+            *,
+            marker_state: object = None,
+        ) -> object:
             raise DraftError("operation.index_update_failed", _root)
 
         monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)

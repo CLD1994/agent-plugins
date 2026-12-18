@@ -28,6 +28,7 @@ from draft.cli import main as cli_main
 from draft.cli import notify_files_changed
 from draft.diagnostic_codes import OPERATION_INDEX_UPDATE_FAILED
 from draft.errors import DraftError
+from draft.graph import MarkerState
 from draft.link_index import IndexedFile, LinkIndexScan, LinkIndexScanStats
 from draft.link_index_maintenance import (
     LinkIndexBaseline,
@@ -236,8 +237,12 @@ def _measure(root: Path, requested_files: int, action: Callable[[], object]) -> 
         scan_root: Path,
         baseline: LinkIndexBaseline | None,
         known_documents: tuple[IndexedFile, ...] = (),
+        *,
+        marker_state: MarkerState | None = None,
     ) -> LinkIndexScan:
-        scan = original_scan(scan_root, baseline, known_documents=known_documents)
+        scan = original_scan(
+            scan_root, baseline, known_documents=known_documents, marker_state=marker_state
+        )
         observation.scan_stats.append(scan.stats)
         return scan
 
@@ -319,8 +324,10 @@ def _rebuild_then_recover(root: Path) -> None:
         scan_root: Path,
         baseline: LinkIndexBaseline | None,
         known_documents: tuple[IndexedFile, ...] = (),
+        *,
+        marker_state: MarkerState | None = None,
     ) -> LinkIndexScan:
-        del baseline, known_documents
+        del baseline, known_documents, marker_state
         raise DraftError(OPERATION_INDEX_UPDATE_FAILED, scan_root)
 
     maintenance_module.scan_link_index = fail_scan

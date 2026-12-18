@@ -23,8 +23,8 @@ from draft.link_index import (
     LinkIndexContent,
     LinkSpan,
     OutboundEdge,
+    extract_index_links,
 )
-from draft.markdown import extract_body_links
 from draft.models import (
     CheckIssue,
     PageDocument,
@@ -191,6 +191,7 @@ class TolerantView:
     graph: DraftGraph
     blocking_paths: tuple[Path, ...]
     first_blocking: CheckIssue | None
+    marker_state: MarkerState | None = None
 
 
 def load_tolerant_view(root: Path, *, marker_state: MarkerState | None = None) -> TolerantView:
@@ -229,6 +230,7 @@ def load_tolerant_view(root: Path, *, marker_state: MarkerState | None = None) -
         graph=result.graph,
         blocking_paths=tuple(blocking),
         first_blocking=blocking_issues[0] if blocking_issues else None,
+        marker_state=result.marker_state,
     )
 
 
@@ -350,19 +352,23 @@ def _markdown_files(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(files))
 
 
-def backlinks_from_root(root: Path, target: ResourceIdentity) -> tuple[Path, ...]:
+def backlinks_from_root(
+    root: Path, target: ResourceIdentity, *, marker_state: MarkerState | None = None
+) -> tuple[Path, ...]:
     """降级回退的完整闭包：全根 ``.md``（受管 + 未受管，排除 ``.draft/``）来源。
 
-    复用与索引 ``_index_v2_file`` 同一套提取机制（``extract_body_links`` +
+    复用与索引同一套提取机制（``extract_index_links`` +
     ``resolve_body_resource``），与索引路径闭包一致（spec §8 完整反向表）。个别
     文件不可读、非 UTF-8 或链接提取失败时跳过该文件，仍返回可读部分的闭包——
     降级 warning 已标识降级，不吞掉整个查询。
     """
+    from draft.link_index_maintenance import read_file_no_follow
+
     sources: set[Path] = set()
     for relative in _markdown_files(root):
         try:
-            text = (root / relative).read_text(encoding="utf-8")
-            links = extract_body_links(text)
+            text = read_file_no_follow(root / relative, relative).decode("utf-8")
+            links = extract_index_links(relative, text, marker_state)
         except (OSError, UnicodeDecodeError, DraftError):
             continue
         for link in links:
@@ -416,6 +422,8 @@ def maintain_link_index_for_query(
     root: Path,
     graph: DraftGraph,
     root_state: RootState,
+    *,
+    marker_state: MarkerState | None = None,
 ) -> OpportunisticIndexResult:
     """查询入口的机会式维护：prepare + commit，保留本次完整扫描事实（spec §14）。
 
@@ -434,7 +442,7 @@ def maintain_link_index_for_query(
     )
 
     prepared = prepare_link_index_update(
-        root, known_documents=known_documents_from_graph(root, graph)
+        root, known_documents=known_documents_from_graph(root, graph), marker_state=marker_state
     )
     if prepared.scan is None and not prepared.requires_rebuild:
         baseline = load_link_index_baseline(root)

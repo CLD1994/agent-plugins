@@ -4193,7 +4193,8 @@ def settle_link_index_for_operation(
 
     authority = maintenance.read_link_index_authority(root)
     next_revision = maintenance.next_link_index_revision(authority)
-    prepared = maintenance.prepare_link_index_update(root)
+    marker_state = verify_operation_page_format(root, journal.metadata)
+    prepared = maintenance.prepare_link_index_update(root, marker_state=marker_state)
     if prepared.scan is None and not prepared.requires_rebuild:
         # 严格证明根和索引事实没有变化：不产生 revision、不写索引阶段（spec §3）。
         return _OperationIndexSettlement(journal=journal, warnings=())

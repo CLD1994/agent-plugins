@@ -485,7 +485,9 @@ def test_query_backlinks_equivalence_across_index_states(
     # rebuild_required：扫描失败时查询回退图内完整事实并返回一次降级 warning。
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -556,7 +558,9 @@ def test_query_backlinks_full_closure_equivalence_across_index_states(
     # rebuild-required：降级回退仍为全根完整闭包（含未受管来源）。
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -602,7 +606,9 @@ def test_query_page_backlink_count_full_closure_across_index_states(
 
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)

@@ -271,7 +271,7 @@ def test_prepare_uses_baseline_and_returns_only_changed_scan(
     assert prepared == PreparedLinkIndexUpdate(revision, expected_scan if changed else None, False)
     read.assert_called_once_with(ROOT)
     load.assert_called_once_with(ROOT)
-    scan.assert_called_once_with(ROOT, baseline, known_documents=known_documents)
+    scan.assert_called_once_with(ROOT, baseline, known_documents=known_documents, marker_state=None)
 
 
 @pytest.mark.parametrize("code", [OPERATION_INDEX_UPDATE_FAILED, OPERATION_EXTERNAL_CHANGE])
@@ -292,7 +292,7 @@ def test_prepare_scan_failure_degrades_to_rebuild_required(
     )
 
     assert prepare_link_index_update(ROOT) == PreparedLinkIndexUpdate("5", None, True)
-    scan.assert_called_once_with(ROOT, baseline, known_documents=())
+    scan.assert_called_once_with(ROOT, baseline, known_documents=(), marker_state=None)
 
 
 def test_prepare_journal_artifact_contradiction_propagates(mocker: MockerFixture) -> None:
