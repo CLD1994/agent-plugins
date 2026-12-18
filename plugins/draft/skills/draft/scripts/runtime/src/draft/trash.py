@@ -15,9 +15,12 @@ from draft.graph import (
     INTERNAL_DIR,
     ROOT_PAGE,
     DraftGraph,
+    ManagedPageRead,
     MarkerSnapshot,
+    WikiPageProtocol,
     load_graph,
     load_graph_tolerant,
+    read_managed_page,
     resolve_local_destination,
 )
 from draft.markdown import (
@@ -25,7 +28,6 @@ from draft.markdown import (
     canonical_parent_navigation,
     insert_navigation_before_conclusions,
     navigation_removal_edits,
-    parse_page,
     rewrite_link_destinations,
 )
 from draft.models import (
@@ -43,6 +45,7 @@ from draft.models import (
 from draft.observations import ObservationManifest, plan_empty_directories
 from draft.operations import (
     LOCK_RELATIVE,
+    WIKI_PAGE_PROTOCOL,
     Journal,
     RestoreTrashAction,
     RestoreTrashRelation,
@@ -55,6 +58,7 @@ from draft.operations import (
     execute_preallocated_plan,
     normalize_utc,
     operation_journal_path,
+    operation_protocol_metadata,
     preallocate_journal,
     read_journal,
     read_lock,
@@ -67,12 +71,16 @@ from draft.operations import (
     sha256_file,
     validate_operation_id,
     verify_locked_terminal_operation,
+    verify_operation_page_format,
     with_link_index_state,
     with_metadata,
     with_observations,
     with_phase,
     without_metadata,
     write_journal,
+)
+from draft.operations import (
+    is_restore_preclaim_bootstrap as is_restore_preclaim_bootstrap,
 )
 from draft.paths import relative_markdown_destination, resolve_draft_root
 from draft.plan_effects import PlanAction, PlanEffect
@@ -97,9 +105,50 @@ def _read_managed_text(root: Path, relative: Path) -> str:
     return (root / relative).read_bytes().decode("utf-8")
 
 
-def _rebase_links(text: str, old_path: Path, new_path: Path, root: Path) -> str:
+def _page_for_remap(protocol: WikiPageProtocol, path: Path, text: str) -> ManagedPageRead:
+    parsed = read_managed_page(protocol, path, text)
+    if parsed.document is None:
+        first = parsed.issues[0]
+        raise DraftError(first.code, path, details=first.details, line=first.line)
+    return parsed
+
+
+def _retarget_yaml_header(
+    protocol: WikiPageProtocol, text: str, page: Path, before: Path, after: Path
+) -> str:
+    if protocol is WikiPageProtocol.BLOCKQUOTE:
+        return text
+    from draft.frontmatter import FrontmatterRelationValue, rewrite_frontmatter
+
+    header = _page_for_remap(protocol, page, text).metadata
+    assert header is not None
+    if header.parent != before and not any(
+        relation.target == before for relation in header.relations
+    ):
+        return text
+    metadata = dataclasses.replace(
+        header, parent=after if header.parent == before else header.parent
+    )
+    relations = tuple(
+        FrontmatterRelationValue(
+            relation.code, after if relation.target == before else relation.target
+        )
+        for relation in header.relations
+    )
+    return rewrite_frontmatter(text, page, metadata, relations=relations)
+
+
+def _rebase_links(
+    text: str,
+    old_path: Path,
+    new_path: Path,
+    root: Path,
+    *,
+    protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
+) -> str:
     """Recompute every local destination of a page moved from old_path to new_path."""
-    page = parse_page(new_path, text)
+    page = _page_for_remap(protocol, new_path, text).document
+    assert page is not None
     edits: dict[SourceSpan, str] = {}
     for link in page.links:
         try:
@@ -113,10 +162,17 @@ def _rebase_links(text: str, old_path: Path, new_path: Path, root: Path) -> str:
 
 
 def _retarget_links(
-    text: str, from_page: Path, source_path: Path, target_path: Path, root: Path
+    text: str,
+    from_page: Path,
+    source_path: Path,
+    target_path: Path,
+    root: Path,
+    *,
+    protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
 ) -> str:
     """把 from_page 中解析到 source_path 的链接目标重定向到 target_path（其余不变）。"""
-    page = parse_page(from_page, text)
+    page = _page_for_remap(protocol, from_page, text).document
+    assert page is not None
     edits: dict[SourceSpan, str] = {}
     for link in page.links:
         try:
@@ -128,7 +184,8 @@ def _retarget_links(
         destination = relative_markdown_destination(from_page, target_path, anchor)
         if destination != link.destination:
             edits.setdefault(link.destination_span, destination)
-    return rewrite_link_destinations(text, edits)
+    remapped = rewrite_link_destinations(text, edits)
+    return _retarget_yaml_header(protocol, remapped, from_page, source_path, target_path)
 
 
 def _is_hub(path: Path) -> bool:
@@ -198,7 +255,9 @@ def trash_plan(
         collapsed_hub = parent
         leaf = parent.parent.parent / f"{parent.parent.name}.md"
         parent_final = leaf
-        parent_final_text = _rebase_links(parent_after, parent, leaf, graph.root)
+        parent_final_text = _rebase_links(
+            parent_after, parent, leaf, graph.root, protocol=graph.page_protocol
+        )
 
     # 权威包保存页面实际字节：CRLF 页面恢复后必须逐字节一致。
     page_bytes = graph.pages[page].text.encode("utf-8")
@@ -262,8 +321,15 @@ def trash_plan(
                 destination = relative_markdown_destination(other_path, parent_final, anchor)
                 if destination != link.destination:
                     edits.setdefault(link.destination_span, destination)
-            if edits:
-                extra_writes[other_path] = rewrite_link_destinations(other_page.text, edits)
+            rendered = _retarget_yaml_header(
+                graph.page_protocol,
+                rewrite_link_destinations(other_page.text, edits),
+                other_path,
+                collapsed_hub,
+                parent_final,
+            )
+            if rendered != other_page.text:
+                extra_writes[other_path] = rendered
     else:
         extra_writes[parent] = parent_after
 
@@ -308,7 +374,7 @@ def trash_plan(
             {mutation.path for mutation in deletes},
             observations,
         ),
-        metadata={"operation_id": operation_id},
+        metadata={"operation_id": operation_id, **operation_protocol_metadata(graph.page_protocol)},
         effects=tuple(effects),
         additional_page_moves=((collapsed_hub, parent_final),) if collapsed_hub else (),
     )
@@ -438,24 +504,6 @@ class RestoreRecoveryAction(StrEnum):
     FINISH_ABANDON_CLEANUP = "finish_abandon_cleanup"
     ABANDON_UNCLAIMED_BOOTSTRAP = "abandon_unclaimed_bootstrap"
     INCONSISTENT = "inconsistent"
-
-
-def is_restore_preclaim_bootstrap(restore: Journal, trash_id: str) -> bool:
-    """严格前认领初始日志判定（round-13 H1）：R 是否仍为尚未认领 T 时的初始形状。
-
-    只读取 ``Journal``，不访问文件系统。metadata 必须精确等于既定字段，不能只检查
-    "包含 backref"；observations/mutations/remove_empty_directories 必须为空——任何
-    规划产物都说明 restore 已越过认领前窗口。异常清理（``abandon_unlinked_restore``）
-    与公开恢复共用本 predicate，避免两处再次形成不同规则。
-    """
-    return (
-        restore.kind is OperationKind.RESTORE
-        and restore.phase is OperationPhase.ALLOCATING
-        and restore.observations.entries == ()
-        and restore.mutations == ()
-        and restore.remove_empty_directories == ()
-        and restore.metadata == {"restores_trash_operation": trash_id}
-    )
 
 
 def restore_recovery_decision(
@@ -634,9 +682,7 @@ def restore_recovery_decision_from_facts(
         restore_phase=facts.restore.phase,
         trash_phase=facts.trash.phase,
         link_state=link_state,
-        preclaim_bootstrap=is_restore_preclaim_bootstrap(
-            facts.restore, facts.trash.operation_id
-        ),
+        preclaim_bootstrap=is_restore_preclaim_bootstrap(facts.restore, facts.trash.operation_id),
         proven_unapplied=restore_unapplied_fact(root, facts.restore) if needs_proof else False,
     )
     if decision not in allowed_actions:
@@ -662,6 +708,30 @@ def build_restore_plan(
         raise
     except (OSError, UnicodeDecodeError) as exc:
         raise DraftError("operation.external_change", package.page_path) from exc
+
+
+def _add_restored_navigation(
+    protocol: WikiPageProtocol, text: str, parent: Path, title: str, destination: str
+) -> str:
+    from draft.markdown import escape_link_label
+
+    prefix = ""
+    encode_label = escape_link_label
+    if protocol is WikiPageProtocol.YAML:
+        from draft.frontmatter import parse_frontmatter
+        from draft.visible_text import escape_visible_text
+
+        header = parse_frontmatter(text, parent)
+        assert header.is_valid and header.body_start is not None
+        prefix, text = text[: header.body_start], text[header.body_start :]
+        encode_label = escape_visible_text
+    if parent == ROOT_PAGE:
+        inserted = insert_navigation_before_conclusions(
+            text, title, destination, conclusions_target=CONCLUSIONS_PAGE, encode_label=encode_label
+        )
+        if inserted != text:
+            return prefix + inserted
+    return prefix + append_parent_navigation(text, title, destination, encode_label=encode_label)
 
 
 def _build_restore_plan_impl(
@@ -702,7 +772,10 @@ def _build_restore_plan_impl(
             # 折叠恢复需重写所有指向叶页的入站链接：不可解析页面可能隐藏链接。
             details = tuple(path.as_posix() for path in view.blocking_paths)
             raise DraftError("operation.validation_failed", resolved, details=details)
-    page_title = parse_page(page_path, page_bytes.decode("utf-8")).title
+    protocol = graph.page_protocol
+    restored_page = _page_for_remap(protocol, page_path, page_bytes.decode("utf-8")).document
+    assert restored_page is not None
+    page_title = restored_page.title
 
     mutations: list[FileMutation] = []
     mutations.append(FileMutation(page_path, MutationKind.WRITE, None, page_hash, page_bytes))
@@ -710,9 +783,9 @@ def _build_restore_plan_impl(
         if hub_path is None:
             raise DraftError(CheckCode.TRASH_PACKAGE_CORRUPT.value, package.directory)
         leaf_text = _read_managed_text(root, parent_path)
-        hub_text = _rebase_links(leaf_text, parent_path, hub_path, root)
+        hub_text = _rebase_links(leaf_text, parent_path, hub_path, root, protocol=protocol)
         navigation = relative_markdown_destination(hub_path, page_path, None)
-        hub_text = append_parent_navigation(hub_text, page_title, navigation)
+        hub_text = _add_restored_navigation(protocol, hub_text, hub_path, page_title, navigation)
         hub_bytes = hub_text.encode("utf-8")
         mutations.append(
             FileMutation(hub_path, MutationKind.WRITE, None, sha256_bytes(hub_bytes), hub_bytes)
@@ -732,8 +805,15 @@ def _build_restore_plan_impl(
                 destination = relative_markdown_destination(other_path, hub_path, anchor)
                 if destination != link.destination:
                     edits.setdefault(link.destination_span, destination)
-            if edits:
-                after = rewrite_link_destinations(other_page.text, edits).encode("utf-8")
+            rendered = _retarget_yaml_header(
+                protocol,
+                rewrite_link_destinations(other_page.text, edits),
+                other_path,
+                parent_path,
+                hub_path,
+            )
+            if rendered != other_page.text:
+                after = rendered.encode("utf-8")
                 mutations.append(
                     FileMutation(
                         other_path,
@@ -746,17 +826,9 @@ def _build_restore_plan_impl(
     else:
         parent_text = _read_managed_text(root, parent_path)
         navigation = relative_markdown_destination(parent_path, page_path, None)
-        if parent_path == ROOT_PAGE:
-            # 根导航结论链接由生成器管理，必须保持最后（规格 §12.4）。
-            inserted = insert_navigation_before_conclusions(
-                parent_text, page_title, navigation, conclusions_target=CONCLUSIONS_PAGE
-            )
-            if inserted != parent_text:
-                restored_text = inserted
-            else:
-                restored_text = append_parent_navigation(parent_text, page_title, navigation)
-        else:
-            restored_text = append_parent_navigation(parent_text, page_title, navigation)
+        restored_text = _add_restored_navigation(
+            protocol, parent_text, parent_path, page_title, navigation
+        )
         restored_bytes = restored_text.encode("utf-8")
         mutations.append(
             FileMutation(
@@ -783,7 +855,7 @@ def _build_restore_plan_impl(
         mutations=tuple([*writes, *deletes]),
         root_state=root_state,
         observations=observations,
-        metadata={"operation_id": restore_id},
+        metadata={"operation_id": restore_id, **operation_protocol_metadata(protocol)},
         additional_page_moves=(
             ((parent_path, hub_path),) if hub_path is not None and collapsed else ()
         ),
@@ -849,6 +921,10 @@ def _verify_restore_after_state_impl(
       after 由活文件与结构校验约束（编辑类内容字节不可逆，故不锚定其 after 摘要）。
     最后逐项核对活文件与 after 摘要一致、删除文件不存在。
     """
+    if restore_journal.metadata.get(WIKI_PAGE_PROTOCOL) != trash_journal.metadata.get(
+        WIKI_PAGE_PROTOCOL
+    ):
+        raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, restore_journal.directory)
     if restore_journal.metadata.get("restores_trash_operation") != package.operation_id:
         raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, restore_journal.directory)
     if trash_journal.metadata.get("restore_operation_id") != restore_journal.operation_id:
@@ -1006,7 +1082,9 @@ def _prove_parent_restore(
     这一可证等价式。折叠时被重定向的其他页面则逐页应用 T 的 hub->leaf 逆重定向复核。
     用容错加载：证明只依赖恢复相关页面，注册门禁已在规划时完成。
     """
-    graph = load_graph_tolerant(root).graph
+    state = verify_operation_page_format(root, trash_journal.metadata)
+    graph = load_graph_tolerant(root, marker_state=state).graph
+    protocol = graph.page_protocol
     canonical = canonical_parent_navigation(graph, package.page_path)
     if canonical is None:
         raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, package.parent_path)
@@ -1018,7 +1096,9 @@ def _prove_parent_restore(
         # 枢纽去掉页面导航（两种候选）后逆 rebase 回叶页，应回到回收后的叶内容。
         if not any(
             sha256_bytes(
-                _rebase_links(candidate, hub_path, package.parent_path, root).encode("utf-8")
+                _rebase_links(
+                    candidate, hub_path, package.parent_path, root, protocol=protocol
+                ).encode("utf-8")
             )
             == package.parent_sha256
             for candidate in _parent_restore_candidates(hub_text, canonical)
@@ -1035,7 +1115,12 @@ def _prove_parent_restore(
             if t_mutation.kind is MutationKind.WRITE and t_mutation.before_sha256 is not None:
                 live_text = _read_managed_text(root, t_mutation.path)
                 rebased_back = _retarget_links(
-                    live_text, t_mutation.path, hub_path, package.parent_path, root
+                    live_text,
+                    t_mutation.path,
+                    hub_path,
+                    package.parent_path,
+                    root,
+                    protocol=protocol,
                 )
                 if sha256_bytes(rebased_back.encode("utf-8")) != t_mutation.after_sha256:
                     raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, t_mutation.path)
@@ -1082,7 +1167,11 @@ def trash_page(root: Path, page: Path, *, now: datetime | None = None) -> TrashR
 
 
 def restore_retained_trash(
-    root: Path, operation_id: str, *, now: datetime | None = None
+    root: Path,
+    operation_id: str,
+    *,
+    now: datetime | None = None,
+    marker: MarkerSnapshot | None = None,
 ) -> OperationResult:
     """恢复一个仍处于保留窗口内的权威删除包：一次耐久认领、一把锁、一个终态解决器。"""
     resolved = resolve_draft_root(root)
@@ -1094,14 +1183,16 @@ def restore_retained_trash(
 
     # preallocate 前一次读取 marker snapshot：恢复日志身份与规划/观察同源（round-15
     # H1）；snapshot 后 live 变化由锁内观察拒绝，不被重新采信。
-    marker = read_marker_snapshot(resolved)
+    marker = marker if marker is not None else read_marker_snapshot(resolved)
+    format_metadata = operation_protocol_metadata(marker.state.page_protocol)
+    verify_operation_page_format(resolved, format_metadata)
     preallocate_journal(
         resolved,
         kind=OperationKind.RESTORE,
         operation_id=restore_id,
         root_state=marker.state.root_state,
         observations=EMPTY_OBSERVATIONS,
-        metadata={"restores_trash_operation": operation_id},
+        metadata={"restores_trash_operation": operation_id, **format_metadata},
     )
     try:
         acquire_lock(resolved, restore_id)
@@ -1110,6 +1201,10 @@ def restore_retained_trash(
         raise
     try:
         trash_journal = read_journal(operation_journal_path(resolved, operation_id))
+        if trash_journal.metadata.get(WIKI_PAGE_PROTOCOL) != format_metadata.get(
+            WIKI_PAGE_PROTOCOL
+        ):
+            raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, trash_journal.directory)
         require_retained_restore_window(trash_journal, normalized_now)
         require_no_existing_restore_claim(resolved, trash_journal, restore_id)
         # PRECLAIM is the first R/T-owned side effect.  Prove the complete closure immediately
@@ -1481,7 +1576,5 @@ def _commit_restore_cleanup(
     if restore is None:
         raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, root)
     clean_recovery_copies(restore, preflight=preflight)
-    release_preflight = build_recovery_preflight(
-        root, restore_id, effect="release"
-    ).consume()
+    release_preflight = build_recovery_preflight(root, restore_id, effect="release").consume()
     release_lock(root, restore_id, preflight=release_preflight)

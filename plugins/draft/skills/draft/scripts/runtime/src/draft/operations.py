@@ -1938,15 +1938,29 @@ def _is_restore_id(value: object) -> bool:
     return isinstance(value, str) and _OPERATION_ID.fullmatch(value) is not None
 
 
-def _is_restore_preclaim_pair(restore: Journal, trash: Journal) -> bool:
-    """严格识别尚未写入 T 反向 claim 的 restore bootstrap。"""
+def is_restore_preclaim_bootstrap(restore: Journal, trash_id: str) -> bool:
+    """验证未取得回收认领的精确日志形状；实验格式只允许额外登记 YAML 协议。"""
+    expected = {_RESTORE_BACK_REFERENCE: trash_id}
+    if restore.metadata.get(WIKI_PAGE_PROTOCOL) == str(WikiPageProtocol.YAML.value):
+        expected.update(operation_protocol_metadata(WikiPageProtocol.YAML))
     return (
         restore.kind is OperationKind.RESTORE
         and restore.phase is OperationPhase.ALLOCATING
-        and restore.observations.entries == ()
-        and restore.mutations == ()
-        and restore.remove_empty_directories == ()
-        and restore.metadata == {_RESTORE_BACK_REFERENCE: trash.operation_id}
+        and not restore.observations.entries
+        and not restore.mutations
+        and not restore.remove_empty_directories
+        and restore.metadata == expected
+    )
+
+
+def _same_restore_protocol(restore: Journal, trash: Journal) -> bool:
+    return restore.metadata.get(WIKI_PAGE_PROTOCOL) == trash.metadata.get(WIKI_PAGE_PROTOCOL)
+
+
+def _is_restore_preclaim_pair(restore: Journal, trash: Journal) -> bool:
+    return (
+        is_restore_preclaim_bootstrap(restore, trash.operation_id)
+        and _same_restore_protocol(restore, trash)
         and trash.kind is OperationKind.TRASH
         and trash.phase is OperationPhase.TRASH_RETAINED
         and RESTORE_OPERATION_ID_KEY not in trash.metadata
@@ -1958,6 +1972,7 @@ def _is_restore_post_unclaim_pair(restore: Journal, trash: Journal) -> bool:
     return (
         restore.kind is OperationKind.RESTORE
         and restore.phase is OperationPhase.ROLLED_BACK
+        and _same_restore_protocol(restore, trash)
         and trash.kind is OperationKind.TRASH
         and trash.phase is OperationPhase.TRASH_RETAINED
         and RESTORE_OPERATION_ID_KEY not in trash.metadata
@@ -1965,6 +1980,8 @@ def _is_restore_post_unclaim_pair(restore: Journal, trash: Journal) -> bool:
 
 
 def _matched_restore_phase_pair(restore: Journal, trash: Journal) -> bool:
+    if not _same_restore_protocol(restore, trash):
+        return False
     if trash.phase is OperationPhase.TRASH_RETAINED:
         return restore.phase in {
             OperationPhase.ALLOCATING,
@@ -3478,7 +3495,7 @@ def operation_protocol_metadata(protocol: WikiPageProtocol) -> dict[str, str]:
     return {WIKI_PAGE_PROTOCOL: str(protocol.value)} if protocol is WikiPageProtocol.YAML else {}
 
 
-def _operation_page_format(root: Path, metadata: Mapping[str, str]) -> MarkerState | None:
+def verify_operation_page_format(root: Path, metadata: Mapping[str, str]) -> MarkerState | None:
     """核对事务登记的页面协议；暂不把其他旧操作接入实验格式。"""
     declared = metadata.get(WIKI_PAGE_PROTOCOL)
     if declared is None:
@@ -4340,7 +4357,7 @@ def _validate_and_complete(
             ):
                 check_repair_result(root, journal.metadata[RELATION_REPAIR_RESULT])
             else:
-                marker_state = _operation_page_format(root, journal.metadata)
+                marker_state = verify_operation_page_format(root, journal.metadata)
                 if marker_state is None:
                     _check(root)
                 else:
@@ -4523,7 +4540,7 @@ def execute_plan(plan: OperationPlan) -> OperationResult:
 def _execute_plan(plan: OperationPlan) -> OperationResult:
     root = resolve_draft_root(plan.root)
     _validate_plan_paths(plan)
-    _operation_page_format(root, plan.metadata)
+    verify_operation_page_format(root, plan.metadata)
     if plan.kind is not OperationKind.PLUGIN_PUBLISH and any(
         entry.markdown_tree for entry in plan.observations.entries
     ):
@@ -4590,6 +4607,7 @@ def execute_preallocated_plan(
         raise DraftError(OPERATION_PLAN_INVALID, root)
     journal = read_journal(operation_journal_path(root, operation_id))
     validate_preallocated_journal(plan, journal)
+    verify_operation_page_format(root, journal.metadata)
     # 预分配执行同样复核读集观察（如 restore 的权威包）：计划与日志的读集在
     # 首次业务变更前必须与当前事实一致。
     _verify_plan_observations(root, journal)
@@ -6697,7 +6715,7 @@ def _recover_locked(
     journal = current_snapshot if current_snapshot is not None else pending_journal
     if journal is None:
         raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
-    _operation_page_format(root, journal.metadata)
+    verify_operation_page_format(root, journal.metadata)
     relation = read_restore_trash_relation(root, operation_id)
     if relation.owner_id is not None and relation.owner_id != operation_id:
         raise DraftError(
