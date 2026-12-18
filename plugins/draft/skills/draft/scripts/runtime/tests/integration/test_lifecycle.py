@@ -761,7 +761,7 @@ def test_yaml_registration_requires_opt_in_after_reopening(tmp_path: Path) -> No
 
     with pytest.raises(DraftError) as error:
         read_marker_snapshot(root)
-    assert error.value.code == "format.unsupported"
+    assert error.value.code == CheckCode.FORMAT_UNSUPPORTED.value
     assert path.read_bytes() == encoded
 
 
@@ -782,7 +782,7 @@ def test_existing_cli_does_not_treat_reserved_yaml_root_as_legacy(
 
     assert main([command, "--root", str(root), "--json"]) != 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["error"]["code"] == "format.unsupported"
+    assert payload["error"]["code"] == CheckCode.FORMAT_UNSUPPORTED.value
     assert snapshot_tree(root) == before
 
 
@@ -799,7 +799,7 @@ def test_known_yaml_registration_cannot_fall_back_to_reading_legacy_pages(tmp_pa
     with pytest.raises(DraftError) as error:
         load_graph(root, marker_state=state)
 
-    assert error.value.code == "page.frontmatter_invalid"
+    assert error.value.code == CheckCode.PAGE_FRONTMATTER_INVALID.value
     assert snapshot_tree(root) == before
 
 
@@ -1301,13 +1301,13 @@ def test_yaml_conclusions_publish_repair_and_move_in_one_protocol(
         )
     )
     index.write_text(navigation)
-    assert {"conclusions.shape_invalid", "navigation.invalid"} <= {
+    assert {CheckCode.CONCLUSIONS_SHAPE_INVALID.value, CheckCode.NAVIGATION_INVALID.value} <= {
         issue.code for issue in check_draft(root, marker_state=marker.state).issues
     }
     graph = load_graph(root, marker_state=marker.state)
     source = Path("pages/a.md")
     target = Path("pages/a-renamed.md")
-    with pytest.raises(DraftError, match="conclusions.shape_invalid"):
+    with pytest.raises(DraftError, match=CheckCode.CONCLUSIONS_SHAPE_INVALID.value):
         plan_move(
             graph,
             source,
@@ -1432,7 +1432,7 @@ def test_yaml_move_does_not_mistake_a_prose_reference_for_parent_navigation(
     from draft.checker import check_draft
 
     (root / "pages/section/index.md").write_text(section.replace("- [甲](a.md)\n", ""))
-    assert ("navigation.invalid", ("child_missing",)) in {
+    assert (CheckCode.NAVIGATION_INVALID.value, ("child_missing",)) in {
         (issue.code, issue.details) for issue in check_draft(root, marker_state=marker.state).errors
     }
 

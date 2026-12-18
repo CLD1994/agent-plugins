@@ -20,7 +20,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from draft.diagnostic_codes import OPERATION_INDEX_UPDATE_FAILED
+from draft.diagnostic_codes import OPERATION_INDEX_UPDATE_FAILED, CheckCode
 from draft.errors import DraftError
 from draft.graph import MarkerState, WikiPageProtocol, is_managed_markdown_path
 from draft.markdown import extract_body_links
@@ -620,7 +620,7 @@ def extract_index_links(
 
     page = read_yaml_page(relative, text)
     if page.metadata is None:
-        raise DraftError("page.frontmatter_invalid", relative)
+        raise DraftError(CheckCode.PAGE_FRONTMATTER_INVALID.value, relative)
     return page.links
 
 

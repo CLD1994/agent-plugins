@@ -27,6 +27,7 @@ from draft.operations import (
 from draft.plugin_host import registry
 from draft.plugin_host.call_record_files import read_record, record_path
 from draft.plugin_host.contracts import Capability
+from draft.plugin_host.handoff_receipts import HandoffStatus
 from draft.plugin_host.paths import permits_read, validate_relative
 from draft.trash_lifecycle import finalize_delegated_handoff, prepare_delegated_handoff
 from draft.trash_package import (
@@ -81,13 +82,13 @@ def inspect_handoff(wiki: Path, trash_id: str, attempt: str | None = None) -> De
     if accepted is not None and accepted != handoff_record(wiki, trash_id, claim):
         raise DraftError("plugin.handoff_evidence_changed")
     status = (
-        "confirmed"
+        HandoffStatus.CONFIRMED.value
         if phase is OperationPhase.COMPLETED
         and accepted is not None
         and read_lock(wiki) != trash_id
         else "accepted"
         if accepted is not None
-        else "unconfirmed"
+        else HandoffStatus.UNCONFIRMED.value
     )
     return DelegatedReceipt(trash_id, attempt, claim.invocation, status)
 

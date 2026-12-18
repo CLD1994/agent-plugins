@@ -37,7 +37,7 @@ class WriteGate(StrEnum):
 
 
 def _path(directory: Path, wiki: str, plugin: str, invocation: str, *, settled: bool) -> Path:
-    layer = "settled" if settled else "pending"
+    layer = "settled" if settled else "unsettled"
     plugin_key = hashlib.sha256(plugin.encode()).hexdigest()
     return record_path(directory, wiki, f"metadata-batches/{plugin_key}/{layer}", invocation)
 

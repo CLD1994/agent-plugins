@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from draft.diagnostic_codes import CheckCode
 from tests.support.paths import RUNTIME_ROOT
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="本阶段仅验收 Linux 写入")
@@ -142,7 +143,7 @@ def test_yaml_cli_recovers_an_interrupted_two_page_relation_in_a_fresh_process(
     partial = a.read_bytes(), b.read_bytes()
     assert (b"challenged_by" in partial[0]) != (b"challenges" in partial[1])
     blocked = cli.command("recover", "--root", str(root), success=False)
-    assert blocked["error"]["code"] == "format.unsupported"
+    assert blocked["error"]["code"] == CheckCode.FORMAT_UNSUPPORTED.value
     assert (a.read_bytes(), b.read_bytes()) == partial
     old = tmp_path / "旧格式对照"
     cli.command("init", str(old))
