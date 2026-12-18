@@ -155,3 +155,77 @@ def test_metadata_receipt_survives_process_exit_with_database_writer(
     assert replayed["status"] == receipt["status"]
     assert replayed["effects"] == receipt["effects"]
     assert metadata_pages(root) == committed
+
+    if before_core:
+        operation = receipt["effects"][0]["operation_id"]
+        scope = ("--root", str(root), "--experimental")
+        wrong = cli(
+            tmp_path, "plugin", "recover-metadata", "a" * 32, "f" * 32, *scope, no_wasm=True
+        )
+        assert json.loads(wrong.stdout)["error"]["code"] == "plugin.metadata_effect_missing"
+        command = ("plugin", "recover-metadata", "a" * 32, operation, *scope)
+        recovered = result(tmp_path, *command, no_wasm=True)
+        assert recovered["status"] == "unconfirmed"
+        assert recovered["effects"][0]["status"] == "not_written"
+        assert recovered["effects"][0]["operation_id"] == operation
+        assert result(tmp_path, *command, no_wasm=True) == recovered
+        assert metadata_receipt(tmp_path, root) == recovered
+        assert metadata_pages(root) == initial
+        retry = cli(tmp_path, *metadata_invocation(root, plugin), no_wasm=True)
+        assert json.loads(retry.stdout) == recovered
+        assert metadata_pages(root) == initial
+        renewed = result(tmp_path, *metadata_invocation(root, plugin, "b" * 32))
+        assert renewed["effects"][0]["status"] == "updated"
+        assert renewed["effects"][0]["operation_id"] != operation
+
+
+def test_metadata_recovery_cannot_close_batch_while_original_plugin_can_write(
+    tmp_path: Path,
+) -> None:
+    root, plugin = install_metadata_writer(tmp_path)
+    guard = """
+import time
+from pathlib import Path
+from draft.plugin_host import host
+commit = host.commit_metadata_batch
+def pause_before_core(*args, **kwargs):
+    Path("before-core").touch()
+    until = time.monotonic() + 12
+    while not Path("release").exists():
+        if time.monotonic() >= until:
+            raise TimeoutError("core barrier timed out")
+        time.sleep(0.01)
+    return commit(*args, **kwargs)
+host.commit_metadata_batch = pause_before_core
+"""
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(cli, tmp_path, *metadata_invocation(root, plugin), guard=guard)
+        try:
+            until = monotonic() + 8
+            while not (tmp_path / "before-core").exists():
+                if first.done():
+                    ended = first.result()
+                    raise AssertionError(ended.stdout + ended.stderr)
+                assert monotonic() < until
+                sleep(0.01)
+            receipt = metadata_receipt(tmp_path, root)
+            effect = receipt["effects"][0]
+            blocked = cli(
+                tmp_path,
+                "plugin",
+                "recover-metadata",
+                "a" * 32,
+                effect["operation_id"],
+                "--root",
+                str(root),
+                "--experimental",
+                no_wasm=True,
+            )
+            assert blocked.returncode != 0
+            assert json.loads(blocked.stdout)["error"]["code"] == "plugin.busy"
+            assert metadata_receipt(tmp_path, root) == receipt
+        finally:
+            (tmp_path / "release").touch()
+
+    assert first.result(timeout=10).returncode == 0
+    assert metadata_receipt(tmp_path, root)["effects"][0]["status"] == "updated"

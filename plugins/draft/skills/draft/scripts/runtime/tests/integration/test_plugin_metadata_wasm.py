@@ -68,6 +68,20 @@ def test_recover_completes_existing_batch_and_readonly_receipt_never_runs_guest(
     pending = metadata_receipt(tmp_path, root)
     assert pending["status"] == "unconfirmed"
     assert pending["metadata_evidence"][0]["state"] == "unconfirmed"
+    closed = cli(
+        tmp_path,
+        "plugin",
+        "recover-metadata",
+        pending["invocation_id"],
+        pending["effects"][0]["operation_id"],
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert closed.returncode != 0
+    assert json.loads(closed.stdout)["error"]["code"] == "plugin.metadata_unconfirmed"
+    assert metadata_receipt(tmp_path, root) == pending
     assert metadata_pages(root) == partial
     assert result(tmp_path, "recover", "--root", str(root), no_wasm=True)["fixed_count"] == 1
     confirmed = metadata_receipt(tmp_path, root)

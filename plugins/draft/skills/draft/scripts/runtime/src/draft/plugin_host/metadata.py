@@ -175,12 +175,15 @@ def commit_metadata_batch(
     *,
     operation_id: str | None = None,
     invocation_id: str | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> OperationResult:
     """在同一把 Wiki 写锁内重验授权和观察，再形成一笔可恢复操作。
 
-    ``authorize`` 是宿主拥有的验证回调，不是插件输入；接入宿主时，撤权与提交
-    由宿主的授权事务协调。当前接口不直接暴露给插件。
+    宿主负责按本次调用的授权验证输入；核心完成锁内复核后，通知宿主保存
+    即将进入写入的记录。记录未能耐久保存时，不向核心交付写入计划。
     """
+    if (invocation_id is None) != (before_write is None):
+        raise DraftError("plugin.state_invalid")
     root = root.resolve()
     initial = authorize()
     marker = read_marker_snapshot(root)
@@ -242,6 +245,8 @@ def commit_metadata_batch(
                 )
             )
             effects.append(PlanEffect(action=PlanAction.MODIFY, path=edit.page))
+        if before_write is not None:
+            before_write()
         return OperationPlan(
             kind=admission.kind,
             root=admission.root,

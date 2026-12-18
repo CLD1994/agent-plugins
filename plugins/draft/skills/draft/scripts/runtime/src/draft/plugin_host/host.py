@@ -230,6 +230,11 @@ class HostSession:
                     raise DraftError("plugin.sources_changed", self.wiki)
                 return authority
 
+            def record_core_write() -> None:
+                metadata_records.allow_core_metadata_write(
+                    directory, identity, plugin, invocation, outcome
+                )
+
             result = commit_metadata_batch(
                 self.wiki,
                 dict(self.metadata_reads),
@@ -237,6 +242,7 @@ class HostSession:
                 verify_wiki,
                 operation_id=operation_id,
                 invocation_id=self.request.invocation_id,
+                before_write=record_core_write,
             )
             if result.phase is not OperationPhase.COMPLETED:
                 raise DraftError("plugin.metadata_unconfirmed")
