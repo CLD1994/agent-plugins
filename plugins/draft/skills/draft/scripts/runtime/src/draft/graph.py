@@ -71,6 +71,7 @@ class DraftGraph:
     inbound_resources: Mapping[ResourceIdentity, tuple[Path, ...]] = field(
         default_factory=dict[ResourceIdentity, tuple[Path, ...]]
     )
+    page_protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE
 
     def page_digest(self, path: Path) -> str:
         """页面内容摘要：加载文本保留原始字节（含 \\r\\n），编码后即磁盘字节。"""
@@ -377,6 +378,40 @@ def _discover(
     return managed, issues
 
 
+@dataclass(frozen=True)
+class ManagedPageRead:
+    document: PageDocument | None
+    metadata: FrontmatterMetadata | None = None
+    issues: tuple[CheckIssue, ...] = ()
+
+
+def read_managed_page(protocol: WikiPageProtocol, relative: Path, text: str) -> ManagedPageRead:
+    """根据调用者持有的 Wiki 协议认证一篇受管理页面，不按正文猜格式。"""
+    if protocol is WikiPageProtocol.BLOCKQUOTE:
+        return ManagedPageRead(parse_page(relative, text))
+
+    from draft.yaml_page_io import read_yaml_page
+
+    contents = read_yaml_page(relative, text)
+    if contents.metadata is None or contents.title is None:
+        return ManagedPageRead(None, issues=tuple(i.as_check_issue() for i in contents.diagnostics))
+    document = PageDocument(
+        relative, contents.title, contents.metadata.status, (), contents.links, text
+    )
+    return ManagedPageRead(document, contents.metadata)
+
+
+def yaml_declared_relations(
+    header: FrontmatterMetadata,
+) -> tuple[tuple[RelationCode, Path, int], ...]:
+    """列出保留原始位置的关系；YAML 关系目标本来就是 Wiki 相对路径。"""
+    declared = [(item.code, item.target, item.line) for item in header.relations]
+    if header.parent is not None:
+        assert header.parent_line is not None
+        declared.append((RelationCode.PARENT, header.parent, header.parent_line))
+    return tuple(declared)
+
+
 def _load(
     root: Path,
     conclusions_state: ConclusionsState | None,
@@ -400,19 +435,12 @@ def _load(
                 if relative in page_edits
                 else ((root / relative).read_bytes().decode("utf-8"))
             )
-            if protocol is WikiPageProtocol.YAML:
-                from draft.yaml_page_io import read_yaml_page
-
-                contents = read_yaml_page(relative, text)
-                if contents.metadata is None or contents.title is None:
-                    issues.extend(issue.as_check_issue() for issue in contents.diagnostics)
-                    continue
-                yaml_metadata[relative] = contents.metadata
-                pages[relative] = PageDocument(
-                    relative, contents.title, contents.metadata.status, (), contents.links, text
-                )
-            else:
-                pages[relative] = parse_page(relative, text)
+            parsed = read_managed_page(protocol, relative, text)
+            issues.extend(parsed.issues)
+            if parsed.document is not None:
+                pages[relative] = parsed.document
+            if parsed.metadata is not None:
+                yaml_metadata[relative] = parsed.metadata
         except (UnicodeDecodeError, OSError) as exc:
             issues.append(
                 CheckIssue(
@@ -516,11 +544,7 @@ def _load(
             relation_edges[relation.code].append((source, target, relation.link.line))
             inbound.setdefault(target, []).append((source, relation.link))
         if source in yaml_metadata:
-            header = yaml_metadata[source]
-            declared = [(item.code, item.target, item.line) for item in header.relations]
-            if header.parent is not None:
-                declared.append((RelationCode.PARENT, header.parent, header.parent_line or 1))
-            for label, target, line in declared:
+            for label, target, line in yaml_declared_relations(yaml_metadata[source]):
                 if target not in managed_set:
                     link_issues.append(
                         error_issue(
@@ -577,6 +601,7 @@ def _load(
 
     graph = DraftGraph(
         root=root,
+        page_protocol=protocol,
         pages={path: pages[path] for path in sorted(pages)},
         parents={path: parents[path] for path in sorted(parents)},
         # children 已按父导航声明顺序排序；外层保持父键排序，条目顺序不变。
