@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS ownership (
 CREATE TABLE IF NOT EXISTS maintenance (
  wiki TEXT NOT NULL, plugin TEXT NOT NULL, generation TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
+CREATE TABLE IF NOT EXISTS noticed_writes (
+ wiki TEXT NOT NULL, operation TEXT NOT NULL,
+ PRIMARY KEY (wiki, operation));
 CREATE TABLE IF NOT EXISTS settings_grants (
  wiki TEXT NOT NULL, plugin TEXT NOT NULL, path TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
@@ -347,19 +350,54 @@ def finish_call(
             )
 
 
-def queue_maintenance(wiki: Path, plugin_id: str) -> str:
-    """只保存补办代次；旧调用的完成不能消费后来产生的工作。"""
-    generation = uuid.uuid4().hex
+def has_installations(wiki: Path) -> bool:
+    with database() as db:
+        return (
+            db is not None
+            and has_table(db, "installations")
+            and db.execute(
+                "SELECT 1 FROM installations WHERE wiki=? LIMIT 1", (wiki_identity(wiki),)
+            ).fetchone()
+            is not None
+        )
+
+
+def noticed_writes(wiki: Path) -> frozenset[str]:
+    with database() as db:
+        if db is None or not has_table(db, "noticed_writes"):
+            return frozenset()
+        return frozenset(
+            str(row["operation"])
+            for row in db.execute(
+                "SELECT operation FROM noticed_writes WHERE wiki=?", (wiki_identity(wiki),)
+            )
+        )
+
+
+def queue_confirmed_write(
+    wiki: Path, operation_id: str, plugin_ids: tuple[str, ...]
+) -> dict[str, str]:
+    """同一事务标记已发现的写入，并为所有匹配订阅登记补办。"""
+    identity = wiki_identity(wiki)
+    queued: dict[str, str] = {}
     with database(write=True) as db:
         assert db is not None
-        # 卸载与登记同处一个事务边界，不能为已卸载插件补回待办。
-        select_plugin(wiki, plugin_id, db=db)
-        db.execute(
-            "INSERT INTO maintenance VALUES (?,?,?) ON CONFLICT(wiki,plugin) "
-            "DO UPDATE SET generation=excluded.generation",
-            (wiki_identity(wiki), plugin_id, generation),
+        marked = db.execute(
+            "INSERT OR IGNORE INTO noticed_writes VALUES (?,?)", (identity, operation_id)
         )
-    return generation
+        if marked.rowcount != 1:
+            return queued
+        for plugin_id in plugin_ids:
+            generation = uuid.uuid4().hex
+            added = db.execute(
+                "INSERT INTO maintenance SELECT wiki, plugin, ? FROM installations "
+                "WHERE wiki=? AND plugin=? AND enabled=1 "
+                "ON CONFLICT(wiki,plugin) DO UPDATE SET generation=excluded.generation",
+                (generation, identity, plugin_id),
+            )
+            if added.rowcount == 1:
+                queued[plugin_id] = generation
+    return queued
 
 
 def pending_maintenance(wiki: Path) -> dict[str, str]:

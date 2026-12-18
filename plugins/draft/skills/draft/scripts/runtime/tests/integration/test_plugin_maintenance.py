@@ -15,7 +15,15 @@ from typing import Any
 import pytest
 from pytest_mock import MockerFixture
 
-from tests.integration.plugin_support import FIXTURE, cli, enable, invoke, manage, result
+from tests.integration.plugin_support import (
+    FIXTURE,
+    cli,
+    enable,
+    install_recorder,
+    invoke,
+    manage,
+    result,
+)
 
 
 def installed_counter(
@@ -103,6 +111,95 @@ def finish(process: subprocess.Popen[str]) -> dict[str, Any]:
     stdout, stderr = process.communicate("\n", timeout=20)
     assert process.returncode == 0, stdout + stderr
     return json.loads(stdout)
+
+
+def test_next_query_recomputes_after_saved_write_loses_dispatch(tmp_path: Path) -> None:
+    root, _ = installed_counter(tmp_path)
+    script = """
+import os
+from draft.cli import main
+from draft.plugin_host import cli as plugins
+
+def stop_after_core_save(*args, **kwargs):
+    os._exit(79)
+
+plugins.after_changes = stop_after_core_save
+raise SystemExit(main())
+"""
+    interrupted = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            "create",
+            "pages/b.md",
+            "--title",
+            "B",
+            "--status",
+            "pending",
+            "--root",
+            str(root),
+            "--json",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert interrupted.returncode == 79 and not interrupted.stdout, interrupted.stderr
+    assert (root / "pages/b.md").is_file()
+    assert (root / "pages/count.md").read_text().endswith("1\n")
+    checked = result(tmp_path, "check", "--root", str(root), no_wasm=True)
+    assert "plugin_runs" not in checked
+
+    after = result(tmp_path, "query", "page", "pages/b.md", "--root", str(root))
+    runs = after["plugin_runs"]
+    assert len(runs) == 1 and runs[0]["status"] == "completed"
+    assert runs[0]["notices"] == []
+    assert (root / "pages/count.md").read_text().endswith("2\n")
+    again = result(tmp_path, "query", "page", "pages/b.md", "--root", str(root), no_wasm=True)
+    assert "plugin_runs" not in again
+
+
+def test_interrupted_delivery_only_recomputes_the_unfinished_subscriber(tmp_path: Path) -> None:
+    root, counter_id = installed_counter(tmp_path)
+    recorder_id = install_recorder(tmp_path, root, subscriptions=("page.created",))
+    interrupted = cli(
+        tmp_path,
+        "create",
+        "pages/b.md",
+        "--title",
+        "B",
+        "--status",
+        "pending",
+        "--root",
+        str(root),
+        guard="""
+import os
+from draft.plugin_host import service
+invoke = service._invoke
+def stop_after_first_subscriber(*args, **kwargs):
+    outcome = invoke(*args, **kwargs)
+    if outcome is not None and outcome.plugin_id.endswith("/notice-recorder"):
+        os._exit(80 if outcome.status == "completed" else 81)
+    return outcome
+service._invoke = stop_after_first_subscriber
+""",
+    )
+    assert interrupted.returncode == 80 and not interrupted.stdout, interrupted.stderr
+    notices = root / "pages/notices.md"
+    previous = notices.read_bytes()
+    assert b"page.created" in previous
+    assert (root / "pages/count.md").read_text().endswith("1\n")
+
+    resumed = result(tmp_path, "query", "page", "pages/b.md", "--root", str(root))
+    runs = resumed["plugin_runs"]
+    assert [run["plugin_id"] for run in runs] == [counter_id]
+    assert runs[0]["status"] == "completed" and runs[0]["notices"] == []
+    assert (root / "pages/count.md").read_text().endswith("3\n")
+    assert notices.read_bytes() == previous
+    assert recorder_id != counter_id
 
 
 def test_busy_generation_survives_older_completion_and_isolated_wiki(tmp_path: Path) -> None:
