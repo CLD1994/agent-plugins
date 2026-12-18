@@ -809,3 +809,56 @@ def test_maintenance_failure_keeps_already_confirmed_notification_result(
     assert response["plugin_runs"][0]["status"] == "completed"
     assert response["plugin_runs"][0]["effects"][0]["status"] == "published"
     assert response["plugin_runs"][1]["error"] == "plugin.host_io_failed"
+
+
+def test_completed_notification_survives_exit_without_acknowledging_database(
+    tmp_path: Path,
+) -> None:
+    root, _ = installed_counter(tmp_path)
+    scope = ("--root", str(root))
+    stopped = cli(
+        tmp_path,
+        "create",
+        "pages/b.md",
+        "--title",
+        "B",
+        "--status",
+        "pending",
+        *scope,
+        guard="""
+import os
+import sqlite3
+from pathlib import Path
+from draft.plugin_host import registry
+
+finish = registry.finish_call
+def exit_after_result(wiki, outcome, *, maintenance_generation):
+    Path("invocation.txt").write_text(outcome.invocation_id)
+    path = Path(os.environ["XDG_STATE_HOME"]) / "draft/plugin-host/registry.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        finish(wiki, outcome, maintenance_generation=maintenance_generation)
+        os._exit(87)
+registry.finish_call = exit_after_result
+""",
+    )
+    assert stopped.returncode == 87, stopped.stdout + stopped.stderr
+    assert (root / "pages/b.md").is_file()
+    target = root / "pages/count.md"
+    assert target.read_text().endswith("2\n")
+    mtime = target.stat().st_mtime_ns
+    identifier = (tmp_path / "invocation.txt").read_text()
+    receipt = result(
+        tmp_path, "plugin", "receipt", identifier, *scope, "--experimental", no_wasm=True
+    )
+    assert receipt["status"] == "completed"
+    assert receipt["effects"][0]["status"] == "published"
+    assert "plugin_runs" not in result(
+        tmp_path, "query", "page", "pages/a.md", *scope, no_wasm=True
+    )
+    assert target.stat().st_mtime_ns == mtime
+
+    # A later confirmed change must not be suppressed by the previous completion.
+    saved = result(tmp_path, "create", "pages/c.md", "--title", "C", "--status", "pending", *scope)
+    assert saved["plugin_runs"][0]["status"] == "completed"
+    assert target.read_text().endswith("3\n")

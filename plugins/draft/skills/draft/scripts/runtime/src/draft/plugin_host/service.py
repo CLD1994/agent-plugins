@@ -65,7 +65,9 @@ def _invoke(
                 ):
                     return None
                 registry.require_confirmed_effects(wiki, plugin.plugin_id)
-            if not registry.begin_call(wiki, request, plugin.digest):
+            if not registry.begin_call(
+                wiki, request, plugin.digest, maintenance_generation=maintenance_generation
+            ):
                 return registry.read_receipt(wiki, request.invocation_id)
             host = HostSession(wiki, plugin, request, time.monotonic() + TIMEOUT_SECONDS)
             error_code: str | None = None
@@ -88,7 +90,7 @@ def _invoke(
             )
             try:
                 registry.finish_call(wiki, outcome, maintenance_generation=maintenance_generation)
-            except (OSError, sqlite3.Error):
+            except (DraftError, OSError, sqlite3.Error):
                 return replace(
                     outcome, status=RunStatus.UNCONFIRMED, error="plugin.receipt_write_failed"
                 )
