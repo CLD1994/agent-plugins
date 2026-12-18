@@ -12,7 +12,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from draft.confirmed_changes import ChangeKind
 from draft.errors import DraftError
-from draft.plugin_host.capability_declarations import parse_capability_declarations
+from draft.plugin_host.capability_declarations import (
+    parse_capability_declarations,
+    parse_interface_argument,
+)
 from draft.plugin_host.contracts import ABI, MAX_MODULE, Capability, RuntimeDeclaration
 from draft.plugin_host.manifest import PluginManifest
 from draft.plugin_host.settings import parse_declarations
@@ -25,7 +28,7 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     if not isinstance(raw, dict):
         raise DraftError("plugin.package_invalid")
     data = cast(dict[str, object], raw)
-    if set(data) - {"wiki_settings", "uses", "provides"} != {
+    if set(data) - {"wiki_settings", "uses", "provides", "publishes_notices"} != {
         "abi",
         "required_capabilities",
         "subscriptions",
@@ -47,7 +50,8 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     settings = parse_declarations(data.get("wiki_settings", {}))
     if bool(settings) != (Capability.SETTINGS in required):
         raise DraftError("plugin.settings_declaration_invalid")
-    if any(item not in tuple(ChangeKind) for item in cast(list[object], subscriptions)):
+    names = _notice_names(cast(list[object], subscriptions))
+    if len(names) != len(set(names)):
         raise DraftError("plugin.notice_unsupported")
     notification = data["notification"]
     command: str | None = None
@@ -72,15 +76,40 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     uses, provides = parse_capability_declarations(
         data.get("uses", []), data.get("provides", []), manifest
     )
+    requested_events = _notice_names(data.get("publishes_notices", []), allow_core=False)
+    events = tuple(parse_interface_argument(name) for name in requested_events)
+    if (
+        len(events) != len(set(events))
+        or any(interface not in {item.interface for item in provides} for interface in events)
+        or (events and (not names or Capability.READ not in required))
+    ):
+        raise DraftError("plugin.notice_unsupported")
     return RuntimeDeclaration(
         required,
-        tuple(cast(list[str], subscriptions)),
+        names,
         command,
         arguments,
         settings,
         uses,
         provides,
+        events,
     )
+
+
+def _notice_names(value: object, *, allow_core: bool = True) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise DraftError("plugin.notice_unsupported")
+    names: list[str] = []
+    for item in cast(list[object], value):
+        if not isinstance(item, str):
+            raise DraftError("plugin.notice_unsupported")
+        if not allow_core or item not in tuple(ChangeKind):
+            try:
+                parse_interface_argument(item)
+            except DraftError as error:
+                raise DraftError("plugin.notice_unsupported") from error
+        names.append(item)
+    return tuple(names)
 
 
 def parse_arguments(value: object) -> dict[str, str]:

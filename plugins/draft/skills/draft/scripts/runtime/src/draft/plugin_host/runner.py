@@ -173,7 +173,16 @@ def _run_module(host: HostSession) -> None:
             bind("argument", 4, argument)
             bind("context", 2, context)
             bind("capability_query", 4, capability_query)
+
+            def publish_notice(
+                caller: wasmtime.Caller, kind: int, kind_len: int, path: int, path_len: int
+            ) -> int:
+                from draft.plugin_host.domain_notices import emit_notice
+
+                return emit_notice(host, text(caller, kind, kind_len), text(caller, path, path_len))
+
             bind("capability_result", 2, capability_result)
+            bind("emit_notice", 4, publish_notice)
             if host.metadata_mode:
                 bind("metadata_read", 5, metadata_read)
                 bind("metadata_update", 2, metadata_update)
