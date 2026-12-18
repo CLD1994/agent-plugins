@@ -196,3 +196,45 @@ HostSession.publish = changed_source
     manage(tmp_path, root, "disable", provider)
     failed = run("e")
     assert failed.returncode != 0 and summary.read_bytes() == original
+    manage(tmp_path, root, "disable", caller)
+    before_move = a.read_bytes()
+    assert b"status: confirmed" in before_move and b'"pages/b.md"}}' in before_move
+    before_move = (
+        before_move.replace(b'"pages/b.md"}}', b'"pages/b.md"}, "note": "pages/b.md"}')
+        + b"\n[Target](b.md)\n"
+    )
+    a.write_bytes(before_move)
+    assert result(tmp_path, "check", "--root", str(root))["ok"]
+    interrupted = cli(
+        tmp_path,
+        "move",
+        "pages/b.md",
+        "pages/renamed.md",
+        "--root",
+        str(root),
+        guard="""
+import os, sys
+from pathlib import Path
+from draft.cli import main
+from draft.operations import DurabilityStep, durability_observer_scope
+wiki = Path(sys.argv[sys.argv.index("--root") + 1])
+class AfterFirstEffect:
+    def checkpoint(self, step):
+        if step is DurabilityStep.JOURNAL_WRITE and (
+            (wiki / "pages/renamed.md").exists()
+            or b'"$page": "pages/renamed.md"' in (wiki / "pages/a.md").read_bytes()
+        ):
+            os._exit(88)
+with durability_observer_scope(AfterFirstEffect()):
+    raise SystemExit(main())
+""",
+    )
+    assert interrupted.returncode == 88, interrupted.stdout + interrupted.stderr
+    assert result(tmp_path, "recover", "--root", str(root))["fixed_count"] == 1
+    assert result(tmp_path, "recover", "--root", str(root))["fixed_count"] == 0
+    assert a.read_bytes() == before_move.replace(
+        b'"$page": "pages/b.md"', b'"$page": "pages/renamed.md"'
+    ).replace(b"[Target](b.md)", b"[Target](renamed.md)")
+    assert not b.exists() and (root / "pages/renamed.md").is_file()
+    assert summary.read_bytes() == original
+    assert result(tmp_path, "check", "--root", str(root))["ok"]
