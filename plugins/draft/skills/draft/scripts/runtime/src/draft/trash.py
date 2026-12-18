@@ -118,10 +118,15 @@ def _retarget_yaml_header(
 ) -> str:
     if protocol is WikiPageProtocol.BLOCKQUOTE:
         return text
-    from draft.frontmatter import FrontmatterRelationValue, rewrite_frontmatter
+    from draft.frontmatter import (
+        FrontmatterRelationValue,
+        remap_frontmatter_plugin_references,
+        rewrite_frontmatter,
+    )
 
     header = _page_for_remap(protocol, page, text).metadata
     assert header is not None
+    text = remap_frontmatter_plugin_references(text, header, {before: after})
     if header.parent != before and not any(
         relation.target == before for relation in header.relations
     ):
@@ -147,7 +152,8 @@ def _rebase_links(
     protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
 ) -> str:
     """Recompute every local destination of a page moved from old_path to new_path."""
-    page = _page_for_remap(protocol, new_path, text).document
+    parsed = _page_for_remap(protocol, new_path, text)
+    page = parsed.document
     assert page is not None
     edits: dict[SourceSpan, str] = {}
     for link in page.links:
@@ -158,7 +164,14 @@ def _rebase_links(
         destination = relative_markdown_destination(new_path, target, anchor)
         if destination != link.destination:
             edits.setdefault(link.destination_span, destination)
-    return rewrite_link_destinations(text, edits)
+    rebased = rewrite_link_destinations(text, edits)
+    if parsed.metadata is not None:
+        from draft.frontmatter import remap_frontmatter_plugin_references
+
+        return remap_frontmatter_plugin_references(
+            rebased, parsed.metadata, {old_path: new_path}
+        )
+    return rebased
 
 
 def _retarget_links(
@@ -210,6 +223,14 @@ def _blockers(graph: DraftGraph, page: Path) -> tuple[str, ...]:
         for source, target, _line in edges:
             if target == page:
                 blocked.append((f"{source}({label.value})", 0))
+    for source, header in graph.yaml_metadata.items():
+        if source == page or header.plugin_fields is None:
+            continue
+        blocked.extend(
+            (source.as_posix(), reference.span.start)
+            for reference in header.plugin_fields.references
+            if reference.target == page
+        )
     return tuple(f"{source}@{offset}" for source, offset in sorted(set(blocked)))
 
 
@@ -793,6 +814,8 @@ def _build_restore_plan_impl(
         )
         mutations.append(FileMutation(parent_path, MutationKind.DELETE, parent_hash, None, None))
         for other_path, other_page in graph.pages.items():
+            if other_path == parent_path:
+                continue
             edits: dict[SourceSpan, str] = {}
             for link in other_page.links:
                 try:

@@ -318,9 +318,14 @@ def _remap_yaml_header(
     expanded: Mapping[Path, Path],
     parent: Path | None,
 ) -> str:
-    from draft.frontmatter import FrontmatterRelationValue, rewrite_frontmatter
+    from draft.frontmatter import (
+        FrontmatterRelationValue,
+        remap_frontmatter_plugin_references,
+        rewrite_frontmatter,
+    )
 
     header = graph.yaml_metadata[path]
+    text = remap_frontmatter_plugin_references(text, header, expanded)
     final_parent = expanded.get(parent, parent) if parent is not None else None
     relations = tuple(
         FrontmatterRelationValue(relation.code, expanded.get(relation.target, relation.target))
