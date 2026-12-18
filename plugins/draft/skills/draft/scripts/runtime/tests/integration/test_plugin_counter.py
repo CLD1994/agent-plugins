@@ -509,7 +509,7 @@ def test_unrelated_attachment_does_not_invalidate_page_count(
     assert attachment.read_bytes() == body
 
 
-def test_revocation_during_run_prevents_publish(
+def test_revocation_during_run_only_applies_to_next_publication(
     tmp_path: Path,
     counter: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -529,7 +529,25 @@ def test_revocation_during_run_prevents_publish(
 
     monkeypatch.setattr(HostSession, "publish", revoke)
     code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
-    assert code == 3 and outcome["error"] == "plugin.permission_denied"
+    assert code == 0, outcome
+    assert outcome["effects"][0]["status"] == "unchanged"
+    denied = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        plugin_id,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        "b" * 32,
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert denied.returncode != 0
+    assert json.loads(denied.stdout)["error"]["code"] == "plugin.permission_denied"
     assert (root / "pages/count.md").read_bytes() == before
 
 

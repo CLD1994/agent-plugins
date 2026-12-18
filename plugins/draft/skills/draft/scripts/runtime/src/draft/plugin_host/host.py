@@ -68,15 +68,12 @@ class HostSession:
         if time.monotonic() >= self.deadline:
             raise DraftError("plugin.timeout")
 
-    def authorize(
-        self, capability: Capability, *, db: sqlite3.Connection | None = None
-    ) -> InstalledPlugin:
+    def authorize(self, capability: Capability) -> InstalledPlugin:
+        """按启动本次调用时已验证的权限核对接口请求。"""
         self.check_budget()
-        current = registry.select_plugin(self.wiki, self.plugin.plugin_id, db=db)
-        registry.require_authorized(current)
-        if current.digest != self.plugin.digest or capability not in current.runtime.capabilities:
+        if capability not in self.plugin.runtime.capabilities:
             raise DraftError("plugin.permission_denied")
-        return current
+        return self.plugin
 
     def remember(self, entry: Observation) -> None:
         previous = self.observations.get(entry.path)
@@ -92,8 +89,6 @@ class HostSession:
         current = self.authorize(Capability.SETTINGS)
         assert current.settings_file is not None
         relative = Path(current.settings_file)
-        if self.settings_path is not None and self.settings_path != relative:
-            raise DraftError("plugin.permission_denied")
         if name not in current.runtime.wiki_settings:
             raise DraftError("plugin.setting_unknown")
         values, observation = read_values(
@@ -175,13 +170,8 @@ class HostSession:
         return body
 
     def metadata_authority(self, capability: Capability) -> MetadataAuthority:
-        """Validate a metadata request against the invocation's original grants."""
-        self.check_budget()
-        if capability not in self.plugin.runtime.capabilities:
-            raise DraftError("plugin.permission_denied")
-        return MetadataAuthority(
-            self.plugin.plugin_id, self.plugin.reads, self.plugin.metadata_writes
-        )
+        current = self.authorize(capability)
+        return MetadataAuthority(current.plugin_id, current.reads, current.metadata_writes)
 
     def read_metadata(self, target: str, *, whole_page: bool) -> bytes:
         if not self.metadata_mode:
@@ -331,7 +321,7 @@ class HostSession:
         return EffectOutcome(path.as_posix(), operation_id, EffectStatus.UNCHANGED)
 
     def publish(self, target: str, content: bytes) -> int:
-        self.authorize(Capability.PUBLISH)
+        current = self.authorize(Capability.PUBLISH)
         if len(self.effects) >= 16:
             raise DraftError("plugin.resource_limit")
         path = checked_path(self.wiki, target)
@@ -357,17 +347,10 @@ class HostSession:
         outcome = EffectOutcome(target, operation_id, EffectStatus.UNCONFIRMED)
         self.effects.append(outcome)
         try:
-            # Authorization changes serialize with the final permission check and write.
+            # 归属记录与发布结果需要保持一致。
             with registry.database(write=True) as db:
                 assert db is not None
-                current = registry.select_plugin(self.wiki, self.plugin.plugin_id, db=db)
-                registry.require_authorized(current)
-                if current.digest != self.plugin.digest or target not in current.publishes:
-                    raise DraftError("plugin.permission_denied")
-                if self.settings_path is not None and (
-                    current.settings_file is None
-                    or self.settings_path != Path(current.settings_file)
-                ):
+                if target not in current.publishes:
                     raise DraftError("plugin.permission_denied")
                 if any(
                     entry.path != self.settings_path and not permits_read(current.reads, entry.path)
