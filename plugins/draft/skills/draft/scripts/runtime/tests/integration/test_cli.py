@@ -1331,6 +1331,16 @@ def test_query_still_hands_off_due_package(
     monkeypatch.setattr("draft.trash_lifecycle._default_handoff", calls.append)
     capsys.readouterr()
 
+    index = root / "index.md"
+    cat = shutil.which("cat")
+    if cat is not None:
+        shell_read = subprocess.run([cat, str(index)], check=True, capture_output=True)
+        assert shell_read.stdout == index.read_bytes()
+    else:
+        assert index.read_bytes()
+    assert calls == []
+    assert (root / ".draft/trash/outgoing" / pending.operation_id).is_dir()
+
     code, payload = run_json(
         ["query", "backlinks", "--root", str(root), "index.md", "--json"], capsys
     )
