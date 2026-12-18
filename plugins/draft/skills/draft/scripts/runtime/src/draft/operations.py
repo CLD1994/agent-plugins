@@ -3155,7 +3155,7 @@ def _parse_journal(data: object, journal_path: Path) -> Journal:
         phase = OperationPhase(_expect_str(parsed.get("phase"), journal_path))
         root_state = RootState(_expect_str(parsed.get("root_state"), journal_path))
         observations = _parse_observations(parsed.get("observations"), journal_path)
-        if kind is not OperationKind.PLUGIN_PUBLISH and any(
+        if kind not in (OperationKind.PLUGIN_PUBLISH, OperationKind.PLUGIN_METADATA) and any(
             entry.markdown_tree for entry in observations.entries
         ):
             raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
@@ -4564,7 +4564,7 @@ def _execute_plan(
     root = resolve_draft_root(plan.root)
     _validate_plan_paths(plan)
     verify_operation_page_format(root, plan.metadata)
-    if plan.kind is not OperationKind.PLUGIN_PUBLISH and any(
+    if plan.kind not in (OperationKind.PLUGIN_PUBLISH, OperationKind.PLUGIN_METADATA) and any(
         entry.markdown_tree for entry in plan.observations.entries
     ):
         raise DraftError(OPERATION_PLAN_INVALID, root)
@@ -4616,7 +4616,6 @@ def _execute_plan(
                 or current.root_state is not plan.root_state
                 or current.metadata != plan.metadata
                 or current.remove_empty_directories
-                or any(entry.markdown_tree for entry in current.observations.entries)
                 or any(
                     mutation.kind is not MutationKind.WRITE
                     or mutation.before_sha256 is None

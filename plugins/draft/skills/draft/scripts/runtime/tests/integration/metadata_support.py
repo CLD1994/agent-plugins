@@ -27,6 +27,7 @@ def build_module(
     edits: list[dict[str, Any]] | None = None,
     subscriptions: tuple[str, ...] = (),
     repeat: bool = False,
+    enumerate_pages: bool = False,
 ) -> Path:
     manifest = json.loads((FIXTURE / "manifest.json").read_text())
     manifest["name"] = "metadata-fixture"
@@ -51,16 +52,44 @@ def build_module(
         if i != 1 or read_b
     )
     submit = f"(drop (call $update (i32.const 8192) (i32.const {len(body)})))"
+    enumerate_imports = (
+        """
+  (import "draft_experimental_1" "pages" (func $pages (param i32 i32 i32 i32) (result i32)))
+  (import "draft_experimental_1" "page_path" (func $path (param i32 i32 i32 i32) (result i32)))
+"""
+        if enumerate_pages
+        else ""
+    )
+    enumerate_data = (
+        '(data (i32.const 16384) "pages") (data (i32.const 16400) "pages/skip.md")'
+        if enumerate_pages
+        else ""
+    )
+    enumerate_code = (
+        """
+    (if (i32.ne
+      (call $path
+        (call $pages (i32.const 16384) (i32.const 5) (i32.const 16400) (i32.const 13))
+        (i32.const 0) (i32.const 20480) (i32.const 256))
+      (i32.const 10))
+      (then (return (i32.const 4))))
+"""
+        if enumerate_pages
+        else ""
+    )
     wat.write_text(f"""
 (module
+  {enumerate_imports}
   (import "draft_experimental_1" "metadata_read"
     (func $read (param i32 i32 i32 i32 i32) (result i32)))
   (import "draft_experimental_1" "metadata_update"
     (func $update (param i32 i32) (result i32)))
   (memory (export "memory") 1)
   {data}
+  {enumerate_data}
   (data (i32.const 8192) "{literal}")
   (func (export "run") (result i32)
+    {enumerate_code}
     {reads}
     {submit}
     {submit if repeat else ""}
@@ -94,6 +123,7 @@ def install_metadata_writer(
     exit_code: int = 0,
     subscriptions: tuple[str, ...] = (),
     repeat: bool = False,
+    enumerate_pages: bool = False,
 ) -> tuple[Path, str]:
     root = tmp_path / "wiki"
     result(tmp_path, "init", str(root), "--experimental-yaml")
@@ -108,6 +138,7 @@ def install_metadata_writer(
         exit_code=exit_code,
         subscriptions=subscriptions,
         repeat=repeat,
+        enumerate_pages=enumerate_pages,
     )
     plugin = manage(
         tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")

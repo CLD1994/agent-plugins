@@ -72,19 +72,6 @@ def wiki_identity(wiki: Path) -> str:
     return hashlib.sha256(scope.encode()).hexdigest()
 
 
-def require_package_protocol(wiki: Path, runtime: RuntimeDeclaration) -> None:
-    if read_marker(wiki).page_protocol is WikiPageProtocol.YAML and (
-        set(runtime.capabilities)
-        not in (
-            {Capability.READ, Capability.HANDOFF},
-            {Capability.READ},
-            {Capability.READ, Capability.WRITE_METADATA},
-            {Capability.READ, Capability.PUBLISH},
-        )
-    ):
-        raise DraftError("plugin.page_protocol_unsupported", wiki)
-
-
 def state_directory() -> Path:
     base = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
     if not base.is_absolute():
@@ -203,7 +190,6 @@ def select_plugin(
         raise DraftError("plugin.not_installed")
     if len(matches) != 1:
         raise DraftError("plugin.ambiguous", details=tuple(plugin.plugin_id for plugin in matches))
-    require_package_protocol(wiki, matches[0].runtime)
     return matches[0]
 
 
@@ -234,7 +220,7 @@ def install(wiki: Path, directory: Path, key_path: Path) -> str:
     raw, module, signature, key = read_package(directory, key_path)
     digest = verify_package(raw, module, signature, key)
     manifest = parse_manifest(raw)
-    require_package_protocol(wiki, read_runtime(raw, manifest))
+    read_runtime(raw, manifest)
     plugin_id = f"ed25519:{hashlib.sha256(key).hexdigest()}/{manifest.name}"
     with database(write=True) as db:
         assert db is not None

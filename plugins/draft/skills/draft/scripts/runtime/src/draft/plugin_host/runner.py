@@ -9,7 +9,6 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
-from typing import cast
 
 import wasmtime
 
@@ -127,6 +126,17 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
             ) -> int:
                 return write(caller, ptr, capacity, host.read_page(handle, index))
 
+            def page_path(
+                caller: wasmtime.Caller, handle: int, index: int, ptr: int, capacity: int
+            ) -> int:
+                path = host.page_path(handle, index)
+                return write(caller, ptr, capacity, path.as_posix().encode("utf-8"))
+
+            def page_links(
+                caller: wasmtime.Caller, ptr: int, size: int, dest: int, capacity: int
+            ) -> int:
+                return write(caller, dest, capacity, host.read_page_links(text(caller, ptr, size)))
+
             def publish(
                 caller: wasmtime.Caller, ptr: int, size: int, body: int, length: int
             ) -> int:
@@ -215,19 +225,16 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
 
             bind("capability_result", 2, capability_result)
             bind("emit_notice", 4, publish_notice)
+            bind("setting", 4, setting)
+            bind("pages", 4, pages)
+            bind("page_count", 1, page_count)
+            bind("page_path", 4, page_path)
+            bind("page_read", 4, page_read)
+            bind("page_links", 4, page_links)
+            bind("publish", 4, publish)
             if host.metadata_mode:
                 bind("metadata_read", 5, metadata_read)
                 bind("metadata_update", 2, metadata_update)
-                bind("publish", 4, publish)
-            else:
-                for name, arity, action in (
-                    ("setting", 4, setting),
-                    ("pages", 4, pages),
-                    ("page_count", 1, page_count),
-                    ("page_read", 4, page_read),
-                    ("publish", 4, publish),
-                ):
-                    bind(name, arity, cast(Callable[..., int], action))
             host.check_budget()
             timer = threading.Timer(
                 max(0, host.deadline - time.monotonic()), engine.increment_epoch

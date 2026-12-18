@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import time
@@ -52,7 +53,7 @@ from draft.plugin_host.ownership import (
     require_publication_page,
     yaml_publication_heading,
 )
-from draft.plugin_host.paths import checked_path, permits_read
+from draft.plugin_host.paths import checked_path, permits_read, validate_relative
 from draft.wiki_move_fs import open_wiki_directory
 
 
@@ -84,6 +85,7 @@ class HostSession:
                 ResolutionStatus,
                 CapabilityProvider | None,
                 tuple[MetadataRead, ...],
+                tuple[Observation, ...],
             ]
         ] = []
         self.observations: dict[Path, Observation] = {}
@@ -195,14 +197,22 @@ class HostSession:
             raise DraftError("plugin.permission_denied")
         return self.queries[handle]
 
-    def read_page(self, handle: int, index: int) -> bytes:
+    def page_path(self, handle: int, index: int) -> Path:
         entries = self.query(handle)
         if index < 0 or index >= len(entries):
             raise DraftError("plugin.handle_invalid")
-        relative = checked_path(self.wiki, entries[index].as_posix())
+        return entries[index]
+
+    def read_page(self, handle: int, index: int) -> bytes:
+        return self.read_page_at(self.page_path(handle, index).as_posix())
+
+    def read_page_at(self, target: str) -> bytes:
+        relative = checked_path(self.wiki, target)
         current = self.authorize(Capability.READ)
         if not permits_read(current.reads, relative):
             raise DraftError("plugin.permission_denied")
+        if self.metadata_mode:
+            return self.read_metadata(target, whole_page=True)
         with open_wiki_directory((self.wiki / relative).parent) as directory:
             descriptor = os.open(
                 relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
@@ -219,6 +229,49 @@ class HostSession:
             raise DraftError("plugin.page_invalid_utf8") from error
         self.remember(file_observation(relative, body))
         return body
+
+    def read_page_links(self, target: str) -> bytes:
+        """返回授权所覆盖的本库 Markdown 目标，不把页头引用当成正文链接。"""
+        from draft.graph import resolve_local_destination
+        from draft.link_index import extract_index_links
+
+        current = self.authorize(Capability.READ)
+        relative = checked_path(self.wiki, target)
+        text = self.read_page_at(target).decode("utf-8")
+        links: list[dict[str, str | None]] = []
+        for link in extract_index_links(relative, text, self.metadata_marker.state):
+            self.check_budget()
+            try:
+                path, anchor = resolve_local_destination(relative, link.destination, self.wiki)
+                path = validate_relative(path.as_posix())
+            except DraftError:
+                # 外部 URL 和不能规范为库内路径的目标不属于此接口。
+                continue
+            if path.suffix == ".md" and permits_read(current.reads, path):
+                links.append({"path": path.as_posix(), "anchor": anchor, "label": link.label})
+            if len(links) > MAX_PAGES:
+                raise DraftError("plugin.resource_limit")
+        return json.dumps(links, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def source_observations(
+        self, *, include_metadata_reads: bool = False
+    ) -> dict[Path, Observation]:
+        from draft.plugin_host.metadata import observe_query_dependency
+
+        observations = dict(self.observations)
+        verified = self.verify_capability_sources()
+        if include_metadata_reads and self.metadata_reads:
+            authority = self.metadata_authority(Capability.READ)
+            for witness in self.metadata_reads.values():
+                evidence = observe_query_dependency(self.wiki, witness, authority)
+                if evidence.path in verified and verified[evidence.path] != evidence:
+                    raise DraftError("plugin.sources_changed", evidence.path)
+                verified[evidence.path] = evidence
+        for path, evidence in verified.items():
+            if path in observations and observations[path] != evidence:
+                raise DraftError("plugin.sources_changed", path)
+            observations[path] = evidence
+        return observations
 
     def metadata_authority(self, capability: Capability) -> MetadataAuthority:
         current = self.authorize(capability)
@@ -292,7 +345,7 @@ class HostSession:
                 operation_id=operation_id,
                 invocation_id=self.request.invocation_id,
                 before_write=record_core_write,
-                source_observations=lambda: tuple(self.verify_capability_sources().values()),
+                source_observations=lambda: tuple(self.source_observations().values()),
             )
             if result.phase is not OperationPhase.COMPLETED:
                 raise DraftError("plugin.metadata_unconfirmed")
@@ -432,11 +485,7 @@ class HostSession:
                 from draft.page_create import plan_create_page, resolve_new_leaf_operand
 
                 marker = read_marker_snapshot(self.wiki)
-                observations = dict(self.observations)
-                for source, witnessed in self.verify_capability_sources().items():
-                    if source in observations and observations[source] != witnessed:
-                        raise DraftError("plugin.sources_changed", source)
-                    observations[source] = witnessed
+                observations = self.source_observations(include_metadata_reads=True)
                 if path in observations:
                     raise DraftError("plugin.target_is_source")
                 observations[path] = before
