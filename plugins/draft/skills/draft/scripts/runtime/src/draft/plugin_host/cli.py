@@ -45,6 +45,7 @@ def add_commands(
         "capabilities",
         "select-capability",
         "handoff-receipt",
+        "recover-handoff",
     ):
         parser = subparsers.add_parser(name, parents=[shared], help=f"实验插件入口：{name}")
         parser.add_argument("--root", help="隔离的已登记 Wiki")
@@ -58,9 +59,16 @@ def add_commands(
                 parser.add_argument("operation_id")
         elif name == "metadata-limit":
             parser.add_argument("--pages", type=int, help="维护者设置的单批最大页数")
-        elif name == "handoff-receipt":
-            parser.add_argument("trash_id", help="触发旧维护前已知的回收条目 ID")
-            parser.add_argument("--expect", help="操作前保存的 lookup JSON，用于核对条目与 Wiki")
+        elif name in ("handoff-receipt", "recover-handoff"):
+            parser.add_argument("trash_id", help="回收条目 ID")
+            if name == "handoff-receipt":
+                choice = parser.add_mutually_exclusive_group()
+                choice.add_argument(
+                    "--expect", help="操作前保存的 lookup JSON，用于核对条目与 Wiki"
+                )
+                choice.add_argument("--attempt")
+            else:
+                parser.add_argument("--attempt")
         elif name != "commands":
             parser.add_argument("plugin_id")
         if name == "grant":
@@ -73,6 +81,7 @@ def add_commands(
                 help="授权修改指定页面内的插件自有字段",
             )
             parser.add_argument("--settings", help="授权读取该插件的 Wiki 内相对 JSON 设置文件")
+            parser.add_argument("--handoff", action="append", default=[])
             parser.add_argument(
                 "--use", action="append", default=[], help="授权使用能力 NAME@MAJOR"
             )
@@ -145,12 +154,28 @@ def run(
         from draft.plugin_host.publication_receipts import recover_publication
 
         return asdict(recover_publication(root, args.invocation_id, args.operation_id)), 0
-    if action == "handoff-receipt":
+    if action in ("handoff-receipt", "recover-handoff"):
+        from draft.plugin_host.handoff import inspect_handoff, recover_handoff
+
+        if action == "recover-handoff":
+            return {
+                "result_type": "plugin_handoff_receipt",
+                **asdict(recover_handoff(root, args.trash_id, args.attempt)),
+            }, 0
+        if args.expect is None:
+            try:
+                receipt = inspect_handoff(root, args.trash_id, args.attempt)
+                return {"result_type": "plugin_handoff_receipt", **asdict(receipt)}, 0
+            except DraftError as error:
+                if args.attempt is not None or error.code != "plugin.handoff_receipt_missing":
+                    raise
         from draft.plugin_host.handoff_receipts import inspect_builtin_handoff, parse_handoff_lookup
 
         expected = None if args.expect is None else parse_handoff_lookup(args.expect)
-        receipt = inspect_builtin_handoff(root, args.trash_id, expected)
-        return {"result_type": "plugin_handoff_receipt", **asdict(receipt)}, 0
+        return {
+            "result_type": "plugin_handoff_receipt",
+            **asdict(inspect_builtin_handoff(root, args.trash_id, expected)),
+        }, 0
     if action in ("capabilities", "select-capability"):
         from draft.plugin_host.capabilities import discover_capability, select_capability
 
@@ -188,11 +213,21 @@ def run(
         tuple(getattr(args, "read", ())),
         tuple(getattr(args, "publish", ())),
         metadata_writes=tuple(getattr(args, "write_metadata", ())),
+        handoffs=tuple(getattr(args, "handoff", ())),
         settings_file=getattr(args, "settings", None),
         uses=tuple(parse_interface_argument(item) for item in getattr(args, "use", ())),
         provides=tuple(parse_interface_argument(item) for item in getattr(args, "provide", ())),
     )
-    return {"result_type": "plugin_registration", "action": action, "plugin_id": args.plugin_id}, 0
+    registration: dict[str, object] = {
+        "result_type": "plugin_registration",
+        "action": action,
+        "plugin_id": args.plugin_id,
+    }
+    if action == "uninstall":
+        from draft.plugin_host.compile_cache import cleanup
+
+        registration["cache_cleanup"] = cleanup(root, args.plugin_id)
+    return registration, 0
 
 
 def needs_durable_maintenance(root: Path) -> bool:

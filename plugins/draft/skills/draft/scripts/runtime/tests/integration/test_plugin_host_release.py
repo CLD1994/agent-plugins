@@ -1,4 +1,4 @@
-"""阶段兼容验收：同一候选制品跨 Wiki 类型运行，不代表完整发布门禁。"""
+"""用指定候选安装包验证六类通知、普通 Markdown 与旧关系相容行为。"""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from tests.integration.distribution_support import (
     InstalledRuntime,
     build_runtime,
     inspect_installation,
+    supplied_runtime,
 )
 from tests.integration.plugin_support import KINDS, build_recorder, delivered
 from tests.support.paths import RUNTIME_ROOT
@@ -33,6 +34,12 @@ OLD_REVISION = "50b91274c705a818c13514d703a1db5b966547f6"
 @pytest.fixture(scope="module")
 def old_runtime(tmp_path_factory: pytest.TempPathFactory) -> InstalledRuntime:
     directory = tmp_path_factory.mktemp("old-install")
+    supplied = supplied_runtime("DRAFT_BASELINE", directory)
+    if supplied is not None:
+        information = inspect_installation(supplied)
+        assert "wasmtime" not in information["versions"]
+        print("OLD_INSTALL " + json.dumps({"revision": OLD_REVISION, **information}))
+        return supplied
     repo = Path(
         subprocess.check_output(
             ["git", "rev-parse", "--show-toplevel"], cwd=RUNTIME_ROOT, text=True

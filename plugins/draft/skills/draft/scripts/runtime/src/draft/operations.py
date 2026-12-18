@@ -30,6 +30,7 @@ from draft.diagnostic_codes import (
 )
 from draft.errors import DraftError
 from draft.graph import INTERNAL_DIR, MARKER_PATH, WikiPageProtocol
+from draft.handoff_claim import HANDOFF_CLAIM, read_handoff_claim
 from draft.models import (
     LinkIndexResult,
     MutationKind,
@@ -1897,9 +1898,7 @@ class RestoreTrashAction(StrEnum):
     CLEANUP_POST_UNCLAIM = "cleanup_post_unclaim"
 
 
-_RESTORE_TRASH_ACTION_BY_RELATION: Mapping[
-    RestoreTrashRelation, RestoreTrashAction
-] = {
+_RESTORE_TRASH_ACTION_BY_RELATION: Mapping[RestoreTrashRelation, RestoreTrashAction] = {
     RestoreTrashRelation.PRECLAIM: RestoreTrashAction.RECOVER_PRECLAIM,
     RestoreTrashRelation.MATCHED: RestoreTrashAction.RECOVER_MATCHED,
     RestoreTrashRelation.POST_UNCLAIM_CLEANUP: RestoreTrashAction.CLEANUP_POST_UNCLAIM,
@@ -1995,10 +1994,7 @@ def _matched_restore_phase_pair(restore: Journal, trash: Journal) -> bool:
             OperationPhase.ROLLED_BACK,
             OperationPhase.COMPLETED,
         }
-    return (
-        trash.phase is OperationPhase.ROLLED_BACK
-        and restore.phase is OperationPhase.COMPLETED
-    )
+    return trash.phase is OperationPhase.ROLLED_BACK and restore.phase is OperationPhase.COMPLETED
 
 
 def classify_restore_trash_relations(
@@ -2175,18 +2171,14 @@ def validate_restore_trash_relations(
                 or trash.kind is not OperationKind.TRASH
                 or not _matched_restore_phase_pair(restore, trash)
             ):
-                raise DraftError(
-                    CheckCode.OPERATION_INCONSISTENT_STATE.value, current.directory
-                )
+                raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, current.directory)
             continue
         if relation is RestoreTrashRelation.REVERSE_ONLY:
             trash = journals[current_id]
             if trash.kind is OperationKind.TRASH:
                 restore_id = _trash_reverse_id(trash)
                 restore = (
-                    journals.get(cast(str, restore_id))
-                    if _is_restore_id(restore_id)
-                    else None
+                    journals.get(cast(str, restore_id)) if _is_restore_id(restore_id) else None
                 )
                 # A T claim to an existing R whose forward claim is absent is a plan error,
                 # not a generic graph mismatch.  The distinction matters for both direct T
@@ -2318,9 +2310,10 @@ class RecoveryPreflight:
             )
         for participant_id in self.participant_ids:
             current, pending = read_locked_recovery_snapshot(self.root, participant_id)
-            if current != expected_current[participant_id] or pending != expected_pending[
-                participant_id
-            ]:
+            if (
+                current != expected_current[participant_id]
+                or pending != expected_pending[participant_id]
+            ):
                 raise DraftError(
                     CheckCode.OPERATION_INCONSISTENT_STATE.value,
                     operation_journal_path(self.root, participant_id),
@@ -2729,6 +2722,11 @@ _JOURNAL_METADATA_DELTA: dict[
         frozenset({RESTORE_OPERATION_ID_KEY}),
     ),
     # handoff 失败记录：重试节流替换失败字段，purge 提交时新增失败字段。
+    (OperationPhase.TRASH_RETAINED, OperationPhase.TRASH_HANDOFF_PENDING): (
+        frozenset({HANDOFF_CLAIM}),
+        frozenset(),
+        frozenset(),
+    ),
     (OperationPhase.TRASH_HANDOFF_PENDING, OperationPhase.TRASH_HANDOFF_PENDING): (
         _HANDOFF_KEYS,
         _HANDOFF_KEYS,
@@ -2920,6 +2918,25 @@ def validate_journal_kind_phase(journal: Journal, *, path: Path) -> None:
     if journal.phase not in _PHASES_BY_KIND.get(journal.kind, frozenset()):
         _raise_journal_invalid(path)
     _validate_link_index_fields(journal, path=path)
+    try:
+        claim = read_handoff_claim(journal.metadata)
+    except (ValueError, RecursionError):
+        _raise_journal_invalid(path)
+    if claim is not None and (
+        journal.kind is not OperationKind.TRASH
+        or journal.phase
+        not in (
+            OperationPhase.TRASH_HANDOFF_PENDING,
+            OperationPhase.TRASH_HANDOFF_SUCCEEDED,
+            OperationPhase.COMPLETED,
+        )
+        or any(key in journal.metadata for key in _HANDOFF_KEYS - {NEXT_HANDOFF_ATTEMPT_KEY})
+        or (
+            journal.phase is OperationPhase.COMPLETED
+            and journal.metadata.get(DISPOSITION_KEY) != "system_trash"
+        )
+    ):
+        _raise_journal_invalid(path)
 
 
 def _validate_journal_transition(old: Journal | None, new: Journal, *, path: Path) -> None:
@@ -4213,9 +4230,7 @@ def settle_link_index_for_operation(
     else:
         write_journal(updating)
     if prepared.requires_rebuild:
-        return _finish_operation_rebuild_required(
-            root, updating, next_revision, recovery=recovery
-        )
+        return _finish_operation_rebuild_required(root, updating, next_revision, recovery=recovery)
     try:
         return _finish_operation_published(
             root, updating, prepared, next_revision, recovery=recovery
@@ -4258,9 +4273,7 @@ def _finish_operation_published(
     if publish_preflight is None:
         maintenance.publish_staged_link_index(root, updating, digest)
     else:
-        maintenance.publish_staged_link_index(
-            root, updating, digest, preflight=publish_preflight
-        )
+        maintenance.publish_staged_link_index(root, updating, digest, preflight=publish_preflight)
     published = with_link_index_state(
         with_phase(updating, OperationPhase.LINK_INDEX_PUBLISHED),
         revision=next_revision,
@@ -4417,14 +4430,12 @@ def _validate_and_complete(
         retain_terminal_lock=retain_terminal_lock,
         changed_paths=changed_paths,
         settle_empty_directories=False,
-            warnings=warnings,
-            recovery_preflight=(
-                build_recovery_preflight(
-                    root, current.operation_id, effect="journal_write"
-                ).consume()
-                if recovery
-                else None
-            ),
+        warnings=warnings,
+        recovery_preflight=(
+            build_recovery_preflight(root, current.operation_id, effect="journal_write").consume()
+            if recovery
+            else None
+        ),
     )
 
 
@@ -4945,9 +4956,7 @@ def _validate_authorized_recovery_tree_fd(
     所有分类、打开和读取都沿 no-follow 目录句柄进行；本函数只读，不消费任何
     pending/quarantine，供会在后续阶段清理或发布的材料共用前置门禁。
     """
-    root_kind = _classify_recovery_name(
-        operation_fd, top_name, code_path=code_path
-    )
+    root_kind = _classify_recovery_name(operation_fd, top_name, code_path=code_path)
     if root_kind is EntryKind.MISSING:
         return
     if root_kind is EntryKind.SYMLINK:
@@ -4975,25 +4984,17 @@ def _validate_authorized_recovery_tree_fd(
         try:
             names = tuple(entry.name for entry in os.scandir(directory_fd))
         except OSError as exc:
-            raise DraftError(
-                CheckCode.OPERATION_INCONSISTENT_STATE.value, code_path
-            ) from exc
+            raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, code_path) from exc
         for name in names:
             relative = relative_directory / name
             member_path = code_path / relative
-            kind = _classify_recovery_name(
-                directory_fd, name, code_path=member_path
-            )
+            kind = _classify_recovery_name(directory_fd, name, code_path=member_path)
             if kind is EntryKind.SYMLINK:
                 raise DraftError(CheckCode.PATH_SYMLINK_ESCAPE.value, member_path)
             if relative in allowed_dirs:
                 if kind is not EntryKind.DIRECTORY:
-                    raise DraftError(
-                        CheckCode.OPERATION_INCONSISTENT_STATE.value, member_path
-                    )
-                child_fd = _open_recovery_directory(
-                    directory_fd, name, code_path=member_path
-                )
+                    raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, member_path)
+                child_fd = _open_recovery_directory(directory_fd, name, code_path=member_path)
                 assert child_fd is not None
                 try:
                     visit(child_fd, relative)
@@ -5002,13 +5003,9 @@ def _validate_authorized_recovery_tree_fd(
                 continue
             expected_digest = digest_by_path.get(relative)
             if expected_digest is None:
-                raise DraftError(
-                    CheckCode.OPERATION_INCONSISTENT_STATE.value, member_path
-                )
+                raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, member_path)
             if kind is not EntryKind.FILE:
-                raise DraftError(
-                    CheckCode.OPERATION_INCONSISTENT_STATE.value, member_path
-                )
+                raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, member_path)
             content = _read_name_bytes(
                 directory_fd,
                 name,
@@ -5058,9 +5055,9 @@ def _validate_recovery_material_fd(journal: Journal, operation_fd: int) -> None:
 
         allowed_top_level.update(
             {
-                trash_package._CLEANUP_EVIDENCE_NAME,  # pyright: ignore[reportPrivateUsage]
-                _pending_name(trash_package._CLEANUP_EVIDENCE_NAME),  # pyright: ignore[reportPrivateUsage]
-                _quarantine_name(trash_package._CLEANUP_EVIDENCE_NAME),  # pyright: ignore[reportPrivateUsage]
+                trash_package.CLEANUP_EVIDENCE_NAME,
+                _pending_name(trash_package.CLEANUP_EVIDENCE_NAME),
+                _quarantine_name(trash_package.CLEANUP_EVIDENCE_NAME),
                 "attempt",
             }
         )
@@ -5161,7 +5158,7 @@ def _validate_recovery_material_fd(journal: Journal, operation_fd: int) -> None:
         ):
             raise DraftError(
                 CheckCode.TRASH_PACKAGE_CORRUPT.value,
-                operation_path / trash_package._CLEANUP_EVIDENCE_NAME,
+                operation_path / trash_package.CLEANUP_EVIDENCE_NAME,
             )
 
 
@@ -5371,10 +5368,9 @@ def _validate_retained_package_preflight(
             ),
             None,
         )
-    if (
-        trash is None
-        or trash.phase
-        not in (OperationPhase.TRASH_RETAINED, OperationPhase.TRASH_HANDOFF_PENDING)
+    if trash is None or trash.phase not in (
+        OperationPhase.TRASH_RETAINED,
+        OperationPhase.TRASH_HANDOFF_PENDING,
     ):
         raise DraftError(
             CheckCode.TRASH_PACKAGE_CORRUPT.value,
@@ -5429,9 +5425,7 @@ def _recover_terminal(
             # 携带索引结果的 completed 终态：计划内目录已在发布前收敛（spec §6），
             # 残留即已发布索引事实，不得再删；无索引字段的终态保持旧清理行为。
             for relative in journal.remove_empty_directories:
-                build_recovery_preflight(
-                    root, operation_id, effect="material_cleanup"
-                ).consume()
+                build_recovery_preflight(root, operation_id, effect="material_cleanup").consume()
                 with suppress(OSError):
                     (root / relative).rmdir()
         if journal.kind is OperationKind.LINK_INDEX_UPDATE:
@@ -5442,9 +5436,7 @@ def _recover_terminal(
                 root, operation_id, effect="material_cleanup"
             ).consume()
             maintenance.cleanup_link_index_staging(journal, preflight=staging_preflight)
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
     return OperationResult(
         operation_id=operation_id,
@@ -5939,9 +5931,7 @@ def _recover_adopt(root: Path, journal: Journal, operation_id: str) -> Operation
             root, operation_id, effect="material_cleanup"
         ).consume()
         _clean_recovery_copies(journal, preflight=cleanup_preflight)
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
         return OperationResult(
             operation_id=operation_id,
@@ -5963,9 +5953,7 @@ def _recover_adopt(root: Path, journal: Journal, operation_id: str) -> Operation
             root, operation_id, effect="material_cleanup"
         ).consume()
         _clean_recovery_copies(current, preflight=cleanup_preflight)
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
         return OperationResult(
             operation_id=operation_id,
@@ -5986,9 +5974,7 @@ def _recover_adopt(root: Path, journal: Journal, operation_id: str) -> Operation
             root, operation_id, effect="material_cleanup"
         ).consume()
         _clean_recovery_copies(current, preflight=cleanup_preflight)
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
         # 外部修改必须可观察："已安全放弃 adopt" 不等于恢复成功（规格 §12.2）。
         # 已证明 marker 未提交且回滚安全，释放锁后仍报告外部变化。
@@ -6658,9 +6644,7 @@ def _recover_mutation_artifacts(
                 # The action list was derived from the preceding snapshot.  Before each
                 # durable artifact action, prove that the journal and the complete relation
                 # still match that snapshot; the next capability then reads the whole closure.
-                latest, latest_pending = read_locked_recovery_journals(
-                    root, journal.operation_id
-                )
+                latest, latest_pending = read_locked_recovery_journals(root, journal.operation_id)
                 _validate_locked_recovery_material(
                     root, journal.operation_id, latest, latest_pending
                 )
@@ -6823,9 +6807,7 @@ def _recover_locked(
         write_journal(abandoned, preflight=journal_preflight)
         if not retain_terminal_lock:
             refreshed, refreshed_pending = read_locked_recovery_journals(root, operation_id)
-            _validate_locked_recovery_material(
-                root, operation_id, refreshed, refreshed_pending
-            )
+            _validate_locked_recovery_material(root, operation_id, refreshed, refreshed_pending)
             cleanup_preflight = build_recovery_preflight(
                 root, operation_id, effect="material_cleanup"
             ).consume()
@@ -6842,9 +6824,7 @@ def _recover_locked(
         )
     if journal.phase in _LINK_INDEX_PHASES:
         # 三个链接索引 phase 前向收敛（spec §12）：不进入通用 mutation 恢复。
-        return recover_link_index_phase(
-            root, journal, retain_terminal_lock=retain_terminal_lock
-        )
+        return recover_link_index_phase(root, journal, retain_terminal_lock=retain_terminal_lock)
     if journal.phase not in _MID_WRITE_PHASES:
         raise DraftError(
             "operation.unsupported_phase",
@@ -7011,9 +6991,7 @@ def _verify_residue_member_nodes(
         try:
             member = os.stat(name, dir_fd=entry.fd, follow_symlinks=False)
         except OSError as exc:
-            raise DraftError(
-                CheckCode.OPERATION_INCONSISTENT_STATE.value, entry.display
-            ) from exc
+            raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, entry.display) from exc
         if stat.S_ISLNK(member.st_mode):
             raise DraftError(CheckCode.PATH_SYMLINK_ESCAPE.value, entry.display / name)
 
@@ -7234,9 +7212,8 @@ def _effective_recovery_journals(
         ):
             raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, snapshot.directory)
     for _, snapshot in snapshots:
-        if (
-            snapshot.kind is OperationKind.RESTORE
-            and not _is_restore_id(_restore_forward_id(snapshot))
+        if snapshot.kind is OperationKind.RESTORE and not _is_restore_id(
+            _restore_forward_id(snapshot)
         ):
             raise DraftError(OPERATION_PLAN_INVALID, snapshot.directory)
 
@@ -7323,9 +7300,10 @@ def read_unnoticed_journals(root: Path, noticed: frozenset[str]) -> tuple[Journa
             if entry.name in noticed:
                 continue
             journal = _read_optional_journal_fd(entry)
-            if journal is not None and _read_optional_journal_fd(
-                entry, name="journal.json.pending"
-            ) is None:
+            if (
+                journal is not None
+                and _read_optional_journal_fd(entry, name="journal.json.pending") is None
+            ):
                 journals.append(journal)
     return tuple(journals) if read_lock(root) is None else ()
 
@@ -7422,9 +7400,7 @@ def _classify_unlocked_recovery_candidates(
                 # both operation directories contain only their journals; only residual
                 # package/copies/evidence require the restore owner to reacquire the lock.
                 target_id = _restore_forward_id(journal)
-                target = (
-                    effective.get(cast(str, target_id)) if _is_restore_id(target_id) else None
-                )
+                target = effective.get(cast(str, target_id)) if _is_restore_id(target_id) else None
                 target_discovery = next(
                     (
                         candidate
@@ -7467,7 +7443,9 @@ def _classify_unlocked_recovery_candidates(
         elif journal.phase is OperationPhase.TRASH_RETAINED:
             action = _UnlockedRecoveryAction.RETAIN
         elif journal.phase is OperationPhase.TRASH_HANDOFF_PENDING:
-            if not has_handoff_failure(journal.metadata):
+            if read_handoff_claim(journal.metadata) is None and not has_handoff_failure(
+                journal.metadata
+            ):
                 raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, journal.directory)
             action = _UnlockedRecoveryAction.RETAIN
         else:

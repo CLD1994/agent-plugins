@@ -13,6 +13,7 @@ from pathlib import Path
 
 from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
+from draft.handoff_claim import HANDOFF_CLAIM, HandoffClaim, read_handoff_claim
 from draft.models import (
     LifecycleWarning,
     OperationKind,
@@ -508,9 +509,7 @@ def _attempt_handoff_locked(
                 root, operation_id, effect="journal_write"
             ).consume()
             write_journal(
-                with_disposition(
-                    current, EXPIRED_PURGE_DISPOSITION, OperationPhase.COMPLETED
-                ),
+                with_disposition(current, EXPIRED_PURGE_DISPOSITION, OperationPhase.COMPLETED),
                 preflight=terminal_preflight,
             )
             release_preflight = build_recovery_preflight(
@@ -544,9 +543,7 @@ def _attempt_handoff_locked(
             attempt,
             preflight=attempt_cleanup_preflight,
         )
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
         return TrashResult(
             operation_id=operation_id,
@@ -565,9 +562,7 @@ def _attempt_handoff_locked(
     if current != journal:
         raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, current.directory)
     succeeded = with_phase(current, OperationPhase.TRASH_HANDOFF_SUCCEEDED)
-    write_preflight = build_recovery_preflight(
-        root, operation_id, effect="journal_write"
-    ).consume()
+    write_preflight = build_recovery_preflight(root, operation_id, effect="journal_write").consume()
     write_journal(succeeded, preflight=write_preflight)
     current = read_journal(operation_journal_path(root, operation_id))
     # M1：清理授权从锁内重读的已提交 journal 派生（handoff_succeeded 已耐久写入）。
@@ -576,9 +571,7 @@ def _attempt_handoff_locked(
     ).consume()
     clean_authoritative_package(
         root,
-        cleanup_authorization(
-            root, current.operation_id, lock_operation_id=current.operation_id
-        ),
+        cleanup_authorization(root, current.operation_id, lock_operation_id=current.operation_id),
         preflight=cleanup_preflight,
     )
     current = read_journal(operation_journal_path(root, operation_id))
@@ -599,9 +592,7 @@ def _attempt_handoff_locked(
         with_disposition(current, SYSTEM_TRASH_DISPOSITION, OperationPhase.COMPLETED),
         preflight=terminal_preflight,
     )
-    release_preflight = build_recovery_preflight(
-        root, operation_id, effect="release"
-    ).consume()
+    release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
     release_lock(root, operation_id, preflight=release_preflight)
     return TrashResult(
         operation_id=operation_id,
@@ -618,6 +609,10 @@ def _advance_one(
     handoff: Handoff,
 ) -> TrashResult | None:
     """无锁扫描入口：未到期直接返回；到期则取得锁后委托持锁推进。"""
+    if read_handoff_claim(journal.metadata) is not None:
+        # A delegated attempt may already have reached the system. Legacy maintenance
+        # cannot acquire a second right to dispatch it, even after the worker exits.
+        return None
     scan_deadlines = TrashDeadlines.parse(journal.metadata)
     if journal.phase is OperationPhase.TRASH_HANDOFF_PENDING and not has_handoff_failure(
         journal.metadata
@@ -673,9 +668,13 @@ def _advance_one_locked(
     )
     current = reread_matching_trash_journal(root, operation_id)
     refreshed_current, refreshed_pending = read_locked_recovery_snapshot(root, operation_id)
-    _validate_locked_recovery_material(
-        root, operation_id, refreshed_current, refreshed_pending
-    )
+    _validate_locked_recovery_material(root, operation_id, refreshed_current, refreshed_pending)
+    if read_handoff_claim(current.metadata) is not None:
+        release_preflight = build_recovery_preflight(
+            root, current.operation_id, effect="release"
+        ).consume()
+        release_lock(root, current.operation_id, preflight=release_preflight)
+        return None
     if current.phase is OperationPhase.TRASH_HANDOFF_PENDING and not has_handoff_failure(
         current.metadata
     ):
@@ -702,21 +701,15 @@ def _advance_one_locked(
         current = with_phase(current, OperationPhase.TRASH_HANDOFF_PENDING)
         write_journal(current, preflight=phase_preflight)
         refreshed_current, refreshed_pending = read_locked_recovery_snapshot(root, operation_id)
-        _validate_locked_recovery_material(
-            root, operation_id, refreshed_current, refreshed_pending
-        )
+        _validate_locked_recovery_material(root, operation_id, refreshed_current, refreshed_pending)
         current = reread_matching_trash_journal(root, operation_id)
     elif current.phase is not OperationPhase.TRASH_HANDOFF_PENDING:
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, current.operation_id, preflight=release_preflight)
         return None
 
     if now < deadlines.next_handoff_attempt_at and now < deadlines.purge_eligible_at:
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, current.operation_id, preflight=release_preflight)
         return None
     verified_package = load_verified_package(root, current)
@@ -727,6 +720,98 @@ def _advance_one_locked(
         now=now,
         handoff=handoff,
     )
+
+
+def prepare_delegated_handoff(
+    root: Path, operation_id: str, claim: HandoffClaim, *, now: datetime | None = None
+) -> Path:
+    """核验现有回收包、保存唯一认领并准备一次性副本；不调用适配器。"""
+    from dataclasses import replace
+
+    if read_lock(root) is not None:
+        raise DraftError("trash.handoff_claim_busy")
+    path = operation_journal_path(root, operation_id)
+    before = read_journal(path)
+    if before.kind is not OperationKind.TRASH or before.phase is not OperationPhase.TRASH_RETAINED:
+        raise DraftError("trash.handoff_already_claimed")
+    acquire_lock(root, operation_id)
+    claimed = False
+    try:
+        journal = read_journal(path)
+        if (
+            journal.phase is not OperationPhase.TRASH_RETAINED
+            or read_handoff_claim(journal.metadata) is not None
+        ):
+            raise DraftError("trash.handoff_already_claimed")
+        deadline = TrashDeadlines.parse(journal.metadata).restore_expires_at
+        if normalize_utc(now) < deadline:
+            raise DraftError("trash.handoff_not_due")
+        require_no_restore_claim_for_expiry(root, journal)
+        package = load_verified_package(root, journal)
+        if (
+            sha256_bytes(package.manifest_bytes) != claim.package_sha256
+            or sha256_bytes(package.page_bytes) != claim.payload_sha256
+        ):
+            raise DraftError("trash.handoff_claim_changed")
+        preflight = build_recovery_preflight(
+            root, operation_id, effect="journal_write", validate_retained_package=True
+        ).consume()
+        pending = replace(
+            with_phase(journal, OperationPhase.TRASH_HANDOFF_PENDING),
+            metadata={**journal.metadata, HANDOFF_CLAIM: claim.encode()},
+        )
+        # 从这个写入动作起，不冒称没有留下认领；失败现场交给原有恢复入口收束。
+        claimed = True
+        write_journal(pending, preflight=preflight)
+        durable = reread_matching_trash_journal(root, operation_id)
+        package = load_verified_package(root, durable)
+        material = build_recovery_preflight(
+            root, operation_id, effect="material_cleanup", validate_retained_package=True
+        ).consume()
+        attempt = make_attempt_copy(package, preflight=material)
+        release = build_recovery_preflight(root, operation_id, effect="release").consume()
+        release_lock(root, operation_id, preflight=release)
+        return attempt
+    except DraftError:
+        if not claimed:
+            release = build_recovery_preflight(root, operation_id, effect="release").consume()
+            release_lock(root, operation_id, preflight=release)
+        raise
+
+
+def finalize_delegated_handoff(root: Path, operation_id: str, claim: HandoffClaim) -> None:
+    """只收尾已有同一尝试成功证据的交接；调用方须先验证适配器接收回执。"""
+    path = operation_journal_path(root, operation_id)
+    current = read_journal(path)
+    if read_handoff_claim(current.metadata) != claim:
+        raise DraftError("trash.handoff_claim_changed")
+    if current.phase is OperationPhase.COMPLETED:
+        return
+    if read_lock(root) is not None:
+        raise DraftError("trash.handoff_claim_busy")
+    acquire_lock(root, operation_id)
+    current = reread_matching_trash_journal(root, operation_id)
+    if read_handoff_claim(current.metadata) != claim:
+        raise DraftError("trash.handoff_claim_changed")
+    if current.phase is OperationPhase.COMPLETED:
+        preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
+        release_lock(root, operation_id, preflight=preflight)
+        return
+    if current.phase is OperationPhase.TRASH_HANDOFF_PENDING:
+        preflight = build_recovery_preflight(root, operation_id, effect="journal_write").consume()
+        write_journal(
+            with_phase(current, OperationPhase.TRASH_HANDOFF_SUCCEEDED), preflight=preflight
+        )
+    _recover_locked_trash(
+        root,
+        reread_matching_trash_journal(root, operation_id),
+        now=normalize_utc(None),
+        handoff=_never_dispatch_claimed,
+    )
+
+
+def _never_dispatch_claimed(_path: str) -> None:
+    raise DraftError("trash.handoff_already_claimed")
 
 
 def _to_failure(operation_id: str, error: DraftError) -> LifecycleFailure:
@@ -855,6 +940,13 @@ def _recover_locked_trash(
     )
     journal = reread_matching_trash_journal(root, journal.operation_id)
     operation_id = journal.operation_id
+    if (
+        journal.phase is OperationPhase.TRASH_HANDOFF_PENDING
+        and read_handoff_claim(journal.metadata) is not None
+    ):
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
+        release_lock(root, operation_id, preflight=release_preflight)
+        return None
     if journal.phase is OperationPhase.TRASH_HANDOFF_PENDING and not has_handoff_failure(
         journal.metadata
     ):
@@ -900,9 +992,7 @@ def _recover_locked_trash(
             root, operation_id, effect="journal_write"
         ).consume()
         write_journal(terminal, preflight=terminal_preflight)
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
         package_dir = root / OUTGOING_RELATIVE / operation_id
         return TrashResult(
@@ -910,9 +1000,7 @@ def _recover_locked_trash(
         )
     if journal.phase is OperationPhase.TRASH_RETAINED:
         # retained 只代表崩溃残留锁；恢复不得读取 handoff 副本、写 phase 或删除权威包。
-        release_preflight = build_recovery_preflight(
-            root, operation_id, effect="release"
-        ).consume()
+        release_preflight = build_recovery_preflight(root, operation_id, effect="release").consume()
         release_lock(root, operation_id, preflight=release_preflight)
         return None
     if journal.phase is OperationPhase.TRASH_HANDOFF_PENDING:

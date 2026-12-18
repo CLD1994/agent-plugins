@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 from tests.support.paths import RUNTIME_ROOT
 
@@ -17,6 +18,7 @@ from tests.support.paths import RUNTIME_ROOT
 class InstalledRuntime:
     wheel: Path
     cache: Path
+    python: Path | None = None
 
     def at(self, directory: Path) -> InstalledCli:
         directory.mkdir(parents=True, exist_ok=True)
@@ -36,8 +38,14 @@ class InstalledCli:
         }
         env["XDG_STATE_HOME"] = str(self.directory / "machine-state")
         env["XDG_DATA_HOME"] = str(self.directory / "data")
-        return subprocess.run(
-            [
+        if self.runtime.python is not None:
+            command = [str(self.runtime.python), "-I"]
+            if program == "draft":
+                command.extend(("-c", "from draft.cli import main; raise SystemExit(main())"))
+            elif program != "python":
+                raise ValueError(f"unsupported installed test program: {program}")
+        else:
+            command = [
                 "uvx",
                 "--isolated",
                 "--cache-dir",
@@ -45,8 +53,9 @@ class InstalledCli:
                 "--from",
                 str(self.runtime.wheel),
                 program,
-                *arguments,
-            ],
+            ]
+        return subprocess.run(
+            [*command, *arguments],
             cwd=self.directory,
             env=env,
             text=True,
@@ -104,6 +113,34 @@ print(json.dumps(dict(python=platform.python_version(), platform=platform.platfo
     assert "site-packages/draft/" in information["draft_path"]
     if information["wasm_path"] is not None:
         assert "site-packages/wasmtime/" in information["wasm_path"]
+    if runtime.python is not None:
+        package = Path(information["draft_path"]).parent
+        with ZipFile(runtime.wheel) as archive:
+            expected = {name for name in archive.namelist() if name.startswith("draft/")}
+            assert expected
+            installed_files = {
+                "draft/" + item.relative_to(package).as_posix()
+                for item in package.rglob("*")
+                if item.is_file() and "__pycache__" not in item.parts
+            }
+            assert installed_files == expected
+            for name in sorted(expected):
+                assert (package.parent / name).read_bytes() == archive.read(name), name
     information["wheel_sha256"] = hashlib.sha256(runtime.wheel.read_bytes()).hexdigest()
     information["wheel"] = runtime.wheel.name
     return information
+
+
+def supplied_runtime(prefix: str, directory: Path) -> InstalledRuntime | None:
+    """供无网络的验收环境核对并使用同一份已安装的制品。"""
+    wheel = os.environ.get(f"{prefix}_WHEEL")
+    python = os.environ.get(f"{prefix}_PYTHON")
+    sha256 = os.environ.get(f"{prefix}_SHA256")
+    if all(value is None for value in (wheel, python, sha256)):
+        return None
+    if not (wheel and python and sha256):
+        raise ValueError(f"set {prefix}_WHEEL, {prefix}_PYTHON and {prefix}_SHA256 together")
+    artifact = Path(wheel).absolute()
+    if hashlib.sha256(artifact.read_bytes()).hexdigest() != sha256:
+        raise ValueError(f"unexpected SHA-256 for {prefix}_WHEEL")
+    return InstalledRuntime(artifact, directory / "unused-cache", Path(python).absolute())

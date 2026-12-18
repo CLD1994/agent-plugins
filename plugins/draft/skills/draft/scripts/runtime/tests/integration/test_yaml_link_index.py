@@ -39,7 +39,7 @@ def test_yaml_rebuild_discards_links_read_from_page_header_even_at_same_digest(
     scoped = maintain_link_index(root, marker_state=marker)
     assert scoped.published and scoped.index is not None
     baseline = load_link_index_baseline(root)
-    assert baseline.index == scoped.index
+    assert baseline.index is not None and baseline.index == scoped.index
     assert baseline.index.files[ref].sha256 == old.index.files[ref].sha256
     expected = (Path("conclusions.md"), Path("index.md"))
     assert backlinks_from_index(baseline.index, target) == expected

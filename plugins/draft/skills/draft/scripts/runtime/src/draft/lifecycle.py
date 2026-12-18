@@ -57,9 +57,7 @@ def initialize(
             raise DraftError(RootCode.INVALID.value, target)
         if any(target.iterdir()):
             raise DraftError("init.not_empty", target)
-    marker_content = marker_bytes(
-        root_state, protocol=protocol, yaml_cli_enabled=yaml_cli_enabled
-    )
+    marker_content = marker_bytes(root_state, protocol=protocol, yaml_cli_enabled=yaml_cli_enabled)
     if protocol is WikiPageProtocol.YAML:
         from draft.frontmatter import FrontmatterMetadata
         from draft.models import StatusValue

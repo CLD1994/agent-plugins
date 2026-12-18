@@ -168,9 +168,7 @@ def _rebase_links(
     if parsed.metadata is not None:
         from draft.frontmatter import remap_frontmatter_plugin_references
 
-        return remap_frontmatter_plugin_references(
-            rebased, parsed.metadata, {old_path: new_path}
-        )
+        return remap_frontmatter_plugin_references(rebased, parsed.metadata, {old_path: new_path})
     return rebased
 
 
@@ -644,7 +642,7 @@ def load_restore_recovery_facts(root: Path, restore_id: str) -> RestoreRecoveryF
         raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, restore_journal.directory)
     owner_id = facts.owner_id
     ownership_action = facts.action
-    if owner_id is None or ownership_action is None:
+    if owner_id is None:
         raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, restore_journal.directory)
     return RestoreRecoveryFacts(
         restore=restore_journal,

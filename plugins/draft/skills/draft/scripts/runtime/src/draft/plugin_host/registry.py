@@ -76,6 +76,7 @@ def require_package_protocol(wiki: Path, runtime: RuntimeDeclaration) -> None:
     if read_marker(wiki).page_protocol is WikiPageProtocol.YAML and (
         set(runtime.capabilities)
         not in (
+            {Capability.READ, Capability.HANDOFF},
             {Capability.READ},
             {Capability.READ, Capability.WRITE_METADATA},
             {Capability.READ, Capability.PUBLISH},
@@ -128,6 +129,7 @@ def _validate_grants(runtime: RuntimeDeclaration, grants: Grants) -> None:
         (grants.reads and Capability.READ not in allowed)
         or (grants.publishes and Capability.PUBLISH not in allowed)
         or (grants.metadata_writes and Capability.WRITE_METADATA not in allowed)
+        or (grants.handoffs and Capability.HANDOFF not in allowed)
         or (grants.settings_file is not None and Capability.SETTINGS not in allowed)
         or any(item not in runtime.uses for item in grants.uses)
         or any(
@@ -162,6 +164,7 @@ def _decode(row: sqlite3.Row) -> InstalledPlugin:
         grants.uses,
         grants.provides,
         grants.metadata_writes,
+        grants.handoffs,
     )
 
 
@@ -243,6 +246,7 @@ def change_registration(
     settings_file: str | None = None,
     uses: tuple[CapabilityInterface, ...] = (),
     provides: tuple[CapabilityInterface, ...] = (),
+    handoffs: tuple[str, ...] = (),
 ) -> None:
     identity = wiki_identity(wiki)
     with database(write=True) as db:
@@ -257,7 +261,7 @@ def change_registration(
         elif action == "grant":
             from draft.plugin_host.paths import validate_relative
 
-            for value in (*reads, *publishes, *metadata_writes):
+            for value in (*reads, *publishes, *metadata_writes, *handoffs):
                 validate_relative(value)
             if any(not value.endswith(".md") for value in publishes):
                 raise DraftError("plugin.path_invalid")
@@ -268,6 +272,7 @@ def change_registration(
                 settings_file if settings_file is not None else plugin.settings_file,
                 tuple(sorted(set(plugin.uses + uses))),
                 tuple(sorted(set(plugin.provides + provides))),
+                tuple(sorted(set(plugin.handoffs + handoffs))),
             )
             _validate_grants(plugin.runtime, grants)
             if settings_file is not None:
@@ -294,6 +299,7 @@ def require_authorized(plugin: InstalledPlugin) -> None:
         or (Capability.PUBLISH in plugin.runtime.capabilities and not plugin.publishes)
         or (Capability.WRITE_METADATA in plugin.runtime.capabilities and not plugin.metadata_writes)
         or (Capability.SETTINGS in plugin.runtime.capabilities and plugin.settings_file is None)
+        or (Capability.HANDOFF in plugin.runtime.capabilities and not plugin.handoffs)
     ):
         raise DraftError("plugin.permission_denied")
 

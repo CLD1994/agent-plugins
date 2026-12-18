@@ -21,6 +21,7 @@ class Capability(StrEnum):
     PUBLISH = "derived.publish"
     WRITE_METADATA = "pages.metadata.write"
     SETTINGS = "settings.read"
+    HANDOFF = "trash.handoff"
 
 
 class SettingKind(StrEnum):
@@ -112,6 +113,7 @@ class InstalledPlugin:
     uses: tuple[CapabilityInterface, ...] = ()
     provides: tuple[CapabilityInterface, ...] = ()
     metadata_writes: tuple[str, ...] = ()
+    handoffs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

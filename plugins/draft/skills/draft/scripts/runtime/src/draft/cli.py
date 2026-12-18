@@ -971,7 +971,10 @@ def _dispatch(
         from draft.lifecycle import adopt
 
         result = adopt(root)
-        adopt_payload = {"result_type": ResultType.ADOPT.value, "root": str(root)}
+        adopt_payload: dict[str, object] = {
+            "result_type": ResultType.ADOPT.value,
+            "root": str(root),
+        }
         if result is None:
             adopt_payload["outcome"] = "no_change"
             return adopt_payload, f"草稿已登记，无变化：{root}", 0
@@ -1418,7 +1421,11 @@ def _run_wiki_note(root: Path, note: str | None, query: str | None, *, json_mode
     try:
         if query is None:
             result = read_note(root, cast(str, note))
-            payload = {"result_type": ResultType.WIKI_READ.value, "ok": True, **asdict(result)}
+            payload: dict[str, object] = {
+                "result_type": ResultType.WIKI_READ.value,
+                "ok": True,
+                **asdict(result),
+            }
             if json_mode:
                 _emit(payload, True, "")
             else:

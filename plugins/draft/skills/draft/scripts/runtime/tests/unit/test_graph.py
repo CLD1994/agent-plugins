@@ -58,9 +58,10 @@ def test_new_yaml_registration_roundtrips_and_old_runtime_rejects_it() -> None:
     state = parse_marker_value(decoded, MARKER, allow_yaml=True)
     assert state.root_state is RootState.REGISTERED
     assert state.page_protocol is WikiPageProtocol.YAML
-    assert marker_bytes(
-        state.root_state, state.conclusions_state, protocol=state.page_protocol
-    ) == encoded
+    assert (
+        marker_bytes(state.root_state, state.conclusions_state, protocol=state.page_protocol)
+        == encoded
+    )
 
     with pytest.raises(DraftError) as caught:
         parse_marker_value(decoded, MARKER)

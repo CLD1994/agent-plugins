@@ -168,7 +168,7 @@ def test_wiki_limits_reject_or_accept_same_seventeen_page_request(tmp_path: Path
     pages = [f"pages/p{idx:02}.md" for idx in range(17)]
     edits = [{"page": page, "fields": {"checked": True}} for page in pages]
     package = build_module(tmp_path, edits=edits)
-    receipts = []
+    receipts: list[dict[str, object]] = []
     for label in ("default", "higher"):
         root = tmp_path / label
         scope = ("--root", str(root), "--experimental")
@@ -255,7 +255,7 @@ def test_writable_subscriber_notifies_other_plugin_without_receiving_its_own_wri
 
 
 def test_interrupted_writable_notification_does_not_replay_to_origin(tmp_path: Path) -> None:
-    root, writer = install_metadata_writer(tmp_path, subscriptions=("page.updated",))
+    root, _ = install_metadata_writer(tmp_path, subscriptions=("page.updated",))
     watcher = install_subscriber(tmp_path, root, "watch-fields", "pages/b.md")
     options = ("--root", str(root))
     interrupted = cli(

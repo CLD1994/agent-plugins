@@ -149,7 +149,6 @@ def snapshot_tree(root: Path) -> dict[str, bytes]:
     }
 
 
-
 def interrupt_restore_after_cleanup_evidence(
     root: Path, trash_id: str, *, now: datetime, monkeypatch: pytest.MonkeyPatch
 ) -> str:
@@ -196,9 +195,7 @@ def interrupt_restore_after_cleanup_evidence(
     restore_journal = journal.parent.parent / restore_id / "journal.json"
     assert state["phase"] == "rolled_back"
     assert json.loads(restore_journal.read_bytes())["phase"] == "completed"
-    assert json.loads((root / ".draft/operation.lock").read_bytes()) == {
-        "operation_id": restore_id
-    }
+    assert json.loads((root / ".draft/operation.lock").read_bytes()) == {"operation_id": restore_id}
     assert evidence.is_file()
     assert snapshot_tree(package) == before
     return restore_id
