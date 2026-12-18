@@ -6,6 +6,8 @@
 
 维护者可以从本地拿已有插件包、从 Git 取仓库中已构建的插件包，或从 npm 仓库取发布后的插件包。三个来源都只改变「字节从哪里来」。Draft 仍使用同一种签名 Wasm 包、核对同一个身份并在选定 Wiki 内安装。安装不启用新插件、不授予读取或写入权限。首版正式入口只支持已登记的 YAML Wiki。
 
+实施分层：来源读取只负责得到一份隔离的包快照；验签与兼容检查只接受这份已经固定的字节和独立提供的可信公钥；登记层在提交前再核对当前 Wiki 和已有安装身份。来源读取不能修改 Wiki、授权或插件登记，也不连接到 Wasm 运行器。下载地址改变、摘要不符、相同名称换签名者时，不能把失败解释成一次新的合法升级。
+
 参考 [OpenClaw 插件命令](https://docs.openclaw.ai/cli/plugins)的统一安装入口、固定来源和生命周期分离；Draft 不照搬它的执行模型。依据 [npm 生命周期](https://docs.npmjs.com/cli/v11/using-npm/scripts/)，某些基于 Git 的包安装会处理依赖并运行准备脚本，所以 Draft **只把 npm 当分发渠道，不执行 `npm install` 或 `npx`**。Git 固定修订可参考 [Git clone](https://git-scm.com/docs/git-clone) 与 [Git archive](https://git-scm.com/docs/git-archive)。
 
 ## 建议的入口与可重复安装
