@@ -18,6 +18,8 @@ def build_capability_package(
     provides: tuple[int, ...] = (),
     wat: Path | None = None,
     publish: bool = False,
+    subscriptions: tuple[str, ...] = (),
+    notices: tuple[str, ...] = (),
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / f"{name}.json"
@@ -34,8 +36,11 @@ def build_capability_package(
                     "abi": "draft_experimental_1",
                     "required_capabilities": ["pages.read"]
                     + (["derived.publish"] if publish else []),
-                    "subscriptions": [],
-                    "notification": None,
+                    "subscriptions": subscriptions,
+                    "notification": {"command": "query", "arguments": {}}
+                    if subscriptions
+                    else None,
+                    **({"publishes_notices": notices} if notices else {}),
                     "uses": [{"name": "example.lookup", "major": major} for major in uses],
                     "provides": [
                         {"name": "example.lookup", "major": major, "command": "query"}
