@@ -272,7 +272,7 @@ def test_invalid_settings_never_become_authority_or_leak_values(
 
 
 @pytest.mark.parametrize("change", ["edit", "rebind", "revoke"])
-def test_publish_rechecks_settings_sources_and_current_binding(
+def test_publish_checks_settings_contents_but_keeps_startup_binding(
     tmp_path: Path,
     configured: tuple[Path, Path, str],
     change: str,
@@ -293,7 +293,9 @@ def test_publish_rechecks_settings_sources_and_current_binding(
         if change == "edit":
             write_settings(root, plugin_id, target="pages/other.md")
         elif change == "rebind":
-            shutil.copyfile(root / "settings/counter.json", root / "settings/another.json")
+            document = json.loads((root / "settings/counter.json").read_text())
+            document["values"]["target"] = "pages/other.md"
+            (root / "settings/another.json").write_text(json.dumps(document))
             manage(tmp_path, root, "grant", plugin_id, "--settings", "settings/another.json")
         else:
             manage(tmp_path, root, "revoke", plugin_id)
@@ -317,13 +319,30 @@ def test_publish_rechecks_settings_sources_and_current_binding(
     saved = json.loads(capsys.readouterr().out)
     assert code == 0, saved
     outcome = saved["plugin_runs"][0]
-    assert outcome["status"] == "failed"
-    assert outcome["error"] == (
-        "operation.external_change" if change == "edit" else "plugin.permission_denied"
-    )
     assert (root / "pages/b.md").exists()
-    assert (root / "pages/count.md").read_bytes() == before
     assert not (root / "pages/other.md").exists()
+    if change == "edit":
+        assert outcome["status"] == "failed"
+        assert outcome["error"] == "operation.external_change"
+        assert (root / "pages/count.md").read_bytes() == before
+    else:
+        assert outcome["status"] == "completed"
+        assert outcome["effects"][0]["status"] == "published"
+        after = (root / "pages/count.md").read_bytes()
+        assert after != before
+        code, denied = run_configured(tmp_path, root, plugin_id, no_wasm=(change == "revoke"))
+        assert code != 0 and denied["error"] == (
+            "plugin.permission_denied"
+            if change == "rebind"
+            else {
+                "code": "plugin.permission_denied",
+                "severity": "error",
+                "paths": [],
+                "details": [],
+            }
+        )
+        assert (root / "pages/count.md").read_bytes() == after
+        assert not (root / "pages/other.md").exists()
 
 
 @pytest.mark.parametrize(
@@ -450,7 +469,7 @@ def test_settings_values_do_not_grant_page_permissions(
     assert not (root / "pages/other.md").exists()
 
 
-def test_settings_permission_is_rechecked_at_guest_read(
+def test_settings_read_uses_startup_binding_after_revoke(
     tmp_path: Path,
     configured: tuple[Path, Path, str],
     monkeypatch: pytest.MonkeyPatch,
@@ -487,9 +506,11 @@ def test_settings_permission_is_rechecked_at_guest_read(
         ]
     )
     outcome = json.loads(capsys.readouterr().out)
-    assert code == 3 and outcome["error"] == "plugin.permission_denied"
-    assert outcome["effects"] == []
-    assert not (root / "pages/count.md").exists()
+    assert code == 0, outcome
+    assert outcome["effects"][0]["status"] == "published"
+    assert (root / "pages/count.md").exists()
+    code, denied = run_configured(tmp_path, root, plugin_id, no_wasm=True)
+    assert code != 0 and denied["error"]["code"] == "plugin.permission_denied"
 
 
 def test_missing_settings_grant_stays_readonly(
