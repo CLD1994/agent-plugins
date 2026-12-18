@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import stat
 import time
 import uuid
@@ -42,7 +41,11 @@ from draft.plugin_host.metadata import (
     parse_metadata_edits,
     read_metadata_view,
 )
-from draft.plugin_host.ownership import publication_bytes, require_publication_page
+from draft.plugin_host.ownership import (
+    publication_bytes,
+    publication_lock,
+    require_publication_page,
+)
 from draft.plugin_host.paths import checked_path, permits_read
 from draft.wiki_move_fs import open_wiki_directory
 
@@ -279,7 +282,6 @@ class HostSession:
 
     def reuse_publication(
         self,
-        db: sqlite3.Connection,
         path: Path,
         operation_id: str,
         observations: ObservationManifest,
@@ -293,15 +295,17 @@ class HostSession:
         )
 
         require_settled_operation_state(self.wiki)
-        confirmed = db.execute(
-            "SELECT 1 FROM effects WHERE wiki=? AND operation=? AND target=? AND status=?",
-            (
-                registry.wiki_identity(self.wiki),
-                operation_id,
-                path.as_posix(),
-                EffectStatus.PUBLISHED,
-            ),
-        ).fetchone()
+        with registry.database() as db:
+            assert db is not None
+            confirmed = db.execute(
+                "SELECT 1 FROM effects WHERE wiki=? AND operation=? AND target=? AND status=?",
+                (
+                    registry.wiki_identity(self.wiki),
+                    operation_id,
+                    path.as_posix(),
+                    EffectStatus.PUBLISHED,
+                ),
+            ).fetchone()
         journal = read_journal(operation_journal_path(self.wiki, operation_id))
         if (
             confirmed is None
@@ -347,9 +351,7 @@ class HostSession:
         outcome = EffectOutcome(target, operation_id, EffectStatus.UNCONFIRMED)
         self.effects.append(outcome)
         try:
-            # 归属记录与发布结果需要保持一致。
-            with registry.database(write=True) as db:
-                assert db is not None
+            with publication_lock(identity):
                 if target not in current.publishes:
                     raise DraftError("plugin.permission_denied")
                 if any(
@@ -358,10 +360,12 @@ class HostSession:
                 ):
                     raise DraftError("plugin.permission_denied")
                 self.check_budget()
-                owner = db.execute(
-                    "SELECT plugin, operation FROM ownership WHERE wiki=? AND target=?",
-                    (identity, target),
-                ).fetchone()
+                with registry.database() as db:
+                    assert db is not None
+                    owner = db.execute(
+                        "SELECT plugin, operation FROM ownership WHERE wiki=? AND target=?",
+                        (identity, target),
+                    ).fetchone()
                 probe = FilesystemObservationProbe(self.wiki)
                 before = probe.observe(path)
                 if before.kind not in (EntryKind.MISSING, EntryKind.FILE):
@@ -387,7 +391,6 @@ class HostSession:
                 ):
                     assert before.sha256 is not None
                     previous = self.reuse_publication(
-                        db,
                         path,
                         previous_id,
                         ObservationManifest(tuple(observations.values())),
@@ -395,17 +398,19 @@ class HostSession:
                     )
                     if previous is not None:
                         outcome = previous
-                        db.execute(
-                            "UPDATE effects SET operation=?, status=? "
-                            "WHERE wiki=? AND invocation=? AND position=?",
-                            (
-                                outcome.operation_id,
-                                outcome.status,
-                                identity,
-                                self.request.invocation_id,
-                                position,
-                            ),
-                        )
+                        with registry.database(write=True) as db:
+                            assert db is not None
+                            db.execute(
+                                "UPDATE effects SET operation=?, status=? "
+                                "WHERE wiki=? AND invocation=? AND position=?",
+                                (
+                                    outcome.operation_id,
+                                    outcome.status,
+                                    identity,
+                                    self.request.invocation_id,
+                                    position,
+                                ),
+                            )
                         return position
                 content = publication_bytes(content, operation_id)
                 mutations = (
@@ -458,15 +463,17 @@ class HostSession:
                 )
                 if result.phase is not OperationPhase.COMPLETED:
                     raise DraftError("plugin.publish_unconfirmed")
-                db.execute(
-                    "INSERT INTO ownership VALUES (?,?,?,?) ON CONFLICT(wiki,target) "
-                    "DO UPDATE SET operation=excluded.operation",
-                    (identity, target, self.plugin.plugin_id, operation_id),
-                )
-                db.execute(
-                    "UPDATE effects SET status=? WHERE wiki=? AND invocation=? AND position=?",
-                    (EffectStatus.PUBLISHED, identity, self.request.invocation_id, position),
-                )
+                with registry.database(write=True) as db:
+                    assert db is not None
+                    db.execute(
+                        "INSERT INTO ownership VALUES (?,?,?,?) ON CONFLICT(wiki,target) "
+                        "DO UPDATE SET operation=excluded.operation",
+                        (identity, target, self.plugin.plugin_id, operation_id),
+                    )
+                    db.execute(
+                        "UPDATE effects SET status=? WHERE wiki=? AND invocation=? AND position=?",
+                        (EffectStatus.PUBLISHED, identity, self.request.invocation_id, position),
+                    )
                 outcome = EffectOutcome(target, operation_id, EffectStatus.PUBLISHED)
         except DraftError as error:
             # A durable operation journal, not the presence of target bytes, classifies failure.

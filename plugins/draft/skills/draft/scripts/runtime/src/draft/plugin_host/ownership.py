@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import re
+import stat
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 from draft.errors import DraftError
 from draft.markdown import COMMONMARK
 from draft.observations import EntryKind
 from draft.operations import anchored_leaf, sha256_bytes
+from draft.plugin_host import registry
 
 _PREFIX = b"<!-- draft:publication:"
 _MARKER = re.compile(rb"^<!-- draft:publication:([0-9a-f]{32}) -->\r?$", re.MULTILINE)
@@ -48,3 +53,28 @@ def require_publication_page(root: Path, path: Path, digest: str, operation_id: 
         raise DraftError("operation.external_change", root / path)
     if _MARKER.findall(body) != [operation_id.encode("ascii")]:
         raise DraftError("plugin.target_unowned")
+
+
+@contextmanager
+def publication_lock(identity: str) -> Generator[None, None, None]:
+    """在一个 Wiki 内串行化派生页发布与归属恢复。"""
+    if os.name != "posix":
+        raise DraftError("plugin.platform_unverified")
+    import fcntl
+
+    directory = registry.state_directory() / "publications"
+    path = directory / identity
+    if any(item.is_symlink() for item in path.parents):
+        raise DraftError("plugin.state_invalid")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise DraftError("plugin.state_invalid")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise DraftError("plugin.busy") from error
+        yield
+    finally:
+        os.close(fd)

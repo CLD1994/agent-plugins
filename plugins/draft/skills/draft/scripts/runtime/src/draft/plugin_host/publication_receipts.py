@@ -10,7 +10,7 @@ from draft.observations import EntryKind, FilesystemObservationProbe
 from draft.operations import Journal, read_settled_journal
 from draft.plugin_host import registry
 from draft.plugin_host.contracts import EffectOutcome, EffectStatus, InvocationOutcome
-from draft.plugin_host.ownership import require_publication_page
+from draft.plugin_host.ownership import publication_lock, require_publication_page
 from draft.plugin_host.paths import checked_path
 
 
@@ -61,8 +61,7 @@ def inspect_publications(wiki: Path, receipt: InvocationOutcome) -> list[dict[st
 def recover_publication(wiki: Path, invocation_id: str, operation_id: str) -> InvocationOutcome:
     """只补登记这次已提交的发布；当前目标不是原派生页时保持未确认。"""
     identity = registry.wiki_identity(wiki)
-    with registry.database(write=True) as db:
-        assert db is not None
+    with publication_lock(identity):
         receipt = registry.read_receipt(wiki, invocation_id)
         matched = [
             effect
@@ -79,15 +78,17 @@ def recover_publication(wiki: Path, invocation_id: str, operation_id: str) -> In
         journal = _matching_journal(wiki, receipt, effect)
         if journal is None or journal.phase is not OperationPhase.COMPLETED:
             raise DraftError("plugin.publish_unconfirmed")
-        plugin = registry.select_plugin(wiki, receipt.plugin_id, db=db)
+        plugin = registry.select_plugin(wiki, receipt.plugin_id)
         registry.require_authorized(plugin)
         if effect.path not in plugin.publishes:
             raise DraftError("plugin.permission_denied")
 
-        owner = db.execute(
-            "SELECT plugin, operation FROM ownership WHERE wiki=? AND target=?",
-            (identity, effect.path),
-        ).fetchone()
+        with registry.database() as db:
+            assert db is not None
+            owner = db.execute(
+                "SELECT plugin, operation FROM ownership WHERE wiki=? AND target=?",
+                (identity, effect.path),
+            ).fetchone()
         previous = journal.metadata.get("previous_publication")
         if previous is None:
             if owner is not None:
@@ -104,13 +105,16 @@ def recover_publication(wiki: Path, invocation_id: str, operation_id: str) -> In
             raise DraftError("plugin.target_unowned")
         require_publication_page(wiki, path, current.sha256, operation_id)
 
-        db.execute(
-            "INSERT INTO ownership VALUES (?,?,?,?) ON CONFLICT(wiki,target) "
-            "DO UPDATE SET operation=excluded.operation",
-            (identity, effect.path, receipt.plugin_id, operation_id),
-        )
-        db.execute(
-            "UPDATE effects SET status=?, error=NULL WHERE wiki=? AND invocation=? AND operation=?",
-            (EffectStatus.PUBLISHED, identity, invocation_id, operation_id),
-        )
+        with registry.database(write=True) as db:
+            assert db is not None
+            db.execute(
+                "INSERT INTO ownership VALUES (?,?,?,?) ON CONFLICT(wiki,target) "
+                "DO UPDATE SET operation=excluded.operation",
+                (identity, effect.path, receipt.plugin_id, operation_id),
+            )
+            db.execute(
+                "UPDATE effects SET status=?, error=NULL "
+                "WHERE wiki=? AND invocation=? AND operation=?",
+                (EffectStatus.PUBLISHED, identity, invocation_id, operation_id),
+            )
     return registry.read_receipt(wiki, invocation_id)
