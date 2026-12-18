@@ -1,5 +1,31 @@
 # Draft 插件宿主开发进度
 
+## 当前接续点
+
+- **已验收的候选能力：** [三种签名包安装、显式刷新和旧回执过渡](acceptance-install-and-refresh-2026-12-19.md)；[安装身份、并发升级、卸载恢复与取包预算](acceptance-install-lifetime-2026-12-19.md)。后一个记录对应最新候选包，三环境通过其专项，不代替正式交付门禁。
+- **下一次开发从这里开始：** [任务 12](issues/12-stable-interface-review.md)。先明确正式 YAML-only 入口与旧实验查证的分界，再定命令、结果、错误及 Wasm 二进制接口；用同一待发布包重做正式门禁。任务 13 的正式验收依赖这一门禁，任务 14 已关闭。目标规则以[提案与实施计划](map.md)为准。
+- **运行状态：** 当前是隔离开发候选。未发布、未合回提案或父分支、未替换现用版；没有自动迁移 Wiki。
+
+## 分阶段的验证记录
+
+下面各项保留对应阶段和候选摘要，不作为当前待办。
+
+## Wasm 入口校验与安装边界
+
+开发候选先静态核对 `run` 签名，只有本次合法入口运行期间才开放宿主导入。初始化仍可改变模块自身内存。旧候选包在两个有签名的无害测试上表现不符合约定：错误入口先进入初始化，初始化期间的只读宿主调用被接受。新包拒绝两种情况，保留纯 Wasm 初始化与正常入口，错误调用不留下插件业务效果。
+
+用云端 Linux 的独立安装验证 SHA-256 `ef6c329267e6e663cf3c6a1a230d53856408de054031c0cbe392de45a22670fc`：相关集成 113 项，核心单元 1,160 项和 2 个子测试，安装包兼容门禁 3 项；Ruff、格式和 Pyright 通过。本次未重跑正式接口三环境最终验收。
+
+安装层的取包、验签和登记边界已写入[安装设计评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md)。这批验证只覆盖 Wasm 入口校验。当前安装行为及未完成项见本页顶部。
+
+## 接口对抗评审与安装来源
+
+首版安装范围包括本地、Git 和 npm；支持范围仍为已登记的 YAML Wiki。[对抗评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/adversarial-interface-review.md)和[安装设计评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md)已同步。签名信任、Wasm 启动边界、读取入口的副作用、升级中断、实验回执和机器输出是冻结前的评审项。未改运行时代码或已验收的候选包。
+
+## 首版接口评审
+
+首版正式插件只支持已登记的 YAML Wiki；旧格式核心功能照常，不要求迁移。[接口评审清单](../../plugins/draft/docs/proposals/plugin-host-interface/specs/stable-interface-review.md)与[任务 12](issues/12-stable-interface-review.md)已从提案分支同步，等待接口评审。未冻结接口，未改运行时代码、发布包或现用安装。
+
 ## 关系查询和汇总的复验
 
 查询按照请求与双方授权的交集转交；提供方恢复后，之前未查成的汇总必须重新核对来源。提案分支补齐了验收，开发分支通过同包三环境复验，由计划作者按提案、规格和设计亲自核对。[当前修订的验收结果](acceptance-contract-2026-12-19.md#关系查询和汇总的复验)
