@@ -27,6 +27,8 @@ Parent: .scratch/draft-plugin-host/map.md
 
 - [ ] 关闭[对抗评审](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/adversarial-interface-review.md)中的阻断项；在最后确认入口、回执和旧实验过渡前，不先冻结 ABI。最终门禁纳入[任务 13](13-plugin-install-sources.md)的安装验证。任务 13 只依赖本任务的接口评审阶段，不等待最终门禁。
 
+- [ ] 完成[任务 09](09-current-summary.md)的正式职责边界验收；旧回执继续独立查证和恢复。CLI 的只读查证不因插件未启用或运行入口调整而重跑旧操作。
+
 ### 可独立实施：进入 `run` 前不提供宿主操作
 
 **范围：** 修改 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/runner.py`，测试放在 `tests/integration/test_plugin_wasm_admission.py`。不改变包格式、安装来源、首次授权及正式 ABI 的名字；不全面禁止只操作模块自身内存的初始化。
