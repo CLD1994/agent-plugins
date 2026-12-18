@@ -130,3 +130,7 @@ Wasmtime 编译缓存按 Wiki 和插件隔离，卸载只移除可用归属和�
 ## 任务完成情况
 
 [01 安装与计数](issues/01-installed-counter.md)、[02 生命周期](issues/02-lifecycle-notices.md)、[03 字段批次](issues/03-metadata-batch.md)、[04 关系与汇总](issues/04-relation-query.md)、[05 系统回收](issues/05-trash-handoff.md)、[06 整体验收](issues/06-release-gate.md)均已执行候选包验证，尚不据此关闭完整提案门禁。差距与证据见[提案一致性复查](review-proposal-conformance-2026-12-19.md)。
+
+### 显式刷新和三种安装来源
+
+提案中的职责、安装与查证约定已同步。使用同一非可编辑安装包，在云端 Linux、WSL2 与 Dev Container 验证汇总刷新、既有回收触发和三种安装；Linux 另外用旧候选产生的未决记录验收恢复。[验收与边界](acceptance-install-and-refresh-2026-12-19.md)。未发布或替换现用安装。
