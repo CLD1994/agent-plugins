@@ -350,13 +350,14 @@ def finish_call(
             )
 
 
-def has_installations(wiki: Path) -> bool:
+def has_enabled_installations(wiki: Path) -> bool:
     with database() as db:
         return (
             db is not None
             and has_table(db, "installations")
             and db.execute(
-                "SELECT 1 FROM installations WHERE wiki=? LIMIT 1", (wiki_identity(wiki),)
+                "SELECT 1 FROM installations WHERE wiki=? AND enabled=1 LIMIT 1",
+                (wiki_identity(wiki),),
             ).fetchone()
             is not None
         )
@@ -383,7 +384,9 @@ def queue_confirmed_write(
     with database(write=True) as db:
         assert db is not None
         marked = db.execute(
-            "INSERT OR IGNORE INTO noticed_writes VALUES (?,?)", (identity, operation_id)
+            "INSERT OR IGNORE INTO noticed_writes SELECT ?,? WHERE EXISTS "
+            "(SELECT 1 FROM installations WHERE wiki=? AND enabled=1)",
+            (identity, operation_id, identity),
         )
         if marked.rowcount != 1:
             return queued

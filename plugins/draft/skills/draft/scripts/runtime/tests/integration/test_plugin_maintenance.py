@@ -578,6 +578,13 @@ def test_unknown_effect_blocks_maintenance_without_recovery(
         "--experimental",
         no_wasm=True,
     )
+    assert receipt.pop("publication_evidence") == [
+        {
+            "operation_id": uncertain["effects"][0]["operation_id"],
+            "target": "pages/count.md",
+            "state": "unconfirmed",
+        }
+    ]
     assert receipt == uncertain
     assert (root / "pages/count.md").read_bytes() == before
 

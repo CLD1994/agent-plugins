@@ -7199,6 +7199,26 @@ def _read_effective_recovery_journals(
         return _effective_recovery_journals(tuple(discoveries))
 
 
+def read_settled_journal(root: Path, operation_id: str) -> Journal | None:
+    """只读检查单笔当前日志；有写锁或待提交日志时不判定结果。"""
+    if read_lock(root) is not None:
+        return None
+    with open_recovery_operation_directories(root, operation_id=operation_id) as entries:
+        if not entries:
+            return None
+        entry = entries[0]
+        journal = _read_optional_journal_fd(entry)
+        if (
+            journal is None
+            or journal.operation_id != operation_id
+            or journal.phase not in (OperationPhase.COMPLETED, OperationPhase.ROLLED_BACK)
+            or _read_optional_journal_fd(entry, name="journal.json.pending") is not None
+            or read_lock(root) is not None
+        ):
+            return None
+        return journal
+
+
 def read_unnoticed_journals(root: Path, noticed: frozenset[str]) -> tuple[Journal, ...]:
     """只读返回未登记过的 current 日志；有 pending 的目录保留给核心恢复。"""
     if read_lock(root) is not None:
