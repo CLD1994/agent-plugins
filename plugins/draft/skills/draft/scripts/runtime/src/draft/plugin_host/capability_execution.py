@@ -99,11 +99,17 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
 def verify_query_sources(caller: HostSession) -> dict[Path, Observation]:
     observations: dict[Path, Observation] = {}
     for interface, scope, status, provider, witnesses in caller.capability_evidence:
-        current = resolve_query(caller.wiki, caller.plugin, interface, scope)
+        current = resolve_query(
+            caller.wiki, caller.plugin, interface, scope, installed=caller.available_plugins
+        )
         if current.status is not status or current.selected != provider:
             raise DraftError("plugin.sources_changed")
         if provider is None:
             continue
+        if not registry.package_is_current(
+            caller.wiki, provider.plugin_id, provider.package_digest
+        ):
+            raise DraftError("plugin.sources_changed")
         authority = MetadataAuthority(provider.plugin_id, (scope,), ())
         for witness in witnesses:
             observation = observe_query_dependency(caller.wiki, witness, authority)

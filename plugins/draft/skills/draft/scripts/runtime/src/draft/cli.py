@@ -30,7 +30,6 @@ from draft.graph import WikiPageProtocol
 from draft.models import (
     CheckReport,
     LifecycleWarning,
-    OperationKind,
     OperationPhase,
     OperationPlan,
     OperationResult,
@@ -1659,6 +1658,21 @@ def main(
             _emit_error(error, json_mode, write_outcome=preflight_outcome)
             return _exit_for_error(error)
 
+    from draft.models import RootState
+
+    marker = managed.marker if managed is not None else None
+    plugins_supported = (
+        marker is not None
+        and marker.root_state is RootState.REGISTERED
+        and (marker.page_protocol is WikiPageProtocol.BLOCKQUOTE or marker.yaml_cli_enabled)
+    )
+    snapshot = None
+    snapshot_error = None
+    if root is not None and plugins_supported and command != "check" and not _is_dry_run(args):
+        from draft.plugin_host.cli import capture_maintenance_snapshot
+
+        snapshot, snapshot_error = capture_maintenance_snapshot(root)
+
     # 预演只构造计划，不能在分派前顺带处理其他回收项。
     # 正常查询与执行仍沿用各入口的自动推进设置。
     if args.advance_lifecycle and managed is not None and not _is_dry_run(args):
@@ -1683,30 +1697,9 @@ def main(
         return code
     from draft.confirmed_changes import collect_confirmed_changes
 
-    marker = managed.marker if managed is not None else None
-    plugins_supported = marker is not None and (
-        marker.page_protocol is WikiPageProtocol.BLOCKQUOTE or marker.yaml_cli_enabled
+    persist_for_maintenance = snapshot_error is not None or (
+        snapshot is not None and snapshot.has_enabled_plugins
     )
-    persist_for_maintenance = False
-    if (
-        root is not None
-        and plugins_supported
-        and command
-        in (
-            OperationKind.CREATE.value,
-            OperationKind.MOVE.value,
-            OperationKind.PROMOTE.value,
-            OperationKind.COLLAPSE.value,
-            OperationKind.TRASH.value,
-            OperationKind.RESTORE.value,
-            "status",
-            "relation",
-        )
-        and not _is_dry_run(args)
-    ):
-        from draft.plugin_host.cli import needs_durable_maintenance
-
-        persist_for_maintenance = needs_durable_maintenance(root)
     with (
         observe_page_write(report_page_outcome),
         collect_confirmed_changes(
@@ -1729,7 +1722,13 @@ def main(
     if root is not None and plugins_supported and (changes or maintenance):
         from draft.plugin_host.cli import after_changes
 
-        runs = after_changes(root, tuple(changes), maintenance=maintenance)
+        runs = after_changes(
+            root,
+            tuple(changes),
+            snapshot=snapshot,
+            snapshot_error=snapshot_error,
+            maintenance=maintenance,
+        )
         if runs:
             payload["plugin_runs"] = runs
             human += "\n插件结果：" + json.dumps(runs, ensure_ascii=False)

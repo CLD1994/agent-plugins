@@ -10,10 +10,10 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from draft.errors import DraftError
-from draft.plugin_host import batch_config, registry
+from draft.plugin_host import registry
+from draft.plugin_host.command_scope import CommandSnapshot
 from draft.plugin_host.contracts import (
     TIMEOUT_SECONDS,
-    Capability,
     InstalledPlugin,
     InvocationOutcome,
     InvocationRequest,
@@ -26,28 +26,37 @@ from draft.plugin_host.paths import permits_read
 from draft.plugin_host.running import claim_plugin
 
 
-def invoke(wiki: Path, request: InvocationRequest) -> InvocationOutcome:
-    outcome = _invoke(wiki, request)
+def invoke(
+    wiki: Path, request: InvocationRequest, *, snapshot: CommandSnapshot, deadline: float
+) -> InvocationOutcome:
+    outcome = _invoke(wiki, request, snapshot=snapshot, deadline=deadline)
     assert outcome is not None
     return outcome
 
 
 def _invoke(
-    wiki: Path, request: InvocationRequest, *, maintenance_generation: str | None = None
+    wiki: Path,
+    request: InvocationRequest,
+    *,
+    snapshot: CommandSnapshot,
+    deadline: float,
+    maintenance_generation: str | None = None,
 ) -> InvocationOutcome | None:
     if re.fullmatch("[0-9a-f]{32}", request.invocation_id) is None:
         raise DraftError("plugin.invocation_invalid")
-    plugin = registry.select_plugin(wiki, request.plugin_id)
+    plugin = registry.select_plugin(wiki, request.plugin_id, installed=snapshot.plugins)
     registry.require_authorized(plugin)
     validate_arguments(plugin.manifest, request.command, request.arguments)
     request = replace(request, plugin_id=plugin.plugin_id)
     identity = registry.wiki_identity(wiki)
-    available = registry.installed_plugins(wiki) if plugin.runtime.uses else ()
-    page_limit = (
-        batch_config.read_limit(registry.state_directory(), identity)
-        if Capability.WRITE_METADATA in plugin.runtime.capabilities
-        else batch_config.DEFAULT_PAGES
-    )
+    if time.monotonic() >= deadline:
+        return InvocationOutcome(
+            plugin.plugin_id,
+            request.invocation_id,
+            RunStatus.BUSY,
+            error="plugin.notice_deferred",
+            notices=request.notices,
+        )
     with claim_plugin(identity, plugin.plugin_id) as claimed:
         if not claimed:
             return InvocationOutcome(
@@ -69,9 +78,9 @@ def _invoke(
             wiki,
             plugin,
             request,
-            time.monotonic() + TIMEOUT_SECONDS,
-            metadata_page_limit=page_limit,
-            available_plugins=available,
+            min(deadline, time.monotonic() + TIMEOUT_SECONDS),
+            metadata_page_limit=snapshot.metadata_page_limit,
+            available_plugins=snapshot.plugins if plugin.runtime.uses else (),
         )
         error_code: str | None = None
         details: tuple[str, ...] = ()
@@ -115,12 +124,12 @@ def _matching(
 
 
 def _routes(
-    wiki: Path, notices: tuple[dict[str, str], ...], *, origin_plugin: str | None
+    snapshot: CommandSnapshot, notices: tuple[dict[str, str], ...], *, origin_plugin: str | None
 ) -> tuple[dict[str, InstalledPlugin], dict[str, set[str]]]:
     """找出本次可能收到通知的插件，并记录谁必须先给出域事件结果。"""
     plugins = {
         plugin.plugin_id: plugin
-        for plugin in registry.installed_plugins(wiki)
+        for plugin in snapshot.plugins
         if plugin.plugin_id != origin_plugin
         and plugin.enabled
         and plugin.runtime.notification_command is not None
@@ -161,17 +170,25 @@ def _deferred(plugin: str) -> InvocationOutcome:
 
 
 def dispatch_notices(
-    wiki: Path, notices: tuple[dict[str, str], ...], *, origin_plugin: str | None = None
+    wiki: Path,
+    notices: tuple[dict[str, str], ...],
+    *,
+    snapshot: CommandSnapshot,
+    deadline: float,
+    origin_plugin: str | None = None,
 ) -> tuple[InvocationOutcome, ...]:
-    if not notices or not registry.has_enabled_installations(wiki):
+    if not notices or not snapshot.has_enabled_plugins:
         return ()
-    plugins, depends = _routes(wiki, notices, origin_plugin=origin_plugin)
+    plugins, depends = _routes(snapshot, notices, origin_plugin=origin_plugin)
     queued = registry.queue_confirmed_write(wiki, notices[0]["operation_id"], tuple(plugins))
     pending = dict.fromkeys(queued)
     finished: dict[str, bool] = {}
     available = list(notices)
     outcomes: list[InvocationOutcome] = []
     while pending:
+        if time.monotonic() >= deadline:
+            outcomes.extend(_deferred(key) for key in pending)
+            break
         identifier = next((key for key in pending if depends[key].issubset(finished)), None)
         if identifier is None:
             # Declarative cycles, or concurrent removal, must not trigger recursive dispatch.
@@ -198,6 +215,8 @@ def dispatch_notices(
                     InvocationRequest(
                         identifier, entry, plugin.runtime.notification_arguments, call_id, matches
                     ),
+                    snapshot=snapshot,
+                    deadline=deadline,
                     maintenance_generation=queued[identifier],
                 )
             except (DraftError, OSError, sqlite3.Error) as error:
@@ -220,15 +239,17 @@ def dispatch_notices(
     return tuple(outcomes)
 
 
-def reconcile_confirmed_writes(wiki: Path) -> None:
+def reconcile_confirmed_writes(wiki: Path, *, snapshot: CommandSnapshot, deadline: float) -> None:
     """登记错过的写入，后续只按现状执行，不交付过去的通知。"""
     from draft.confirmed_changes import recoverable_maintenance_changes
 
-    if not registry.has_enabled_installations(wiki):
+    if not snapshot.has_enabled_plugins:
         return
     for recovered in recoverable_maintenance_changes(wiki, registry.noticed_writes(wiki)):
+        if time.monotonic() >= deadline:
+            return
         plugins, _ = _routes(
-            wiki,
+            snapshot,
             tuple(asdict(change) for change in recovered.changes),
             origin_plugin=recovered.origin_plugin,
         )
@@ -236,7 +257,11 @@ def reconcile_confirmed_writes(wiki: Path) -> None:
 
 
 def dispatch_maintenance(
-    wiki: Path, *, attempted: frozenset[str] = frozenset()
+    wiki: Path,
+    *,
+    snapshot: CommandSnapshot,
+    deadline: float,
+    attempted: frozenset[str] = frozenset(),
 ) -> tuple[InvocationOutcome, ...]:
     pending = registry.pending_maintenance(wiki)
     if not pending:
@@ -244,7 +269,7 @@ def dispatch_maintenance(
     outcomes: list[InvocationOutcome] = []
     candidates = {
         plugin.plugin_id: plugin
-        for plugin in registry.installed_plugins(wiki)
+        for plugin in snapshot.plugins
         if plugin.plugin_id in pending
         and plugin.plugin_id not in attempted
         and plugin.enabled
@@ -261,6 +286,9 @@ def dispatch_maintenance(
     }
     completed: dict[str, bool] = {}
     while candidates:
+        if time.monotonic() >= deadline:
+            outcomes.extend(_deferred(key) for key in candidates)
+            break
         identifier = next(
             (key for key in candidates if dependencies[key].issubset(completed)), None
         )
@@ -279,7 +307,13 @@ def dispatch_maintenance(
             plugin.plugin_id, command, plugin.runtime.notification_arguments, uuid.uuid4().hex
         )
         try:
-            outcome = _invoke(wiki, request, maintenance_generation=pending[identifier])
+            outcome = _invoke(
+                wiki,
+                request,
+                snapshot=snapshot,
+                deadline=deadline,
+                maintenance_generation=pending[identifier],
+            )
         except (DraftError, OSError, sqlite3.Error) as error:
             outcome = InvocationOutcome(
                 plugin.plugin_id,
