@@ -2,7 +2,7 @@
 
 ## 当前结论
 
-任务 01–06 已通过候选版的整体验收。查看[验收记录](acceptance-2026-12-19.md)中的固定提交、安装包摘要、三环境和测试结果。开发分支未发布，也未切换日用安装。
+候选包通过[三环境实测](acceptance-2026-12-19.md)；[提案一致性复查](review-proposal-conformance-2026-12-19.md)发现首版目标仍有缺口，尚未通过完整提案验收。开发分支未发布，也未切换日用安装。
 
 [执行计划](map.md) · [实验接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)
 
@@ -101,4 +101,4 @@ Wasmtime 编译缓存按 Wiki 和插件隔离，卸载只移除可用归属和�
 
 ## 任务完成情况
 
-[01 安装与计数](issues/01-installed-counter.md)、[02 生命周期](issues/02-lifecycle-notices.md)、[03 字段批次](issues/03-metadata-batch.md)、[04 关系与汇总](issues/04-relation-query.md)、[05 系统回收](issues/05-trash-handoff.md)、[06 整体验收](issues/06-release-gate.md)均通过本轮验收。后续评审、合并与发布分别处理。
+[01 安装与计数](issues/01-installed-counter.md)、[02 生命周期](issues/02-lifecycle-notices.md)、[03 字段批次](issues/03-metadata-batch.md)、[04 关系与汇总](issues/04-relation-query.md)、[05 系统回收](issues/05-trash-handoff.md)、[06 整体验收](issues/06-release-gate.md)均已执行候选包验证，尚不据此关闭完整提案门禁。差距与证据见[提案一致性复查](review-proposal-conformance-2026-12-19.md)。
