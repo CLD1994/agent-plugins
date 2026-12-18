@@ -8,13 +8,14 @@ from pathlib import Path
 
 from draft.errors import DraftError
 from draft.graph import (
+    CONCLUSIONS_PAGE,
     PAGES_DIR,
+    ROOT_PAGE,
     DraftGraph,
     WikiPageProtocol,
 )
 from draft.markdown import (
     append_parent_navigation,
-    escape_link_label,
     insert_navigation_before_conclusions,
     parse_page,
 )
@@ -87,22 +88,19 @@ def plan_create_page(
         raise DraftError("structure.missing_parent", path)
     parent_page = graph.pages[parent]
 
-    parent_prefix = ""
-    parent_body = parent_page.text
-    encode_label = escape_link_label
     if graph.page_protocol is WikiPageProtocol.YAML:
-        from draft.frontmatter import FrontmatterMetadata, parse_frontmatter
-        from draft.visible_text import escape_visible_text
-        from draft.yaml_page_io import make_yaml_page
+        from draft.frontmatter import FrontmatterMetadata
+        from draft.yaml_page_io import add_yaml_parent_navigation, make_yaml_page
 
         page_text = make_yaml_page(
             path, FrontmatterMetadata(StatusValue(status, None), parent, ()), title, "\n正文。\n"
         )
-        header = parse_frontmatter(parent_page.text, parent)
-        assert header.body_start is not None and header.is_valid
-        parent_prefix = parent_page.text[: header.body_start]
-        parent_body = parent_page.text[header.body_start :]
-        encode_label = escape_visible_text
+        parent_after = add_yaml_parent_navigation(
+            parent,
+            parent_page.text,
+            title,
+            relative_markdown_destination(parent, path, None),
+        )
     else:
         parent_link = relative_markdown_destination(path, parent, None)
         page_text = (
@@ -112,24 +110,16 @@ def plan_create_page(
         )
         if parse_page(path, page_text).title != title:
             raise DraftError("create.title_roundtrip", path)
+        parent_after = parent_page.text
+        if parent == ROOT_PAGE:
+            parent_after = insert_navigation_before_conclusions(
+                parent_after, title, path.as_posix(), conclusions_target=CONCLUSIONS_PAGE
+            )
+        if parent_after == parent_page.text:
+            parent_after = append_parent_navigation(parent_after, title, path.as_posix())
+
     page_bytes = page_text.encode("utf-8")
-
-    from draft.graph import CONCLUSIONS_PAGE, ROOT_PAGE
-
-    parent_after = parent_body
-    if parent == ROOT_PAGE:
-        parent_after = insert_navigation_before_conclusions(
-            parent_body,
-            title,
-            path.as_posix(),
-            conclusions_target=CONCLUSIONS_PAGE,
-            encode_label=encode_label,
-        )
-    if parent_after == parent_body:
-        parent_after = append_parent_navigation(
-            parent_body, title, path.as_posix(), encode_label=encode_label
-        )
-    parent_bytes = (parent_prefix + parent_after).encode("utf-8")
+    parent_bytes = parent_after.encode("utf-8")
 
     mutations = [
         FileMutation(path, MutationKind.WRITE, None, sha256_bytes(page_bytes), page_bytes),

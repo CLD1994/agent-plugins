@@ -597,6 +597,8 @@ def _load(
 
     children: dict[Path, list[Path]] = {}
     for child, parent in parents.items():
+        if protocol is WikiPageProtocol.YAML and child == CONCLUSIONS_PAGE:
+            continue
         children.setdefault(parent, []).append(child)
 
     # 子页按父页面导航声明顺序排列；父导航未声明该子页时按路径排序作为确定性兜底。

@@ -713,25 +713,17 @@ def build_restore_plan(
 def _add_restored_navigation(
     protocol: WikiPageProtocol, text: str, parent: Path, title: str, destination: str
 ) -> str:
-    from draft.markdown import escape_link_label
-
-    prefix = ""
-    encode_label = escape_link_label
     if protocol is WikiPageProtocol.YAML:
-        from draft.frontmatter import parse_frontmatter
-        from draft.visible_text import escape_visible_text
+        from draft.yaml_page_io import add_yaml_parent_navigation
 
-        header = parse_frontmatter(text, parent)
-        assert header.is_valid and header.body_start is not None
-        prefix, text = text[: header.body_start], text[header.body_start :]
-        encode_label = escape_visible_text
+        return add_yaml_parent_navigation(parent, text, title, destination)
     if parent == ROOT_PAGE:
         inserted = insert_navigation_before_conclusions(
-            text, title, destination, conclusions_target=CONCLUSIONS_PAGE, encode_label=encode_label
+            text, title, destination, conclusions_target=CONCLUSIONS_PAGE
         )
         if inserted != text:
-            return prefix + inserted
-    return prefix + append_parent_navigation(text, title, destination, encode_label=encode_label)
+            return inserted
+    return append_parent_navigation(text, title, destination)
 
 
 def _build_restore_plan_impl(

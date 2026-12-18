@@ -70,6 +70,14 @@ def read_yaml_page(path: Path, text: str) -> YamlPageContent:
     return YamlPageContent(title, header.metadata, header.diagnostics, body, links, navigation)
 
 
+def _subtopic_headings(document: SyntaxTreeNode) -> tuple[int, ...]:
+    return tuple(
+        index
+        for index, node in enumerate(document.children)
+        if node.type == "heading" and node.tag == "h2" and node.children[0].content == "子主题"
+    )
+
+
 def _read_navigation(
     document: SyntaxTreeNode,
     body: str,
@@ -78,11 +86,7 @@ def _read_navigation(
     preceding_lines: int,
 ) -> tuple[MarkdownLink, ...]:
     """只把「子主题」栏目内各占一行的顶层单链接列表项识别为导航。"""
-    headings = [
-        index
-        for index, node in enumerate(document.children)
-        if node.type == "heading" and node.tag == "h2" and node.children[0].content == "子主题"
-    ]
+    headings = _subtopic_headings(document)
     if len(headings) != 1:
         return ()
     lines_ends = tuple(_LINE_BREAK.finditer(body))
@@ -142,3 +146,39 @@ def make_yaml_page(path: Path, metadata: FrontmatterMetadata, title: str, body: 
     if read_yaml_page(path, text).title != title:
         raise DraftError("create.title_roundtrip", path)
     return text
+
+
+def add_yaml_parent_navigation(path: Path, text: str, title: str, destination: str) -> str:
+    """追加到真实子主题栏目；根页的结论保留项仍排最后。"""
+    from draft.graph import CONCLUSIONS_PAGE, ROOT_PAGE
+
+    page = read_yaml_page(path, text)
+    if page.body is None:
+        raise DraftError("page.frontmatter_invalid", path)
+    tree = SyntaxTreeNode(COMMONMARK.parse(page.body, {}))
+    headings = _subtopic_headings(tree)
+    if len(headings) > 1:
+        raise DraftError("navigation.invalid", path, details=("section_duplicate",))
+    line_breaks = tuple(_LINE_BREAK.finditer(page.body))
+    ending = line_breaks[0].group() if line_breaks else "\n"
+    entry = f"- [{escape_visible_text(title)}]({destination}){ending}"
+    if not headings:
+        separator = "" if text.endswith(("\n", "\r")) else ending
+        return text + f"{separator}{ending}## 子主题{ending}{ending}{entry}"
+    offset = len(text) - len(page.body)
+    starts = (offset, *(offset + end.end() for end in line_breaks), len(text))
+    last = tree.children[headings[0]].map
+    assert last is not None
+    for node in tree.children[headings[0] + 1 :]:
+        if node.type == "heading" and node.tag in ("h1", "h2"):
+            break
+        if node.map is not None:
+            last = node.map
+    insertion = starts[last[1]]
+    if path == ROOT_PAGE and page.navigation:
+        last_link = page.navigation[-1]
+        if last_link.destination == CONCLUSIONS_PAGE.as_posix():
+            insertion = last_link.whole_span.start - 2
+    if not text[:insertion].endswith(("\n", "\r")):
+        entry = ending + entry
+    return text[:insertion] + entry + text[insertion:]
