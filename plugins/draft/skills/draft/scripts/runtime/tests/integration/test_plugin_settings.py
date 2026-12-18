@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
 import uuid
@@ -493,15 +492,13 @@ def test_settings_permission_is_rechecked_at_guest_read(
     assert not (root / "pages/count.md").exists()
 
 
-def test_early_registry_without_settings_table_stays_readonly(
+def test_missing_settings_grant_stays_readonly(
     tmp_path: Path, configured: tuple[Path, Path, str]
 ) -> None:
     root, _, plugin_id = configured
     manage(tmp_path, root, "enable", plugin_id)
     manage(tmp_path, root, "grant", plugin_id, "--read", "pages", "--publish", "pages/count.md")
     database = tmp_path / "state/draft/plugin-host/registry.sqlite3"
-    with sqlite3.connect(database) as connection:
-        connection.execute("DROP TABLE settings_grants")
     before = database.read_bytes()
     result(tmp_path, "plugin", "commands", "--root", str(root), "--experimental", no_wasm=True)
     code, denied = run_configured(tmp_path, root, plugin_id, no_wasm=True)

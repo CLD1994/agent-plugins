@@ -103,3 +103,39 @@ def test_grant_cannot_expand_signed_declaration(tmp_path: Path) -> None:
         code="plugin.permission_denied",
     )
     denied(tmp_path, root, *invoke_arguments(plugin), code="plugin.permission_denied")
+
+
+def test_local_grant_file_is_authoritative_for_new_process(tmp_path: Path) -> None:
+    from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
+
+    root, plugin = install_metadata_writer(tmp_path)
+    grants_root = tmp_path / "state/draft/plugin-host/grants"
+    [configuration] = grants_root.glob("*/*.json")
+    data = json.loads(configuration.read_text())
+    assert data["plugin"] == plugin
+    assert data["metadata_writes"] == ["pages"]
+    initial = configuration.read_bytes()
+    data["metadata_writes"] = []
+    staged = configuration.with_suffix(".pending")
+    staged.write_text(json.dumps(data))
+    staged.replace(configuration)
+    request = metadata_invocation(root, plugin)
+    refused = cli(tmp_path, *request, no_wasm=True)
+    assert refused.returncode != 0
+    assert json.loads(refused.stdout)["error"]["code"] == "plugin.permission_denied"
+    assert json.loads(configuration.read_text()) == data
+    staged.write_bytes(initial)
+    staged.replace(configuration)
+    assert result(tmp_path, *request)["effects"][0]["status"] == "updated"
+
+
+def test_malformed_local_grant_file_cannot_start_wasm(tmp_path: Path) -> None:
+    from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
+
+    root, plugin = install_metadata_writer(tmp_path)
+    [configuration] = (tmp_path / "state/draft/plugin-host/grants").glob("*/*.json")
+    configuration.write_text('{"version": 1, "version": 1}')
+    denied = cli(tmp_path, *metadata_invocation(root, plugin), no_wasm=True)
+    assert denied.returncode != 0
+    assert json.loads(denied.stdout)["error"]["code"] == "plugin.state_invalid"
+    assert configuration.read_text() == '{"version": 1, "version": 1}'
