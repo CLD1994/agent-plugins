@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
@@ -10,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from draft.errors import DraftError
-from draft.graph import read_marker_snapshot
+from draft.graph import WikiPageProtocol, read_marker_snapshot
 from draft.models import FileMutation, MutationKind, OperationKind, OperationPhase, OperationPlan
 from draft.observations import (
     EntryKind,
@@ -32,6 +33,14 @@ from draft.plugin_host.contracts import (
     EffectStatus,
     InstalledPlugin,
     InvocationRequest,
+    MetadataEffectOutcome,
+)
+from draft.plugin_host.metadata import (
+    MetadataAuthority,
+    MetadataRead,
+    commit_metadata_batch,
+    parse_metadata_edits,
+    read_metadata_view,
 )
 from draft.plugin_host.ownership import publication_bytes, require_publication_page
 from draft.plugin_host.paths import checked_path, permits_read
@@ -48,7 +57,10 @@ class HostSession:
         self.deadline = deadline
         self.observations: dict[Path, Observation] = {}
         self.queries: list[tuple[Path, ...]] = []
-        self.effects: list[EffectOutcome] = []
+        self.effects: list[EffectOutcome | MetadataEffectOutcome] = []
+        self.metadata_reads: dict[Path, MetadataRead] = {}
+        self.metadata_marker = read_marker_snapshot(self.wiki)
+        self.metadata_mode = self.metadata_marker.state.page_protocol is WikiPageProtocol.YAML
         self.query_items = 0
         self.settings_path: Path | None = None
 
@@ -56,9 +68,11 @@ class HostSession:
         if time.monotonic() >= self.deadline:
             raise DraftError("plugin.timeout")
 
-    def authorize(self, capability: Capability) -> InstalledPlugin:
+    def authorize(
+        self, capability: Capability, *, db: sqlite3.Connection | None = None
+    ) -> InstalledPlugin:
         self.check_budget()
-        current = registry.select_plugin(self.wiki, self.plugin.plugin_id)
+        current = registry.select_plugin(self.wiki, self.plugin.plugin_id, db=db)
         registry.require_authorized(current)
         if current.digest != self.plugin.digest or capability not in current.runtime.capabilities:
             raise DraftError("plugin.permission_denied")
@@ -159,6 +173,113 @@ class HostSession:
             raise DraftError("plugin.page_invalid_utf8") from error
         self.remember(file_observation(relative, body))
         return body
+
+    def read_metadata(self, target: str, *, whole_page: bool) -> bytes:
+        if not self.metadata_mode:
+            raise DraftError("plugin.page_protocol_unsupported")
+        current = self.authorize(Capability.READ)
+        path = checked_path(self.wiki, target)
+        if path not in self.metadata_reads and len(self.metadata_reads) >= MAX_PAGES:
+            raise DraftError("plugin.resource_limit")
+        previous = self.metadata_reads.get(path)
+        witness, body = read_metadata_view(
+            self.wiki,
+            path,
+            MetadataAuthority(current.plugin_id, current.reads, ()),
+            whole_page=whole_page,
+        )
+        if previous is not None:
+            from dataclasses import replace
+
+            if replace(previous, whole_digest=None) != replace(witness, whole_digest=None):
+                raise DraftError("plugin.sources_changed", path)
+            if previous.whole_digest is not None:
+                # 只读页头不能把之前读过整页的依赖缩窄。
+                if (
+                    witness.whole_digest is not None
+                    and witness.whole_digest != previous.whole_digest
+                ):
+                    raise DraftError("plugin.sources_changed", path)
+                witness = previous
+        self.metadata_reads[path] = witness
+        return body
+
+    def update_metadata(self, body: bytes) -> int:
+        if not self.metadata_mode:
+            raise DraftError("plugin.page_protocol_unsupported")
+        self.authorize(Capability.WRITE_METADATA)
+        # 一次调用只送一笔批量写入，避免后写依赖于自己的旧读集。
+        if self.effects:
+            raise DraftError("plugin.metadata_batch_already_requested")
+        edits = parse_metadata_edits(body)
+        targets = tuple(edit.page.as_posix() for edit in edits)
+        identity = registry.wiki_identity(self.wiki)
+        operation_id = uuid.uuid4().hex
+        key = (identity, self.request.invocation_id, 0)
+        with registry.database(write=True) as db:
+            assert db is not None
+            db.execute(
+                "INSERT INTO metadata_effects VALUES (?,?,?,?,?,?,NULL)",
+                (*key, json.dumps(targets), operation_id, EffectStatus.UNCONFIRMED),
+            )
+        outcome = MetadataEffectOutcome(targets, operation_id, EffectStatus.UNCONFIRMED)
+        self.effects.append(outcome)
+        try:
+            # 授权变更和最终检查使用同一个本机事务；此处再进入 Wiki 写锁。
+            with registry.database(write=True) as db:
+                assert db is not None
+
+                def authorize() -> MetadataAuthority:
+                    current = self.authorize(Capability.WRITE_METADATA, db=db)
+                    if read_marker_snapshot(self.wiki) != self.metadata_marker:
+                        raise DraftError("plugin.sources_changed", self.wiki)
+                    return MetadataAuthority(
+                        current.plugin_id, current.reads, current.metadata_writes
+                    )
+
+                result = commit_metadata_batch(
+                    self.wiki,
+                    dict(self.metadata_reads),
+                    edits,
+                    authorize,
+                    operation_id=operation_id,
+                    invocation_id=self.request.invocation_id,
+                )
+                if result.phase is not OperationPhase.COMPLETED:
+                    raise DraftError("plugin.metadata_unconfirmed")
+                status = EffectStatus.UPDATED if result.changed_paths else EffectStatus.UNCHANGED
+                db.execute(
+                    "UPDATE metadata_effects SET status=? "
+                    "WHERE wiki=? AND invocation=? AND position=?",
+                    (status, *key),
+                )
+            outcome = MetadataEffectOutcome(targets, operation_id, status)
+        except DraftError as error:
+            from draft.operations import operation_journal_path, read_settled_journal
+
+            operation_directory = operation_journal_path(self.wiki, operation_id).parent
+            rejected = not operation_directory.exists()
+            if not rejected:
+                try:
+                    journal = read_settled_journal(self.wiki, operation_id)
+                except (DraftError, OSError):
+                    journal = None
+                rejected = journal is not None and journal.phase is OperationPhase.ROLLED_BACK
+            if rejected:
+                outcome = MetadataEffectOutcome(
+                    targets, operation_id, EffectStatus.REJECTED, error.code
+                )
+                with registry.database(write=True) as db:
+                    assert db is not None
+                    db.execute(
+                        "UPDATE metadata_effects SET status=?, error=? "
+                        "WHERE wiki=? AND invocation=? AND position=?",
+                        (outcome.status, outcome.error, *key),
+                    )
+            raise
+        finally:
+            self.effects[0] = outcome
+        return 0
 
     def reuse_publication(
         self,

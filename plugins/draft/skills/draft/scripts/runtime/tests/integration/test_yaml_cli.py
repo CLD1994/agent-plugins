@@ -105,8 +105,7 @@ def test_reopened_yaml_cli_runs_the_core_lifecycle(tmp_path: Path) -> None:
     before = {
         file.relative_to(root): file.read_bytes() for file in root.rglob("*") if file.is_file()
     }
-    failure = run("plugin", "commands", "--experimental", success=False)
-    assert failure["error"]["code"] == "plugin.page_protocol_unsupported"
+    assert run("plugin", "commands", "--experimental")["commands"] == []
     assert {
         file.relative_to(root): file.read_bytes() for file in root.rglob("*") if file.is_file()
     } == before
