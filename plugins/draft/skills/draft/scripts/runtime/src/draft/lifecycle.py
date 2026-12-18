@@ -10,6 +10,8 @@ from draft.errors import DraftError
 from draft.graph import (
     INTERNAL_DIR,
     MARKER_PATH,
+    ROOT_PAGE,
+    WikiPageProtocol,
     marker_bytes,
 )
 from draft.models import (
@@ -36,7 +38,12 @@ def _index_template(title: str) -> str:
     return f"# {title}\n\n> 状态：`已关闭：纯导航页，不表达独立结论`\n\n## 子主题\n"
 
 
-def initialize(root: Path, *, root_state: RootState = RootState.REGISTERED) -> None:
+def initialize(
+    root: Path,
+    *,
+    root_state: RootState = RootState.REGISTERED,
+    protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
+) -> None:
     """创建全新受管根：``init ROOT`` 为 registered，``init --candidate ROOT`` 为 candidate。
 
     使用耐久发布 + 可证明回滚协议：任何失败都不留下看似成功的半初始化根。
@@ -49,25 +56,46 @@ def initialize(root: Path, *, root_state: RootState = RootState.REGISTERED) -> N
             raise DraftError(RootCode.INVALID.value, target)
         if any(target.iterdir()):
             raise DraftError("init.not_empty", target)
+    marker_content = marker_bytes(root_state, protocol=protocol)
+    if protocol is WikiPageProtocol.YAML:
+        from draft.frontmatter import FrontmatterMetadata
+        from draft.models import StatusValue
+        from draft.vocabulary import StatusCode
+        from draft.yaml_page_io import make_yaml_page
+
+        metadata = FrontmatterMetadata(
+            StatusValue(StatusCode.CLOSED, "纯导航页，不表达独立结论"), None, ()
+        )
+        index_text = make_yaml_page(ROOT_PAGE, metadata, target.name, "\n## 子主题\n")
+    else:
+        index_text = _index_template(target.name)
     created: list[Path] = []
     try:
         if not pre_existing:
             target.mkdir(parents=True)
             created.append(target)
-        index = target / "index.md"
-        index.write_text(_index_template(target.name), encoding="utf-8")
+        index = target / ROOT_PAGE
+        index.write_text(index_text, encoding="utf-8")
         created.append(index)
         pages = target / "pages"
         pages.mkdir()
         created.append(pages)
         create_marker_parent_durably(target)
         created.append(target / INTERNAL_DIR)
-        durable_write(target, MARKER_PATH, marker_bytes(root_state))
+        durable_write(target, MARKER_PATH, marker_content)
         # marker 也纳入通用清理集合：最终检查返回错误或抛异常等任何确定性失败都必须
         # 回滚 marker，不能把"有效 marker + 缺失骨架"伪装成已完成初始化（规格 §6）。
         # 进程级中断（BaseException）不进入 except，保留已完成的根。
         created.append(target / MARKER_PATH)
-        report = check_draft(target)
+        if protocol is WikiPageProtocol.YAML:
+            from draft.graph import read_marker_snapshot
+
+            snapshot = read_marker_snapshot(target, allow_yaml=True)
+            if snapshot.state.page_protocol is not protocol:
+                raise DraftError(OPERATION_EXTERNAL_CHANGE, target / MARKER_PATH)
+            report = check_draft(target, marker_state=snapshot.state)
+        else:
+            report = check_draft(target)
         if report.errors:
             codes = tuple(issue.code for issue in report.errors)
             raise DraftError("init.invalid_template", target, details=codes)
