@@ -174,10 +174,19 @@ class HostSession:
         self.remember(file_observation(relative, body))
         return body
 
+    def metadata_authority(self, capability: Capability) -> MetadataAuthority:
+        """Validate a metadata request against the invocation's original grants."""
+        self.check_budget()
+        if capability not in self.plugin.runtime.capabilities:
+            raise DraftError("plugin.permission_denied")
+        return MetadataAuthority(
+            self.plugin.plugin_id, self.plugin.reads, self.plugin.metadata_writes
+        )
+
     def read_metadata(self, target: str, *, whole_page: bool) -> bytes:
         if not self.metadata_mode:
             raise DraftError("plugin.page_protocol_unsupported")
-        current = self.authorize(Capability.READ)
+        authority = self.metadata_authority(Capability.READ)
         path = checked_path(self.wiki, target)
         if path not in self.metadata_reads and len(self.metadata_reads) >= MAX_PAGES:
             raise DraftError("plugin.resource_limit")
@@ -185,7 +194,7 @@ class HostSession:
         witness, body = read_metadata_view(
             self.wiki,
             path,
-            MetadataAuthority(current.plugin_id, current.reads, ()),
+            authority,
             whole_page=whole_page,
         )
         if previous is not None:
@@ -207,7 +216,7 @@ class HostSession:
     def update_metadata(self, body: bytes) -> int:
         if not self.metadata_mode:
             raise DraftError("plugin.page_protocol_unsupported")
-        self.authorize(Capability.WRITE_METADATA)
+        authority = self.metadata_authority(Capability.WRITE_METADATA)
         # 一次调用只送一笔批量写入，避免后写依赖于自己的旧读集。
         if self.effects:
             raise DraftError("plugin.metadata_batch_already_requested")
@@ -225,29 +234,26 @@ class HostSession:
         outcome = MetadataEffectOutcome(targets, operation_id, EffectStatus.UNCONFIRMED)
         self.effects.append(outcome)
         try:
-            # 授权变更和最终检查使用同一个本机事务；此处再进入 Wiki 写锁。
+
+            def verify_wiki() -> MetadataAuthority:
+                self.check_budget()
+                if read_marker_snapshot(self.wiki) != self.metadata_marker:
+                    raise DraftError("plugin.sources_changed", self.wiki)
+                return authority
+
+            result = commit_metadata_batch(
+                self.wiki,
+                dict(self.metadata_reads),
+                edits,
+                verify_wiki,
+                operation_id=operation_id,
+                invocation_id=self.request.invocation_id,
+            )
+            if result.phase is not OperationPhase.COMPLETED:
+                raise DraftError("plugin.metadata_unconfirmed")
+            status = EffectStatus.UPDATED if result.changed_paths else EffectStatus.UNCHANGED
             with registry.database(write=True) as db:
                 assert db is not None
-
-                def authorize() -> MetadataAuthority:
-                    current = self.authorize(Capability.WRITE_METADATA, db=db)
-                    if read_marker_snapshot(self.wiki) != self.metadata_marker:
-                        raise DraftError("plugin.sources_changed", self.wiki)
-                    return MetadataAuthority(
-                        current.plugin_id, current.reads, current.metadata_writes
-                    )
-
-                result = commit_metadata_batch(
-                    self.wiki,
-                    dict(self.metadata_reads),
-                    edits,
-                    authorize,
-                    operation_id=operation_id,
-                    invocation_id=self.request.invocation_id,
-                )
-                if result.phase is not OperationPhase.COMPLETED:
-                    raise DraftError("plugin.metadata_unconfirmed")
-                status = EffectStatus.UPDATED if result.changed_paths else EffectStatus.UNCHANGED
                 db.execute(
                     "UPDATE metadata_effects SET status=? "
                     "WHERE wiki=? AND invocation=? AND position=?",
