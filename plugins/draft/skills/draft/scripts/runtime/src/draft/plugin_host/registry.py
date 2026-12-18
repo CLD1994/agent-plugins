@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import sqlite3
 import uuid
@@ -15,7 +14,7 @@ from typing import cast
 from draft.errors import DraftError
 from draft.graph import WikiPageProtocol, read_marker
 from draft.models import RootState
-from draft.plugin_host import call_admissions, call_results
+from draft.plugin_host import call_admissions, call_results, metadata_records
 from draft.plugin_host.contracts import (
     Capability,
     CapabilityInterface,
@@ -42,10 +41,6 @@ CREATE TABLE IF NOT EXISTS installations (
 CREATE TABLE IF NOT EXISTS effects (
  wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
  target TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
- PRIMARY KEY (wiki, invocation, position));
-CREATE TABLE IF NOT EXISTS metadata_effects (
- wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
- targets TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
  PRIMARY KEY (wiki, invocation, position));
 CREATE TABLE IF NOT EXISTS ownership (
  wiki TEXT NOT NULL, target TEXT NOT NULL, plugin TEXT NOT NULL, operation TEXT NOT NULL,
@@ -409,19 +404,16 @@ def pending_maintenance(wiki: Path) -> dict[str, str]:
 def require_confirmed_effects(wiki: Path, plugin_id: str) -> None:
     """维护不是恢复；单项效果未知时保留证据，不自动重新执行插件。"""
     identity = wiki_identity(wiki)
-    unresolved: set[str] = set()
+    directory = state_directory()
+    unresolved = metadata_records.unresolved_metadata_effects(directory, identity, plugin_id)
     with database() as db:
-        if db is None:
-            return
-        for table in ("effects", "metadata_effects"):
-            if not has_table(db, table):
-                continue
+        if db is not None and has_table(db, "effects"):
             for row in db.execute(
-                f"SELECT DISTINCT invocation FROM {table} WHERE wiki=? AND status=?",
+                "SELECT DISTINCT invocation FROM effects WHERE wiki=? AND status=?",
                 (identity, EffectStatus.UNCONFIRMED),
             ):
                 invocation = str(row["invocation"])
-                admission = call_admissions.read_admission(state_directory(), identity, invocation)
+                admission = call_admissions.read_admission(directory, identity, invocation)
                 if admission is None or admission.plugin == plugin_id:
                     unresolved.add(invocation)
     if unresolved:
@@ -447,20 +439,14 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
             )
             for item in db.execute("SELECT * FROM effects WHERE wiki=? AND invocation=?", key)
         }
-        if has_table(db, "metadata_effects"):
-            for item in db.execute(
-                "SELECT * FROM metadata_effects WHERE wiki=? AND invocation=?", key
-            ):
-                position = int(item["position"])
-                if position in by_position:
-                    raise DraftError("plugin.state_invalid")
-                by_position[position] = MetadataEffectOutcome(
-                    tuple(cast(list[str], json.loads(item["targets"]))),
-                    cast(str, item["operation"]),
-                    EffectStatus(item["status"]),
-                    cast(str | None, item["error"]),
-                )
-        effects = tuple(by_position[position] for position in sorted(by_position))
+    metadata = metadata_records.read_metadata_effect(
+        state_directory(), identity, admission.plugin, invocation_id
+    )
+    if metadata is not None:
+        if by_position:
+            raise DraftError("plugin.state_invalid")
+        by_position[0] = metadata
+    effects = tuple(by_position[position] for position in sorted(by_position))
     if outcome is None:
         return InvocationOutcome(admission.plugin, invocation_id, RunStatus.UNCONFIRMED, effects)
     return InvocationOutcome(
