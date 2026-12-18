@@ -16,6 +16,7 @@ from typing import cast
 from draft.errors import DraftError
 from draft.graph import WikiPageProtocol, read_marker
 from draft.models import RootState
+from draft.plugin_host import call_admissions
 from draft.plugin_host.contracts import (
     Capability,
     CapabilityInterface,
@@ -39,9 +40,9 @@ CREATE TABLE IF NOT EXISTS installations (
  manifest BLOB NOT NULL, module BLOB NOT NULL, signature BLOB NOT NULL, key BLOB NOT NULL,
  enabled INTEGER NOT NULL, reads TEXT NOT NULL, publishes TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
-CREATE TABLE IF NOT EXISTS calls (
- wiki TEXT NOT NULL, invocation TEXT NOT NULL, plugin TEXT NOT NULL,
- request TEXT NOT NULL, result TEXT, PRIMARY KEY (wiki, invocation));
+CREATE TABLE IF NOT EXISTS invocation_results (
+ wiki TEXT NOT NULL, invocation TEXT NOT NULL, result TEXT NOT NULL,
+ PRIMARY KEY (wiki, invocation));
 CREATE TABLE IF NOT EXISTS effects (
  wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
  target TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
@@ -309,34 +310,36 @@ def require_authorized(plugin: InstalledPlugin) -> None:
 
 
 def begin_call(wiki: Path, request: InvocationRequest, digest: str) -> bool:
-    body = json.dumps({"request": asdict(request), "digest": digest}, sort_keys=True)
-    with database(write=True) as db:
-        assert db is not None
-        key = (wiki_identity(wiki), request.invocation_id)
-        prior = db.execute(
-            "SELECT request FROM calls WHERE wiki=? AND invocation=?", key
-        ).fetchone()
-        if prior is not None:
-            if prior["request"] != body:
-                raise DraftError("plugin.invocation_conflict")
-            return False
-        db.execute("INSERT INTO calls VALUES (?,?,?,?,NULL)", (*key, request.plugin_id, body))
-    return True
+    identity = wiki_identity(wiki)
+    # Do not silently reuse a call number from an older experimental installation.
+    with database() as db:
+        if (
+            db is not None
+            and has_table(db, "calls")
+            and db.execute(
+                "SELECT 1 FROM calls WHERE wiki=? AND invocation=?",
+                (identity, request.invocation_id),
+            ).fetchone()
+            is not None
+        ):
+            raise DraftError("plugin.state_invalid")
+    return call_admissions.record_admission(state_directory(), identity, request, digest)
 
 
 def finish_call(
     wiki: Path, outcome: InvocationOutcome, *, maintenance_generation: str | None = None
 ) -> None:
+    identity = wiki_identity(wiki)
     with database(write=True) as db:
         assert db is not None
         db.execute(
-            "UPDATE calls SET result=? WHERE wiki=? AND invocation=?",
-            (json.dumps(asdict(outcome)), wiki_identity(wiki), outcome.invocation_id),
+            "INSERT INTO invocation_results VALUES (?,?,?)",
+            (identity, outcome.invocation_id, json.dumps(asdict(outcome))),
         )
         if maintenance_generation is not None and outcome.status is RunStatus.COMPLETED:
             db.execute(
                 "DELETE FROM maintenance WHERE wiki=? AND plugin=? AND generation=?",
-                (wiki_identity(wiki), outcome.plugin_id, maintenance_generation),
+                (identity, outcome.plugin_id, maintenance_generation),
             )
 
 
@@ -414,40 +417,42 @@ def pending_maintenance(wiki: Path) -> dict[str, str]:
 
 def require_confirmed_effects(wiki: Path, plugin_id: str) -> None:
     """维护不是恢复；单项效果未知时保留证据，不自动重新执行插件。"""
+    identity = wiki_identity(wiki)
+    unresolved: set[str] = set()
     with database() as db:
         if db is None:
             return
-        unresolved = tuple(
-            str(row["invocation"])
+        for table in ("effects", "metadata_effects"):
+            if not has_table(db, table):
+                continue
             for row in db.execute(
-                "SELECT DISTINCT c.invocation FROM calls c JOIN effects e "
-                "ON c.wiki=e.wiki AND c.invocation=e.invocation "
-                "WHERE c.wiki=? AND c.plugin=? AND e.status=?",
-                (wiki_identity(wiki), plugin_id, EffectStatus.UNCONFIRMED),
-            )
-        )
-        if has_table(db, "metadata_effects"):
-            unresolved += tuple(
-                str(row["invocation"])
-                for row in db.execute(
-                    "SELECT DISTINCT c.invocation FROM calls c JOIN metadata_effects e "
-                    "ON c.wiki=e.wiki AND c.invocation=e.invocation "
-                    "WHERE c.wiki=? AND c.plugin=? AND e.status=?",
-                    (wiki_identity(wiki), plugin_id, EffectStatus.UNCONFIRMED),
-                )
-            )
-        if unresolved:
-            raise DraftError("plugin.recovery_required", details=tuple(sorted(set(unresolved))))
+                f"SELECT DISTINCT invocation FROM {table} WHERE wiki=? AND status=?",
+                (identity, EffectStatus.UNCONFIRMED),
+            ):
+                invocation = str(row["invocation"])
+                admission = call_admissions.read_admission(state_directory(), identity, invocation)
+                if admission is None or admission.plugin == plugin_id:
+                    unresolved.add(invocation)
+    if unresolved:
+        raise DraftError("plugin.recovery_required", details=tuple(sorted(unresolved)))
 
 
 def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
+    identity = wiki_identity(wiki)
+    admission = call_admissions.read_admission(state_directory(), identity, invocation_id)
+    if admission is None:
+        raise DraftError("plugin.receipt_missing")
     with database() as db:
         if db is None:
-            raise DraftError("plugin.receipt_missing")
-        key = (wiki_identity(wiki), invocation_id)
-        row = db.execute("SELECT * FROM calls WHERE wiki=? AND invocation=?", key).fetchone()
-        if row is None:
-            raise DraftError("plugin.receipt_missing")
+            raise DraftError("plugin.state_invalid")
+        key = (identity, invocation_id)
+        row = (
+            db.execute(
+                "SELECT result FROM invocation_results WHERE wiki=? AND invocation=?", key
+            ).fetchone()
+            if has_table(db, "invocation_results")
+            else None
+        )
         by_position: dict[int, EffectOutcome | MetadataEffectOutcome] = {
             int(item["position"]): EffectOutcome(
                 cast(str, item["target"]),
@@ -471,13 +476,13 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
                     cast(str | None, item["error"]),
                 )
         effects = tuple(by_position[position] for position in sorted(by_position))
-        if row["result"] is None:
+        if row is None:
             return InvocationOutcome(
-                cast(str, row["plugin"]), invocation_id, RunStatus.UNCONFIRMED, effects
+                admission.plugin, invocation_id, RunStatus.UNCONFIRMED, effects
             )
         value = cast(dict[str, object], json.loads(row["result"]))
         return InvocationOutcome(
-            cast(str, row["plugin"]),
+            admission.plugin,
             invocation_id,
             RunStatus(value["status"]),
             effects,

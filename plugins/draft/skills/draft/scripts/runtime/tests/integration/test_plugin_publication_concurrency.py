@@ -152,3 +152,42 @@ host.execute_plan = stop_before_ownership
     assert repeat["effects"][0]["status"] == "unchanged"
     assert repeat["effects"][0]["operation_id"] == operation
     assert page.read_bytes() == content and page.stat().st_mtime_ns == mtime
+
+
+def test_invocation_admission_does_not_wait_for_shared_database_writer(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    import sqlite3
+
+    root, _, plugin = counter
+    enable(tmp_path, root, plugin)
+    identifier = "c" * 32
+    database = tmp_path / "state/draft/plugin-host/registry.sqlite3"
+    db = sqlite3.connect(database)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        stopped = cli(
+            tmp_path,
+            *_command(root, plugin, identifier),
+            guard="""
+import os
+from draft.plugin_host import runner
+runner.run_module = lambda host: os._exit(87)
+""",
+        )
+        assert stopped.returncode == 87, stopped.stdout + stopped.stderr
+        read = ("plugin", "receipt", identifier, "--root", str(root), "--experimental")
+        receipt = result(tmp_path, *read, no_wasm=True)
+        assert receipt["status"] == "unconfirmed"
+        assert receipt["effects"] == []
+    finally:
+        db.close()
+
+    same_request = cli(tmp_path, *_command(root, plugin, identifier), no_wasm=True)
+    assert json.loads(same_request.stdout) == receipt
+    command = list(_command(root, plugin, identifier))
+    command[command.index("--arguments") + 1] = '{"topic":"pages","target":"pages/other.md"}'
+    conflict = cli(tmp_path, *command, no_wasm=True)
+    assert conflict.returncode != 0
+    assert json.loads(conflict.stdout)["error"]["code"] == "plugin.invocation_conflict"
+    assert not (root / "pages/count.md").exists()
