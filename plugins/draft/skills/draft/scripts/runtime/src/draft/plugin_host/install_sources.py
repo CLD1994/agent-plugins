@@ -16,7 +16,7 @@ import sys
 import tarfile
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -139,7 +139,7 @@ _DEADLINE: ContextVar[float | None] = ContextVar("draft_install_source_deadline"
 
 
 @contextmanager
-def fetch_budget() -> Iterator[None]:
+def fetch_budget() -> Generator[None, None, None]:
     token = _DEADLINE.set(time.monotonic() + _TIMEOUT)
     try:
         yield
