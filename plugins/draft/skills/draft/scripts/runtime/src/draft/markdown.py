@@ -758,7 +758,7 @@ def list_item_content(line: str) -> str | None:
 
 
 def canonical_parent_navigation(graph: DraftGraph, child: Path) -> MarkdownLink | None:
-    """The earliest non-machine-block, non-image link in the declared parent to child."""
+    """在已声明父页中找子页的导航位置；旧格式沿用最早正文链接。"""
     from draft.graph import resolve_local_destination
 
     parent = graph.parents.get(child)
@@ -767,7 +767,7 @@ def canonical_parent_navigation(graph: DraftGraph, child: Path) -> MarkdownLink 
     page = graph.pages[parent]
     relation_spans = {relation.link.whole_span for relation in page.relations}
     best: MarkdownLink | None = None
-    for link in page.links:
+    for link in graph.parent_navigation_links(parent):
         if link.is_image or link.whole_span in relation_spans:
             continue
         try:
