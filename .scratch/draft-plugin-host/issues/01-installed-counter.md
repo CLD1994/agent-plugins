@@ -7,6 +7,10 @@
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
 **参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
+## 验收结果
+
+已按[整体验收记录](../acceptance-2026-12-19.md)用同一候选包核对本任务。验收结论只涵盖所列平台、接口与实际用例。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
@@ -14,7 +18,7 @@
 ---
 
 Status: ready-for-human
-Tracker-State: open
+Tracker-State: closed
 Design-Refs:
   - plugins/draft/docs/spec/runtime/interface.md
   - plugins/draft/docs/spec/runtime/admission-and-effects.md
@@ -67,7 +71,7 @@ Python 接口：`registry.list_commands(wiki: Path) -> tuple[CommandInfo, ...]` 
 本次实现用 `--experimental` 显式选择插件管理与执行入口，只在已登记隔离根验证；普通 Markdown 与候选根的产品范围仍待决定。以下编码用于本分支验证，不作为稳定 ABI 发布。
 
 - 安装来源是显式本地目录，含 `manifest.json`、`module.wasm` 和 `signature.ed25519`。调用者通过 `--publisher-key` 提供已信任的原始 Ed25519 公钥；签名覆盖原始清单与模块字节。完整身份由公钥指纹和清单短名构成，显示名不承担身份认证。复用成熟的 `cryptography` 验签，不自行实现密码算法。升级留待生命周期任务。
-- `install`、`enable`、`grant` 分别登记、启用和授权；`commands` 只读登记。`invoke ID COMMAND --arguments JSON --invocation-id ID` 通过同一运行路径处理显式命令和通知。机器本地 SQLite 记录包、启用、权限及回执，不放入 Wiki；Wiki 绑定规范路径和目录身份。
+- `install`、`enable`、`grant` 分别登记、启用和授权；`commands` 只读登记。`invoke ID COMMAND --arguments JSON --invocation-id ID` 通过同一运行路径处理显式命令和通知。本机登记保存包与启用状态，授权和调用记录独立保存为本机文件，不放入 Wiki。
 - 实验 ABI 使用 `draft_experimental_1` 的参数读取、查询页面、读取页面及发布函数。查询句柄只在当次调用有效。插件导出 `memory` 与 `run() -> i32`，没有 WASI。WAT 参考源码独立构建，运行包不携带它。
 - 当前预算为 10,000,000 fuel、16 MiB 内存、5 秒 Wasm 执行、4 MiB 模块和每次读写 1 MiB；宿主在每次调用重验权限，执行前与发布前检查期限。Wasm 中断不承诺打断本机文件系统调用。
 - 发布采用现有受管操作日志与写锁，加入 `plugin.publish` 操作类型。查询成员及已读内容作为输入证据，锁内重验后才写入；归属和单项结果单独记录。日志未能确认完成时报告未确认，不凭文件存在判定成功。

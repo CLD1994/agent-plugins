@@ -7,14 +7,18 @@
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
 **参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
+## 验收结果
+
+已按[整体验收记录](../acceptance-2026-12-19.md)用同一候选包核对本任务。验收结论只涵盖所列平台、接口与实际用例。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
 
 ---
 
-Status: ready-for-agent
-Tracker-State: open
+Status: ready-for-human
+Tracker-State: closed
 Design-Refs:
   - plugins/draft/docs/spec/runtime/admission-and-effects.md
   - plugins/draft/docs/spec/runtime/authority-and-projections.md
@@ -31,7 +35,7 @@ Blocked by:
 ## 文件
 
 - 新建 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/handoff.py` 与 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/handoff_worker.py`：授权、回执与单项辅助进程分离。复用 `plugins/draft/skills/draft/scripts/runtime/src/draft/trash_lifecycle.py`、`plugins/draft/skills/draft/scripts/runtime/src/draft/trash_package.py` 已有状态和包证据，不能同时走旧内置路径和插件路径。
-- 新建 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_handoff.py` 和 `plugins/draft/skills/draft/scripts/runtime/tests/fixtures/plugin_host/trash/`。
+- 新建 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_delegated_handoff.py` 和 `plugins/draft/skills/draft/scripts/runtime/tests/fixtures/plugin_host/trash/`。
 
 ## 接口与调用约定
 
@@ -103,10 +107,10 @@ Blocked by:
 
 ## 步骤与验收
 
-- [ ] 用临时条目确认真实适配器成功交接；无授权、任意路径及平台无法确认能力一律不发起。普通页面移入 Draft 自管回收站仍不需要插件。
-- [ ] 注入「可交接记录前」「可能交接后」「结果落盘后」三个断点。分别核对未发生、未确认、已确认；重启后只读查证不重发。不要用终止辅助进程的结果替代外部回执。
-- [ ] 在隔离库验证已有内置交接与参考插件不同时处理同一条记录；对可能重叠的路由不能证明互斥时不启用参考链路。保持现行到期、恢复与清理规则不变。
-- [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_handoff.py -q`。替身用于控制故障时点；记录实际成功交接的系统、适配器和独立读回。真实用户文件不参与；提交。
+- [x] 用临时条目确认真实适配器成功交接；无授权、任意路径及平台无法确认能力一律不发起。普通页面移入 Draft 自管回收站仍不需要插件。
+- [x] 注入「可交接记录前」「可能交接后」「结果落盘后」三个断点。分别核对未发生、未确认、已确认；重启后只读查证不重发。不要用终止辅助进程的结果替代外部回执。
+- [x] 在隔离库验证已有内置交接与参考插件不同时处理同一条记录；对可能重叠的路由不能证明互斥时不启用参考链路。保持现行到期、恢复与清理规则不变。
+- [x] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_delegated_handoff.py -q`。替身用于控制故障时点；记录实际成功交接的系统、适配器和独立读回。真实用户文件不参与；提交。
 
 ## Comments
 
