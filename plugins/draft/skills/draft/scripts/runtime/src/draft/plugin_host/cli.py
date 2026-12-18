@@ -105,6 +105,7 @@ def run(
             "commands": [asdict(item) for item in registry.list_commands(root)],
         }, 0
     if action == "receipt":
+        from draft.plugin_host.metadata_receipts import inspect_metadata_batches
         from draft.plugin_host.publication_receipts import inspect_publications
 
         receipt = registry.read_receipt(root, args.invocation_id)
@@ -112,6 +113,9 @@ def run(
         evidence = inspect_publications(root, receipt)
         if evidence:
             payload["publication_evidence"] = evidence
+        metadata_evidence = inspect_metadata_batches(root, receipt)
+        if metadata_evidence:
+            payload["metadata_evidence"] = metadata_evidence
         return payload, 0
     if action == "recover-publication":
         from draft.plugin_host.publication_receipts import recover_publication

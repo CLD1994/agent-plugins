@@ -78,6 +78,7 @@ class RunStatus(StrEnum):
 
 class EffectStatus(StrEnum):
     PUBLISHED = "published"
+    UPDATED = "updated"
     UNCHANGED = "unchanged"
     REJECTED = "rejected"
     UNCONFIRMED = "unconfirmed"
@@ -136,10 +137,18 @@ class EffectOutcome:
 
 
 @dataclass(frozen=True)
+class MetadataEffectOutcome:
+    targets: tuple[str, ...]
+    operation_id: str
+    status: EffectStatus
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class InvocationOutcome:
     plugin_id: str
     invocation_id: str
     status: RunStatus
-    effects: tuple[EffectOutcome, ...] = ()
+    effects: tuple[EffectOutcome | MetadataEffectOutcome, ...] = ()
     error: str | None = None
     notices: tuple[dict[str, str], ...] = field(default_factory=tuple)

@@ -125,6 +125,17 @@ def _run_module(host: HostSession) -> None:
                     raise DraftError("plugin.abi_invalid") from error
                 return host.publish(text(caller, ptr, size), content)
 
+            def metadata_read(
+                caller: wasmtime.Caller, ptr: int, size: int, mode: int, dest: int, capacity: int
+            ) -> int:
+                if mode not in (0, 1):
+                    raise DraftError("plugin.abi_invalid")
+                body = host.read_metadata(text(caller, ptr, size), whole_page=mode == 1)
+                return write(caller, dest, capacity, body)
+
+            def metadata_update(caller: wasmtime.Caller, ptr: int, size: int) -> int:
+                return host.update_metadata(read(caller, ptr, size))
+
             def bind(name: str, arity: int, action: Callable[..., int]) -> None:
                 def guarded(caller: wasmtime.Caller, *args: int) -> int:
                     nonlocal failure
@@ -146,16 +157,20 @@ def _run_module(host: HostSession) -> None:
                     access_caller=True,
                 )
 
-            for name, arity, action in (
-                ("argument", 4, argument),
-                ("setting", 4, setting),
-                ("context", 2, context),
-                ("pages", 4, pages),
-                ("page_count", 1, page_count),
-                ("page_read", 4, page_read),
-                ("publish", 4, publish),
-            ):
-                bind(name, arity, cast(Callable[..., int], action))
+            bind("argument", 4, argument)
+            bind("context", 2, context)
+            if host.metadata_mode:
+                bind("metadata_read", 5, metadata_read)
+                bind("metadata_update", 2, metadata_update)
+            else:
+                for name, arity, action in (
+                    ("setting", 4, setting),
+                    ("pages", 4, pages),
+                    ("page_count", 1, page_count),
+                    ("page_read", 4, page_read),
+                    ("publish", 4, publish),
+                ):
+                    bind(name, arity, cast(Callable[..., int], action))
             host.check_budget()
             timer = threading.Timer(
                 max(0, host.deadline - time.monotonic()), engine.increment_epoch

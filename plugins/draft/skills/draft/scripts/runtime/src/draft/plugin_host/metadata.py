@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from draft.errors import DraftError
 from draft.frontmatter import parse_frontmatter, write_frontmatter_plugin_fields
@@ -21,7 +23,7 @@ from draft.observations import (
 )
 from draft.operations import execute_plan, operation_protocol_metadata, sha256_bytes
 from draft.plan_effects import PlanAction, PlanEffect
-from draft.plugin_field_values import PluginFieldValue
+from draft.plugin_field_values import PluginFieldValue, serialize_plugin_field_value
 from draft.plugin_host.contracts import MAX_BYTES
 from draft.plugin_host.paths import checked_path, permits_read
 from draft.wiki_move_fs import open_wiki_directory
@@ -119,11 +121,60 @@ def observe_owned_metadata(
     return witness, fields
 
 
+def read_metadata_view(
+    root: Path, page: Path, authority: MetadataAuthority, *, whole_page: bool = False
+) -> tuple[MetadataRead, bytes]:
+    raw, witness, fields = _read_field_source(root, page, authority, whole_page=whole_page)
+    if whole_page:
+        return witness, raw
+    return witness, json.dumps(
+        {name: serialize_plugin_field_value(value) for name, value in fields.items()},
+        ensure_ascii=True,
+    ).encode()
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("duplicate member")
+        result[name] = value
+    return result
+
+
+def parse_metadata_edits(body: bytes) -> tuple[MetadataEdit, ...]:
+    from draft.plugin_host.paths import validate_relative
+
+    try:
+        parsed = cast(object, json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object))
+        if not isinstance(parsed, list) or not 1 <= len(cast(list[object], parsed)) <= 16:
+            raise ValueError("invalid edits")
+        edits: list[MetadataEdit] = []
+        for item in cast(list[object], parsed):
+            if not isinstance(item, dict):
+                raise ValueError("invalid edit")
+            record = cast(dict[str, object], item)
+            if set(record) != {"page", "fields"}:
+                raise ValueError("unknown edit member")
+            page, fields = record["page"], record["fields"]
+            if not isinstance(page, str) or not isinstance(fields, dict) or not fields:
+                raise ValueError("missing page or fields")
+            edits.append(MetadataEdit(validate_relative(page), cast(dict[str, object], fields)))
+        if len({edit.page for edit in edits}) != len(edits):
+            raise ValueError("repeated page")
+        return tuple(edits)
+    except (ValueError, RecursionError) as error:
+        raise DraftError("plugin.metadata_invalid") from error
+
+
 def commit_metadata_batch(
     root: Path,
     reads: Mapping[Path, MetadataRead],
     edits: tuple[MetadataEdit, ...],
     authorize: Callable[[], MetadataAuthority],
+    *,
+    operation_id: str | None = None,
+    invocation_id: str | None = None,
 ) -> OperationResult:
     """在同一把 Wiki 写锁内重验授权和观察，再形成一笔可恢复操作。
 
@@ -140,10 +191,13 @@ def commit_metadata_batch(
     if any(edit.page not in reads for edit in edits):
         raise DraftError("plugin.sources_changed", root)
     metadata = {
-        "operation_id": uuid.uuid4().hex,
+        "operation_id": operation_id or uuid.uuid4().hex,
+        "metadata_targets": json.dumps([edit.page.as_posix() for edit in edits]),
         "plugin_id": initial.owner,
         **operation_protocol_metadata(marker.state.page_protocol),
     }
+    if invocation_id is not None:
+        metadata["invocation_id"] = invocation_id
     admission = OperationPlan(
         kind=OperationKind.PLUGIN_METADATA,
         root=root,
@@ -178,7 +232,7 @@ def commit_metadata_batch(
                 after = write_frontmatter_plugin_fields(
                     raw.decode("utf-8"), edit.page, current.owner, edit.updates
                 ).encode("utf-8")
-            except ValueError as error:
+            except (ValueError, RecursionError) as error:
                 raise DraftError("plugin.metadata_invalid", edit.page) from error
             if after == raw:
                 continue

@@ -1675,7 +1675,7 @@ def main(
         return code
     from draft.confirmed_changes import collect_confirmed_changes
 
-    # YAML 核心操作先独立验收，插件写入仍只接受旧页面协议。
+    # YAML 已允许主动调用插件字段接口，自动通知和补办仍只用于旧页面协议。
     plugins_supported = (
         managed is not None and managed.marker.page_protocol is WikiPageProtocol.BLOCKQUOTE
     )
