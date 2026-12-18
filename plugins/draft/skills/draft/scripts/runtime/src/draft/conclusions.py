@@ -21,6 +21,7 @@ from draft.graph import (
     DraftGraph,
     MarkerSnapshot,
     MarkerState,
+    WikiPageProtocol,
     marker_bytes,
 )
 from draft.models import (
@@ -380,6 +381,10 @@ def plan_generation(
     conclusions_state/root_state、marker mutation before、after bytes 与观察清单全部
     来自同一 snapshot，不重新读取 live marker。
     """
+    if marker.state.page_protocol is not WikiPageProtocol.BLOCKQUOTE:
+        from draft.diagnostic_codes import CheckCode
+
+        raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, graph.root / MARKER_PATH)
     state = marker.state.conclusions_state
     root_state = marker.state.root_state
     confirmed = _confirmed_pages(graph)
@@ -458,7 +463,9 @@ def plan_generation(
                 index_text.encode("utf-8"),
             )
         )
-    next_marker = marker_bytes(root_state, ConclusionsState.GENERATED)
+    next_marker = marker_bytes(
+        root_state, ConclusionsState.GENERATED, protocol=marker.state.page_protocol
+    )
     mutations.append(
         FileMutation(
             MARKER_PATH,
