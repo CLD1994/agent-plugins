@@ -278,3 +278,28 @@ handoff.subprocess.run = launch
     retry = cli(tmp_path, *_invoke(root, plugin, expired, "2"))
     assert retry.returncode != 0
     assert set((tmp_path / "data/Trash/info").iterdir()) == before_info
+
+
+def test_invalid_reference_or_unverified_backend_cannot_stage_delivery(
+    tmp_path: Path,
+    pending: tuple[Path, str, str, dict[str, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, expired, _, _ = pending
+    _isolated_home(tmp_path, monkeypatch)
+    plugin = _install(tmp_path, root)
+    guard = """
+import send2trash
+def unsupported_backend(path):
+    raise AssertionError("an unverified backend must not run")
+send2trash.send2trash = unsupported_backend
+"""
+    for number, input_id, replacement, code in (
+        ("1", "../outside.md", "", "plugin.handoff_lookup_invalid"),
+        ("2", expired, guard, "plugin.platform_unverified"),
+    ):
+        rejected = cli(tmp_path, *_invoke(root, plugin, input_id, number), guard=replacement)
+        assert rejected.returncode != 0
+        assert json.loads(rejected.stdout)["error"] == code
+    assert read_handoff_claim(read_journal(operation_journal_path(root, expired)).metadata) is None
+    assert len(list((tmp_path / "data/Trash/info").iterdir())) == 1

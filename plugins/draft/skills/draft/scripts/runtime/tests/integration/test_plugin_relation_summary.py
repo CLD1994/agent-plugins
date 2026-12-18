@@ -50,6 +50,8 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
     provider_src = tmp_path / "relation.wat"
     provider_src.write_text("""
 (module
+ (import "draft_experimental_1" "context" (func $context (param i32 i32) (result i32)))
+ (import "draft_experimental_1" "emit_notice" (func $emit (param i32 i32 i32 i32) (result i32)))
  (import "draft_experimental_1" "metadata_read"
    (func $read (param i32 i32 i32 i32 i32) (result i32)))
  (import "draft_experimental_1" "capability_result" (func $result (param i32 i32) (result i32)))
@@ -57,10 +59,19 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
  (data (i32.const 0) "pages/a.md")
  (data (i32.const 64) "[true]")
  (data (i32.const 96) "[]")
+ (data (i32.const 128) "example.lookup@1")
  (func (export "run") (result i32)
-   (local $length i32) (local $p i32)
+   (local $length i32) (local $p i32) (local $context_size i32)
    (local.set $length (call $read (i32.const 0) (i32.const 10) (i32.const 1)
      (i32.const 4096) (i32.const 4096)))
+   (local.set $context_size (call $context (i32.const 16384) (i32.const 4096)))
+   (local.set $p (i32.const 16384))
+   (loop $notice
+     (if (i32.eq (i32.load (local.get $p)) (i32.const 0x646e696b))
+       (then (return (call $emit (i32.const 128) (i32.const 16) (i32.const 0) (i32.const 10)))))
+     (local.set $p (i32.add (local.get $p) (i32.const 1)))
+     (br_if $notice (i32.lt_u (local.get $p)
+       (i32.add (i32.const 16384) (local.get $context_size)))))
    (local.set $p (i32.const 4096))
    (loop $find
      (if (i64.eq (i64.load (local.get $p)) (i64.const 0x676e656c6c616863))
@@ -78,6 +89,8 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
             uses=(1,) if publisher else (),
             provides=() if publisher else (1,),
             publish=publisher,
+            subscriptions=("page.updated", "example.lookup@1") if publisher else ("page.updated",),
+            notices=() if publisher else ("example.lookup@1",),
         )
         plugin = manage(
             tmp_path,
@@ -103,7 +116,14 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
             )
         else:
             manage(
-                tmp_path, root, "grant", plugin, "--read", "pages", "--provide", "example.lookup@1"
+                tmp_path,
+                root,
+                "grant",
+                plugin,
+                "--read",
+                "pages/a.md",
+                "--provide",
+                "example.lookup@1",
             )
         return plugin
 
@@ -135,9 +155,24 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
     written = result(tmp_path, *metadata_invocation(root, writer, "1" * 32))
     assert written["effects"][0]["status"] == "updated"
     assert b'"challenges"' in a.read_bytes() and b'"challenged-by"' in b.read_bytes()
-    generated = run("c")
-    assert generated.returncode == 0, generated.stdout + generated.stderr
+    [relation_run, refresh] = written["plugin_runs"]
+    assert [relation_run["plugin_id"], refresh["plugin_id"]] == [provider, caller]
+    assert refresh["status"] == "completed" and refresh["effects"][0]["status"] == "published"
+    operation = written["effects"][0]["operation_id"]
+    assert {
+        (notice["kind"], notice["path"], notice["operation_id"]) for notice in refresh["notices"]
+    } == {
+        ("page.updated", "pages/a.md", operation),
+        ("page.updated", "pages/b.md", operation),
+        ("example.lookup@1", "pages/a.md", operation),
+    }
     assert "A challenges B." in summary.read_text()
+    current = summary.stat().st_mtime_ns
+    lookup = result(
+        tmp_path, "query", "page", "pages/summary.md", "--root", str(root), no_wasm=True
+    )
+    assert "plugin_runs" not in lookup
+    assert summary.stat().st_mtime_ns == current
     original = summary.read_bytes()
     stale = run(
         "d",
