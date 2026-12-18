@@ -70,7 +70,7 @@ Draft 按 Wiki 和已核验的插件身份记录授权。插件运行时，可�
 
 [发布决定](../../../discussions/plugin-event-architecture.md#已确认汇总插件直接调用通用接口发布产物) · [汇总业务提案](../../reactive-conclusions/proposal.md)
 
-[关系和汇总参考插件](relations-and-summary.md)用于验收页头关系保存、移页和可选查询。宿主独立交付：已有 Wiki 不需要安装参考插件或迁移，旧有关系读写、检查、移页与相关结论行为仍按现行规格执行。
+[关系和汇总参考插件](relations-and-summary.md)用于验收页头关系保存、移页和可选查询。首版受管理 Wiki 使用统一 YAML 页头；普通 Markdown Wiki 的正文和链接维护继续独立使用。格式与恢复记录不一致时，Draft 在写入前停止。
 
 ## 外部动作与回执
 
