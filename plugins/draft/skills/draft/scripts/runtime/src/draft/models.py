@@ -36,6 +36,7 @@ class OperationKind(StrEnum):
     ADOPT = "adopt"
     LINK_INDEX_UPDATE = "link-index.update"
     PLUGIN_PUBLISH = "plugin.publish"
+    PLUGIN_METADATA = "plugin.metadata"
 
 
 class LinkIndexResult(StrEnum):

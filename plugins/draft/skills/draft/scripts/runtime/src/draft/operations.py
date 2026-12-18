@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Generator, Mapping, Set
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -2591,6 +2591,7 @@ _GENERIC_STRUCTURAL_KINDS = frozenset(
         OperationKind.RELATION_REMOVE,
         OperationKind.GENERATE_CONCLUSIONS,
         OperationKind.PLUGIN_PUBLISH,
+        OperationKind.PLUGIN_METADATA,
     }
 )
 
@@ -4530,15 +4531,25 @@ def _verify_plan_observations(root: Path, journal: Journal) -> None:
         raise DraftError("operation.external_change", root / changed[0])
 
 
-def execute_plan(plan: OperationPlan) -> OperationResult:
-    result = _execute_plan(plan)
+def execute_plan(
+    plan: OperationPlan, *, refresh_metadata: Callable[[], OperationPlan] | None = None
+) -> OperationResult:
+    if (refresh_metadata is not None) != (plan.kind is OperationKind.PLUGIN_METADATA):
+        raise DraftError(OPERATION_PLAN_INVALID, plan.root)
+    if refresh_metadata is not None and (
+        plan.mutations or plan.observations.entries or plan.remove_empty_directories
+    ):
+        raise DraftError(OPERATION_PLAN_INVALID, plan.root)
+    result = _execute_plan(plan, refresh_metadata=refresh_metadata)
     from draft.confirmed_changes import record_confirmed_changes
 
     record_confirmed_changes(plan, result)
     return result
 
 
-def _execute_plan(plan: OperationPlan) -> OperationResult:
+def _execute_plan(
+    plan: OperationPlan, *, refresh_metadata: Callable[[], OperationPlan] | None = None
+) -> OperationResult:
     root = resolve_draft_root(plan.root)
     _validate_plan_paths(plan)
     verify_operation_page_format(root, plan.metadata)
@@ -4556,6 +4567,8 @@ def _execute_plan(plan: OperationPlan) -> OperationResult:
     directory = root / OPERATIONS_RELATIVE / operation_id
     existing_journal_path = directory / "journal.json"
     if existing_journal_path.is_file():
+        if refresh_metadata is not None:
+            raise DraftError("operation.id_conflict", directory)
         # 采用预先耐久创建的 allocating 日志（如 trash 恢复关联），保留其元数据。
         existing = read_journal(existing_journal_path)
         validate_preallocated_journal(plan, existing)
@@ -4582,15 +4595,42 @@ def _execute_plan(plan: OperationPlan) -> OperationResult:
             write_journal(with_phase(journal, OperationPhase.ROLLED_BACK))
             _clean_recovery_copies(journal)
         raise
+    allocation = journal
     try:
+        if refresh_metadata is not None:
+            current = refresh_metadata()
+            if (
+                current.kind is not plan.kind
+                or current.root != plan.root
+                or current.root_state is not plan.root_state
+                or current.metadata != plan.metadata
+                or current.remove_empty_directories
+                or any(entry.markdown_tree for entry in current.observations.entries)
+                or any(
+                    mutation.kind is not MutationKind.WRITE
+                    or mutation.before_sha256 is None
+                    or mutation.path.suffix != ".md"
+                    for mutation in current.mutations
+                )
+            ):
+                raise DraftError(OPERATION_PLAN_INVALID, root)
+            _validate_plan_paths(current)
+            verify_operation_page_format(root, current.metadata)
+            # 在正式记录读集以前，先核对锁内新计划所见的现状。
+            plan = current
+            journal = replace(journal, observations=current.observations)
         _verify_plan_observations(root, journal)
     except DraftError:
         # 首次业务变更前的复核失败：本次准备日志尚未授权任何根变更，安全终态化
         # 并释放锁，不遗留锁或中段日志。
-        write_journal(with_phase(journal, OperationPhase.ROLLED_BACK))
-        _clean_recovery_copies(journal)
+        write_journal(with_phase(allocation, OperationPhase.ROLLED_BACK))
+        _clean_recovery_copies(allocation)
         release_lock(root, operation_id)
         raise
+    if refresh_metadata is not None:
+        # 复核后的读集仍用 allocating→allocating 的原有更新边界。
+        # 耐久失败时保留锁与日志交给恢复，不冒称已经写入任何一页。
+        write_journal(journal)
     return _execute_allocated_plan(
         plan, journal, lock_already_held=True, retain_terminal_lock=False
     )
@@ -4602,6 +4642,8 @@ def execute_preallocated_plan(
     retain_terminal_lock: bool,
 ) -> OperationResult:
     """执行已经预分配并已持有写锁的计划；恢复包装层用以保留终态锁。"""
+    if plan.kind is OperationKind.PLUGIN_METADATA:
+        raise DraftError(OPERATION_PLAN_INVALID, plan.root)
     root = resolve_draft_root(plan.root)
     operation_id = require_plan_operation_id(plan)
     if read_lock(root) != operation_id:
