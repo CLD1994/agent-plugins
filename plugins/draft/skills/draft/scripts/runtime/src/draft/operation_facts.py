@@ -49,7 +49,7 @@ def load_operation_facts(
     模块按闭包拒绝。
     """
     from draft.checker import check_draft, check_graph
-    from draft.diagnostic_codes import CheckCode
+    from draft.diagnostic_codes import CheckCode, PageRoleReason
     from draft.graph import load_graph_tolerant
 
     resolved = resolve_draft_root(root)
@@ -61,8 +61,14 @@ def load_operation_facts(
             for issue in report.errors
             if not (
                 allow_hub_empty is not None
-                and issue.code == CheckCode.HUB_EMPTY.value
                 and issue.path == allow_hub_empty
+                and (
+                    issue.code == CheckCode.HUB_EMPTY.value
+                    or (
+                        issue.code == CheckCode.PAGE_ROLE_INVALID.value
+                        and issue.details == (PageRoleReason.EMPTY_NON_ROOT_HUB.value,)
+                    )
+                )
             )
         ]
         if errors and relation_repair:

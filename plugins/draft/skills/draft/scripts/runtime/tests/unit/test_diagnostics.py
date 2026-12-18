@@ -711,6 +711,24 @@ VALID_RENDER_CASES = [
     ),
     RenderCase(
         CheckIssue(
+            CheckCode.NAVIGATION_INVALID.value,
+            IssueSeverity.ERROR,
+            Path("index.md"),
+            7,
+            ("title_mismatch",),
+        ),
+    ),
+    RenderCase(
+        CheckIssue(
+            CheckCode.PAGE_ROLE_INVALID.value,
+            IssueSeverity.ERROR,
+            Path("pages/a.md"),
+            6,
+            ("leaf_has_children",),
+        ),
+    ),
+    RenderCase(
+        CheckIssue(
             CheckCode.CONCLUSIONS_NAVIGATION_INVALID.value,
             IssueSeverity.ERROR,
             Path("index.md"),
