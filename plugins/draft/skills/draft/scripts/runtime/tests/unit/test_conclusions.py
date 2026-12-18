@@ -183,3 +183,16 @@ def test_is_conclusions_nav_canonical_rejects_later_list_item(suffix: str) -> No
         f"- [结论汇总](conclusions.md)\n{suffix}"
     )
     assert not is_conclusions_nav_canonical(index, ROOT)
+
+
+def test_yaml_conclusions_keeps_both_sections_when_there_are_no_members() -> None:
+    from draft.conclusions import render_yaml_conclusions
+    from draft.graph import DraftGraph
+    from draft.yaml_page_io import read_yaml_page
+
+    result = read_yaml_page(
+        Path("conclusions.md"),
+        render_yaml_conclusions(DraftGraph(Path("/wiki"), {}, {}, {}, {}, {})),
+    )
+    assert result.body == "# 结论汇总\n\n## 已确认结论\n\n## 受质疑结论\n\n"
+    assert result.links == ()
