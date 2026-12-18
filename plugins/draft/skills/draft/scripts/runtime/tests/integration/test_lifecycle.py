@@ -1425,3 +1425,58 @@ def test_yaml_move_does_not_mistake_a_prose_reference_for_parent_navigation(
     assert "parent.navigation_missing" in {
         issue.code for issue in check_draft(root, marker_state=marker.state).errors
     }
+
+
+@pytest.mark.parametrize("generated", [False, True])
+def test_yaml_create_inserts_into_the_real_subtopic_section_and_keeps_crlf(
+    tmp_path: Path,
+    generated: bool,
+) -> None:
+    from draft.conclusions import render_yaml_conclusions
+    from draft.graph import (
+        DraftGraph,
+        WikiPageProtocol,
+        load_graph,
+        marker_bytes,
+        read_marker_snapshot,
+    )
+    from draft.observations import graph_observations
+    from draft.operations import execute_plan
+    from draft.page_create import plan_create_page
+    from draft.vocabulary import ConclusionsState, StatusCode
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(
+            RootState.REGISTERED,
+            ConclusionsState.GENERATED if generated else ConclusionsState.NOT_GENERATED,
+            protocol=WikiPageProtocol.YAML,
+        )
+    )
+    index = root / "index.md"
+    before = (
+        "---\r\nstatus: closed\r\nnote: 导航\r\n---\r\n# 入口\r\n\r\n"
+        "```markdown\r\n## 子主题\r\n```\r\n\r\n## 子主题\r\n"
+    ).encode()
+    reserved = "- [结论汇总](conclusions.md)\r\n".encode() if generated else b""
+    if generated:
+        (root / "conclusions.md").write_text(
+            render_yaml_conclusions(DraftGraph(root, {}, {}, {}, {}, {}))
+        )
+    index.write_bytes(before + reserved)
+    marker = read_marker_snapshot(root, allow_yaml=True)
+    graph = load_graph(root, marker_state=marker.state)
+    path = Path("pages/a.md")
+    plan = plan_create_page(
+        graph,
+        path,
+        title="新页",
+        status=StatusCode.PROPOSED,
+        root_state=RootState.REGISTERED,
+        observations=graph_observations(graph, marker=marker),
+    )
+    assert execute_plan(plan).phase is OperationPhase.COMPLETED
+    assert index.read_bytes() == before + "- [新页](pages/a.md)\r\n".encode() + reserved
+    children = load_graph(root, marker_state=marker.state).children[Path("index.md")]
+    assert children == (path,)
