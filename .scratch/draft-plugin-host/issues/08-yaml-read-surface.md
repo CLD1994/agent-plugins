@@ -20,6 +20,8 @@
 
 ---
 
-- [ ] 用旧包证明同一设置签名插件在 YAML 安装或入口被拒绝；新包中同一 YAML Wiki 可分别通过受限查找、页面和链接读取、普通设置。保持过滤、观察证据和页头写入只限自有命名空间。
-- [ ] 验授权缺失、公开页指向不可见私有页、设置被替换及查询成员变化。前两种不返回越权数据，后两种阻止发布过期派生页。复制 Wiki 仅保留普通设置，不复制本机授权。
-- [ ] 新建 `tests/integration/test_plugin_yaml_read_surface.py`；运行该用例及 `test_plugin_settings.py`。保存相同签名包和原 wheel 对照。
+- [x] 用旧包证明同一设置签名插件在 YAML 安装或入口被拒绝；新包中同一 YAML Wiki 可分别通过受限查找、页面和链接读取、普通设置。保持过滤、观察证据和页头写入只限自有命名空间。
+- [x] 验授权缺失、公开页指向不可见私有页、设置被替换及查询成员变化。前两种不返回越权数据，后两种阻止发布过期派生页。复制 Wiki 仅保留普通设置，不复制本机授权。
+- [x] 新建 `tests/integration/test_plugin_yaml_read_surface.py`；运行该用例及 `test_plugin_settings.py`。保存相同签名包和原 wheel 对照。
+
+[查看安装包验收记录](../acceptance-contract-2026-12-19.md)。

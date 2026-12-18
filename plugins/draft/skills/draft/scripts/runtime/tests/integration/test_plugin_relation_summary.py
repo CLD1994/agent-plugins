@@ -174,7 +174,7 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
     assert "plugin_runs" not in lookup
     assert summary.stat().st_mtime_ns == current
 
-    def latest(identifier: str, *, no_wasm: bool = False):
+    def latest(identifier: str, *, no_wasm: bool = False, guard: str = ""):
         return cli(
             tmp_path,
             "plugin",
@@ -188,6 +188,7 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
             identifier * 32,
             *scope,
             no_wasm=no_wasm,
+            guard=guard,
         )
 
     up_to_date = latest("4", no_wasm=True)
@@ -223,6 +224,45 @@ HostSession.publish = changed_source
     assert stale.returncode != 0
     assert json.loads(stale.stdout)["error"] == "plugin.sources_changed"
     assert summary.read_bytes() == original
+    rejected_refresh = latest(
+        "8",
+        guard=r"""
+from draft.plugin_host.host import HostSession
+
+publish = HostSession.publish
+
+def change_source_during_refresh(host, target, body):
+    with (host.wiki / "pages/a.md").open("ab") as source:
+        source.write(b"\nChanged again while generating.\n")
+    return publish(host, target, body)
+
+HostSession.publish = change_source_during_refresh
+""",
+    )
+    assert rejected_refresh.returncode != 0, rejected_refresh.stdout + rejected_refresh.stderr
+    assert rejected_refresh.stdout, rejected_refresh.stderr
+    rejected = json.loads(rejected_refresh.stdout)
+    assert rejected["error"]["code"] == "plugin.sources_changed"
+    assert "content" not in rejected
+    assert summary.read_bytes() == original
+    missing_receipt = latest(
+        "9",
+        guard="""
+from draft.plugin_host import registry
+
+def fail_receipt(*args, **kwargs):
+    raise OSError("test: receipt could not be saved")
+
+registry.finish_call = fail_receipt
+""",
+    )
+    assert missing_receipt.returncode != 0, missing_receipt.stdout + missing_receipt.stderr
+    outcome = json.loads(missing_receipt.stdout)
+    assert outcome["error"]["code"] == "plugin.receipt_write_failed"
+    assert "content" not in outcome
+    assert summary.read_bytes() != original
+    assert "A challenges B." in summary.read_text()
+    original = summary.read_bytes()
     manage(tmp_path, root, "disable", provider)
     failed = run("e")
     assert failed.returncode != 0 and summary.read_bytes() == original
