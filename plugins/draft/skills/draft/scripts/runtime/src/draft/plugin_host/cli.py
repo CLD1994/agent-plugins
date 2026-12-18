@@ -40,6 +40,8 @@ def add_commands(
         "grant",
         "revoke",
         "uninstall",
+        "uninstall-receipt",
+        "recover-uninstall",
         "invoke",
         "read-derived",
         "receipt",
@@ -58,6 +60,15 @@ def add_commands(
             parser.add_argument("package", type=Path)
             parser.add_argument("--publisher-key", type=Path, required=True)
             parser.add_argument("--upgrade", action="store_true")
+            parser.add_argument("--install-id")
+            parser.add_argument("--expect-installed", help="升级时须提供已安装包的 SHA-256 摘要")
+        elif name == "uninstall":
+            parser.add_argument("plugin_id")
+            parser.add_argument("--uninstall-id")
+        elif name in ("uninstall-receipt", "recover-uninstall"):
+            parser.add_argument("uninstall_id")
+        elif name == "install-receipt":
+            parser.add_argument("install_id")
         elif name in ("receipt", "recover-publication", "recover-metadata"):
             parser.add_argument("invocation_id")
             if name != "receipt":
@@ -247,6 +258,25 @@ def run(
             if runs:
                 payload["plugin_runs"] = runs
         return payload, 0 if outcome.status is RunStatus.COMPLETED else 3
+    if action in ("uninstall", "uninstall-receipt", "recover-uninstall"):
+        from draft.plugin_host import uninstallation
+
+        if action == "uninstall":
+            receipt = uninstallation.commit_uninstall(
+                root, args.plugin_id, args.uninstall_id, identity
+            )
+            receipt = uninstallation.recover_uninstall(root, receipt.uninstall_id, identity)
+        elif action == "uninstall-receipt":
+            receipt = uninstallation.read_uninstall_receipt(root, args.uninstall_id)
+        else:
+            receipt = uninstallation.recover_uninstall(root, args.uninstall_id, identity)
+        return {
+            "result_type": "plugin_registration"
+            if action == "uninstall"
+            else "plugin_uninstall_receipt",
+            "action": "uninstall",
+            **asdict(receipt),
+        }, 0
     registry.change_registration(
         root,
         args.plugin_id,
@@ -264,10 +294,6 @@ def run(
         "action": action,
         "plugin_id": args.plugin_id,
     }
-    if action == "uninstall":
-        from draft.plugin_host.compile_cache import cleanup
-
-        registration["cache_cleanup"] = cleanup(root, args.plugin_id)
     return registration, 0
 
 
