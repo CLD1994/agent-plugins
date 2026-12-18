@@ -5,17 +5,23 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import time
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
-from draft.confirmed_changes import ConfirmedWrite, changes_for_write
+from draft.confirmed_changes import ConfirmedWrite, changes_for_write, collect_confirmed_changes
 from draft.errors import DraftError
 from draft.paths import FilesystemProbe, select_managed_root
 from draft.plugin_host import registry
 from draft.plugin_host.capability_declarations import parse_interface_argument
-from draft.plugin_host.contracts import InvocationOutcome, InvocationRequest, RunStatus
+from draft.plugin_host.contracts import (
+    TIMEOUT_SECONDS,
+    InvocationOutcome,
+    InvocationRequest,
+    RunStatus,
+)
 from draft.plugin_host.package import parse_arguments
 
 
@@ -35,6 +41,7 @@ def add_commands(
         "receipt",
         "recover-publication",
         "recover-metadata",
+        "metadata-limit",
         "capabilities",
         "select-capability",
         "handoff-receipt",
@@ -49,6 +56,8 @@ def add_commands(
             parser.add_argument("invocation_id")
             if name != "receipt":
                 parser.add_argument("operation_id")
+        elif name == "metadata-limit":
+            parser.add_argument("--pages", type=int, help="维护者设置的单批最大页数")
         elif name == "handoff-receipt":
             parser.add_argument("trash_id", help="触发旧维护前已知的回收条目 ID")
             parser.add_argument("--expect", help="操作前保存的 lookup JSON，用于核对条目与 Wiki")
@@ -95,7 +104,7 @@ def run(
         probe=FilesystemProbe(),
     )
     root = managed.path
-    registry.wiki_identity(root)
+    identity = registry.wiki_identity(root)
     action = cast(str, args.plugin_command)
     if action == "install":
         plugin_id = registry.install(root, cwd / args.package, cwd / args.publisher_key)
@@ -118,10 +127,20 @@ def run(
         if metadata_evidence:
             payload["metadata_evidence"] = metadata_evidence
         return payload, 0
-    if action == "recover-metadata":
-        from draft.plugin_host.metadata_receipts import recover_metadata_before_write
+    if action == "metadata-limit":
+        from draft.plugin_host import batch_config
 
-        return asdict(recover_metadata_before_write(root, args.invocation_id, args.operation_id)), 0
+        directory = registry.state_directory()
+        if args.pages is not None:
+            batch_config.save_limit(directory, identity, args.pages)
+        return {
+            "result_type": "plugin_metadata_limit",
+            "pages": batch_config.read_limit(directory, identity),
+        }, 0
+    if action == "recover-metadata":
+        from draft.plugin_host.metadata_receipts import recover_metadata
+
+        return asdict(recover_metadata(root, args.invocation_id, args.operation_id)), 0
     if action == "recover-publication":
         from draft.plugin_host.publication_receipts import recover_publication
 
@@ -142,7 +161,6 @@ def run(
         resolution = discover_capability(root, args.plugin_id, interface, args.scope)
         return {"result_type": "plugin_capabilities", **asdict(resolution)}, 0
     if action == "invoke":
-        from draft.confirmed_changes import collect_confirmed_changes
         from draft.graph import WikiPageProtocol, read_marker
         from draft.plugin_host.service import invoke
 
@@ -207,17 +225,37 @@ def after_changes(
             reconcile_confirmed_writes,
         )
 
-        for write in changes:
-            outcomes.extend(
-                dispatch_notices(root, tuple(asdict(change) for change in changes_for_write(write)))
-            )
-        if maintenance:
-            reconcile_confirmed_writes(root)
-            outcomes.extend(
-                dispatch_maintenance(
-                    root, attempted=frozenset(outcome.plugin_id for outcome in outcomes)
+        marker = read_marker(root)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        with collect_confirmed_changes(persist_for_maintenance=True, marker=marker) as followups:
+
+            def deliver(write: ConfirmedWrite) -> None:
+                outcomes.extend(
+                    dispatch_notices(
+                        root,
+                        tuple(asdict(change) for change in changes_for_write(write)),
+                        origin_plugin=write.origin_plugin,
+                    )
                 )
-            )
+
+            def deliver_followups(start: int) -> int:
+                while start < len(followups) and time.monotonic() < deadline:
+                    deliver(followups[start])
+                    start += 1
+                return start
+
+            for write in changes:
+                deliver(write)
+            delivered = deliver_followups(0)
+            if maintenance and delivered == len(followups):
+                reconcile_confirmed_writes(root)
+                outcomes.extend(
+                    dispatch_maintenance(
+                        root, attempted=frozenset(outcome.plugin_id for outcome in outcomes)
+                    )
+                )
+                deliver_followups(delivered)
+        # 未投递的后续写入已有核心记录，下一次合格命令按现状补办。
         return [asdict(outcome) for outcome in outcomes]
     except (DraftError, OSError, sqlite3.Error, UnicodeError) as error:
         return [

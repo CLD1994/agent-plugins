@@ -252,7 +252,7 @@ def test_restored_files_are_not_confirmation_before_cleanup(
     assert "plugin_runs" not in recovered and read_lock(wiki) is None
 
 
-def test_notification_rechecks_permission_before_guest_receives_context(
+def test_notification_uses_command_start_permissions_until_next_command(
     tmp_path: Path,
     wiki: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -284,8 +284,15 @@ def test_notification_rechecks_permission_before_guest_receives_context(
     code = main(["move", "pages/b.md", "pages/c.md", "--root", str(wiki), "--json"])
     response = json.loads(capsys.readouterr().out)
     assert code == 0 and (wiki / "pages/c.md").exists()
-    assert response["plugin_runs"][0]["error"] == "plugin.permission_denied"
-    assert not (wiki / "pages/notices.md").exists()
+    assert response["plugin_runs"][0]["status"] == "completed"
+    assert response["plugin_runs"][0]["notices"]
+    target = wiki / "pages/notices.md"
+    before = target.read_bytes()
+    next_change = result(
+        tmp_path, "move", "pages/c.md", "pages/d.md", "--root", str(wiki), no_wasm=True
+    )
+    assert "plugin_runs" not in next_change
+    assert target.read_bytes() == before
 
 
 @pytest.mark.parametrize(

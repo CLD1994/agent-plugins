@@ -24,6 +24,7 @@ from draft.observations import (
 from draft.operations import execute_plan, operation_protocol_metadata, sha256_bytes
 from draft.plan_effects import PlanAction, PlanEffect
 from draft.plugin_field_values import PluginFieldValue, serialize_plugin_field_value
+from draft.plugin_host.batch_config import DEFAULT_PAGES
 from draft.plugin_host.contracts import MAX_BYTES
 from draft.plugin_host.paths import checked_path, permits_read
 from draft.wiki_move_fs import open_wiki_directory
@@ -142,15 +143,21 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def parse_metadata_edits(body: bytes) -> tuple[MetadataEdit, ...]:
+def parse_metadata_edits(body: bytes, page_limit: int = DEFAULT_PAGES) -> tuple[MetadataEdit, ...]:
     from draft.plugin_host.paths import validate_relative
 
     try:
         parsed = cast(object, json.loads(body.decode("utf-8"), object_pairs_hook=_unique_object))
-        if not isinstance(parsed, list) or not 1 <= len(cast(list[object], parsed)) <= 16:
+        if not isinstance(parsed, list) or not parsed:
             raise ValueError("invalid edits")
+        items = cast(list[object], parsed)
+        if len(items) > page_limit:
+            raise DraftError(
+                "plugin.metadata_limit_exceeded",
+                details=(f"requested_pages={len(items)}", f"effective_limit={page_limit}"),
+            )
         edits: list[MetadataEdit] = []
-        for item in cast(list[object], parsed):
+        for item in items:
             if not isinstance(item, dict):
                 raise ValueError("invalid edit")
             record = cast(dict[str, object], item)

@@ -69,6 +69,19 @@ scope.enter_context(durability_observer_scope(Pause()))
                     raise AssertionError(completed_early.stdout + completed_early.stderr)
                 assert monotonic() < until, "first Wiki did not reach its commit checkpoint"
                 sleep(0.01)
+            ordinary = result(
+                tmp_path,
+                "create",
+                "pages/c.md",
+                "--title",
+                "C",
+                "--status",
+                "proposed",
+                "--root",
+                str(b),
+                no_wasm=True,
+            )
+            assert ordinary["path"] == "pages/c.md" and not run_a.done()
             completed = cli(tmp_path, *metadata_invocation(b, plugin))
             assert completed.returncode == 0, completed.stdout + completed.stderr
             outcome = json.loads(completed.stdout)
@@ -229,3 +242,33 @@ host.commit_metadata_batch = pause_before_core
 
     assert first.result(timeout=10).returncode == 0
     assert metadata_receipt(tmp_path, root)["effects"][0]["status"] == "updated"
+
+
+def test_batch_limit_change_is_visible_to_the_next_invocation(tmp_path: Path) -> None:
+    root, plugin = install_metadata_writer(tmp_path)
+    guard = """
+import subprocess
+import sys
+from draft.plugin_host.host import HostSession
+
+update = HostSession.update_metadata
+def lower_limit_before_update(host, body):
+    subprocess.run(
+        [sys.executable, "-c", "from draft.cli import main; raise SystemExit(main())",
+         "plugin", "metadata-limit", "--pages", "1", "--root", str(host.wiki),
+         "--experimental", "--json"],
+        check=True, capture_output=True,
+    )
+    return update(host, body)
+HostSession.update_metadata = lower_limit_before_update
+"""
+    allowed = cli(tmp_path, *metadata_invocation(root, plugin), guard=guard)
+    assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+    committed = metadata_pages(root)
+    blocked = cli(tmp_path, *metadata_invocation(root, plugin, "b" * 32))
+    assert blocked.returncode == 3
+    outcome = json.loads(blocked.stdout)
+    assert outcome["error"] == "plugin.metadata_limit_exceeded"
+    assert outcome["details"] == ["requested_pages=2", "effective_limit=1"]
+    assert outcome["effects"] == []
+    assert metadata_pages(root) == committed

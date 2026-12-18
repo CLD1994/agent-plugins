@@ -76,10 +76,6 @@ def require_package_protocol(wiki: Path, runtime: RuntimeDeclaration) -> None:
     if read_marker(wiki).page_protocol is WikiPageProtocol.YAML and (
         set(runtime.capabilities)
         not in ({Capability.READ}, {Capability.READ, Capability.WRITE_METADATA})
-        or (
-            runtime.notification_command is not None
-            and Capability.WRITE_METADATA in runtime.capabilities
-        )
         or runtime.uses
         or runtime.provides
     ):
@@ -450,5 +446,11 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
     if outcome is None:
         return InvocationOutcome(admission.plugin, invocation_id, RunStatus.UNCONFIRMED, effects)
     return InvocationOutcome(
-        admission.plugin, invocation_id, outcome.status, effects, outcome.error, outcome.notices
+        admission.plugin,
+        invocation_id,
+        outcome.status,
+        effects,
+        outcome.error,
+        outcome.notices,
+        outcome.details,
     )
