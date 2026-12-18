@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 
 from draft.errors import DraftError
-from draft.graph import DraftGraph, MarkerSnapshot
-from draft.markdown import locate_status_value_span, parse_page, rewrite_link_destinations
+from draft.graph import DraftGraph, MarkerSnapshot, WikiPageProtocol, read_managed_page
+from draft.markdown import locate_status_value_span, rewrite_link_destinations
 from draft.models import (
     FileMutation,
     MutationKind,
@@ -18,6 +19,7 @@ from draft.models import (
     PageDocument,
     Relation,
     StatusCode,
+    StatusValue,
 )
 from draft.observations import (
     EMPTY_OBSERVATIONS,
@@ -47,12 +49,42 @@ def _target_marker_observations(
     )
 
 
+def _require_status_note(explanation: str | None) -> None:
+    if explanation is not None and any(
+        character in ("\r", "\n") or unicodedata.category(character).startswith("C")
+        for character in explanation
+    ):
+        raise DraftError("status.invalid_note")
+
+
+def replace_page_status(
+    protocol: WikiPageProtocol,
+    page: Path,
+    text: str,
+    code: StatusCode,
+    explanation: str | None,
+) -> str:
+    """按 Wiki 登记选定的格式修改状态字段；不改正文。"""
+    if protocol is WikiPageProtocol.BLOCKQUOTE:
+        return replace_status(text, code, explanation)
+
+    from draft.frontmatter import parse_frontmatter, rewrite_frontmatter
+
+    _require_status_note(explanation)
+    current = parse_frontmatter(text, page)
+    if current.metadata is None:
+        first = current.diagnostics[0]
+        raise DraftError(first.code, page, details=first.details, line=first.line)
+    note = current.metadata.note if explanation is None else (explanation or None)
+    if current.metadata.status == StatusValue(code, note):
+        return text
+    metadata = replace(current.metadata, status=StatusValue(code, note))
+    return rewrite_frontmatter(text, page, metadata)
+
+
 def replace_status(text: str, code: StatusCode, explanation: str | None) -> str:
     """替换状态值；explanation 为 None 时保留，为空字符串时清除。"""
-    if explanation is not None:
-        for ch in explanation:
-            if ch in ("\r", "\n") or unicodedata.category(ch).startswith("C"):
-                raise DraftError("status.invalid_note")
+    _require_status_note(explanation)
     span = locate_status_value_span(text)
     current = text[span.start : span.end]
     inner = current[1:-1]
@@ -170,7 +202,7 @@ def plan_set_status(
         explanation: str | None = ""
     else:
         explanation = note if note is not None else document.status.explanation
-    new_text = replace_status(document.text, code, explanation)
+    new_text = replace_page_status(graph.page_protocol, page, document.text, code, explanation)
     if new_text == document.text:
         return OperationPlan(
             kind=OperationKind.STATUS_SET,
@@ -181,7 +213,7 @@ def plan_set_status(
             effects=(),
         )
 
-    _validate_final_graph(resolved, page, new_text)
+    _validate_final_status(graph.page_protocol, page, new_text)
 
     after = new_text.encode("utf-8")
     plan = OperationPlan(
@@ -203,19 +235,18 @@ def plan_set_status(
     return plan
 
 
-def _validate_final_graph(root: Path, page: Path, new_text: str) -> None:
-    """验证目标页最终状态不变量：superseded 当且仅当声明 superseded_by。
-
-    全根健康由 load_operation_facts（registered 严格 / candidate 操作级）把关；
-    状态修改只拥有目标页自身的 superseded 一致性，不自动猜测或改写关系。
-    """
-    del root
-    updated_document = parse_page(page, new_text)
+def _validate_final_status(protocol: WikiPageProtocol, page: Path, new_text: str) -> None:
+    """验证目标页最终状态：superseded 当且仅当声明 superseded_by。"""
+    parsed = read_managed_page(protocol, page, new_text)
+    document = parsed.document
+    if document is None:
+        first = parsed.issues[0]
+        raise DraftError(first.code, page, details=first.details, line=first.line)
+    declared = document.relations if parsed.metadata is None else parsed.metadata.relations
     declares_superseded_by = any(
-        relation.code is RelationCode.SUPERSEDED_BY for relation in updated_document.relations
+        relation.code is RelationCode.SUPERSEDED_BY for relation in declared
     )
-    is_superseded = updated_document.status.code is StatusCode.SUPERSEDED
-    if declares_superseded_by != is_superseded:
+    if declares_superseded_by != (document.status.code is StatusCode.SUPERSEDED):
         raise DraftError("status.invalid_final_state", page)
 
 
