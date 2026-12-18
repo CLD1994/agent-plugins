@@ -58,6 +58,7 @@ _KINDS = frozenset(
         OperationKind.COLLAPSE,
         OperationKind.TRASH,
         OperationKind.RESTORE,
+        OperationKind.PLUGIN_METADATA,
     )
 )
 
@@ -143,6 +144,13 @@ def changes_for_write(write: ConfirmedWrite) -> tuple[ConfirmedChange, ...]:
         # 内置派生生成仅提供维护机会，不递归制造页面通知。
         return ()
     mutations = {mutation.path: mutation for mutation in plan.mutations if _page(mutation.path)}
+    if plan.kind is OperationKind.PLUGIN_METADATA:
+        # 字段写入不会改变正文链接。不能把页头里的链接形字符串当成链接变更。
+        return tuple(
+            ConfirmedChange(write.operation_id, ChangeKind.UPDATED, path.as_posix())
+            for path, mutation in sorted(mutations.items())
+            if mutation.before_sha256 != mutation.after_sha256
+        )
     moves = {
         effect.from_path: effect.to_path
         for effect in plan.effects

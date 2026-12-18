@@ -92,9 +92,12 @@ def wiki_identity(wiki: Path) -> str:
 
 def require_package_protocol(wiki: Path, runtime: RuntimeDeclaration) -> None:
     if read_marker(wiki).page_protocol is WikiPageProtocol.YAML and (
-        set(runtime.capabilities) != {Capability.READ, Capability.WRITE_METADATA}
-        or runtime.subscriptions
-        or runtime.notification_command is not None
+        set(runtime.capabilities)
+        not in ({Capability.READ}, {Capability.READ, Capability.WRITE_METADATA})
+        or (
+            runtime.notification_command is not None
+            and Capability.WRITE_METADATA in runtime.capabilities
+        )
         or runtime.uses
         or runtime.provides
     ):
