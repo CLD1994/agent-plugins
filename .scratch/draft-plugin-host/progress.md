@@ -1,5 +1,9 @@
 # Draft 插件宿主开发进度
 
+## 当前评审结论
+
+同一安装包通过原有三环境门禁；随后与提案逐条核对，复现了权限交集和关系来源证据两处差异。首版 CLI 与不同 Wiki 根的公开支持边界也未冻结。当前不建议合回提案分支。[复查记录](review-remaining-differences-2026-12-19.md)
+
 ## 提案复查后的整体验收
 
 任务 07–11 对应候选包已通过云端 Linux、WSL2 和项目 Dev Container 验收。[验收记录](acceptance-contract-2026-12-19.md)列出验证行为、候选摘要与环境结果；[提案分支的执行计划](https://github.com/CLD1994/agent-plugins/blob/cbc4ab8d12f9f11ac8a5791bcdb30f11053f44f9/.scratch/draft-plugin-host/map.md)为规则基准。
