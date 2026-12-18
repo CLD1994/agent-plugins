@@ -42,6 +42,11 @@ CREATE TABLE IF NOT EXISTS installations (
 CREATE TABLE IF NOT EXISTS install_receipts (
  wiki TEXT NOT NULL, request TEXT NOT NULL, fingerprint TEXT NOT NULL,
  result TEXT NOT NULL, PRIMARY KEY (wiki, request));
+CREATE TABLE IF NOT EXISTS uninstall_receipts (
+ sequence INTEGER PRIMARY KEY, wiki TEXT NOT NULL, request TEXT NOT NULL,
+ selector TEXT NOT NULL, plugin TEXT NOT NULL, grants TEXT NOT NULL, cache TEXT NOT NULL,
+ UNIQUE (wiki, request));
+CREATE INDEX IF NOT EXISTS uninstall_receipts_plugin ON uninstall_receipts (wiki, plugin, sequence);
 CREATE TABLE IF NOT EXISTS effects (
  wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
  target TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
@@ -74,6 +79,15 @@ def wiki_identity(wiki: Path) -> str:
     if state.page_protocol is WikiPageProtocol.YAML:
         scope += "\0yaml"
     return hashlib.sha256(scope.encode()).hexdigest()
+
+
+def require_wiki_identity(wiki: Path, identity: str) -> None:
+    try:
+        actual = wiki_identity(wiki)
+    except (OSError, DraftError) as error:
+        raise DraftError("plugin.root_scope_unverified") from error
+    if actual != identity:
+        raise DraftError("plugin.root_scope_unverified")
 
 
 def state_directory() -> Path:
@@ -219,11 +233,11 @@ def list_commands(wiki: Path) -> tuple[CommandInfo, ...]:
     )
 
 
-def read_install_receipt(wiki: Path, request_id: str) -> tuple[str, dict[str, object]] | None:
+def read_install_receipt(identity: str, request_id: str) -> tuple[str, dict[str, object]] | None:
     with database() as db:
         if db is None or not has_table(db, "install_receipts"):
             return None
-        return _install_receipt(db, wiki_identity(wiki), request_id)
+        return _install_receipt(db, identity, request_id)
 
 
 def _install_receipt(
@@ -242,13 +256,13 @@ def install_package(
     wiki: Path,
     package: tuple[bytes, bytes, bytes, bytes],
     *,
+    identity: str,
     allow_upgrade: bool = False,
     expected: str | None = None,
     request_id: str | None = None,
     fingerprint: str = "",
     source: dict[str, str] | None = None,
 ) -> dict[str, object]:
-    identity = wiki_identity(wiki)
     raw, module, signature, key = package
     digest = verify_package(raw, module, signature, key)
     manifest = parse_manifest(raw)
@@ -263,6 +277,7 @@ def install_package(
     }
     with database(write=True) as db:
         assert db is not None
+        require_wiki_identity(wiki, identity)
         if request_id is not None:
             prior_receipt = _install_receipt(db, identity, request_id)
             if prior_receipt is not None:
@@ -273,7 +288,7 @@ def install_package(
             "SELECT * FROM installations WHERE wiki=? AND plugin=?", (identity, plugin_id)
         ).fetchone()
         if previous is not None and previous["digest"] != digest:
-            if not allow_upgrade or (expected is not None and previous["digest"] != expected):
+            if not allow_upgrade or previous["digest"] != expected:
                 raise DraftError("plugin.upgrade_unverified")
             former = _decode(previous)
             if former.manifest.interface.split(".", 1)[0] != manifest.interface.split(".", 1)[0]:
@@ -288,6 +303,7 @@ def install_package(
                 and former.runtime.wiki_settings != runtime.wiki_settings
             ):
                 raise DraftError("plugin.upgrade_permissions_changed")
+            require_wiki_identity(wiki, identity)
             db.execute(
                 "UPDATE installations SET digest=?, manifest=?, module=?, signature=?, key=? "
                 "WHERE wiki=? AND plugin=?",
@@ -296,6 +312,7 @@ def install_package(
         elif previous is None:
             if allow_upgrade:
                 raise DraftError("plugin.not_installed")
+            require_wiki_identity(wiki, identity)
             save_grants(state_directory(), identity, plugin_id, Grants())
             db.execute(
                 "INSERT INTO installations VALUES (?,?,?,?,?,?,?,0,?,?)",
@@ -357,11 +374,6 @@ def change_registration(
             save_grants(state_directory(), *key, grants)
         elif action == "revoke":
             save_grants(state_directory(), *key, Grants())
-        elif action == "uninstall":
-            save_grants(state_directory(), *key, Grants())
-            db.execute("DELETE FROM capability_selections WHERE wiki=? AND caller=?", key)
-            db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
-            db.execute("DELETE FROM maintenance WHERE wiki=? AND plugin=?", key)
         else:
             raise DraftError("plugin.request_invalid")
 

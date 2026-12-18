@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, cast
 from draft.errors import DraftError
 from draft.plugin_host import registry
 from draft.plugin_host.call_record_files import read_record, replace_record
-from draft.plugin_host.running import claim_plugin
 
 if TYPE_CHECKING:
     from draft.plugin_host.host import HostSession
@@ -129,27 +128,24 @@ def compilation_config(host: HostSession) -> Generator[Path | None, None, None]:
                 )
 
 
-def cleanup(wiki: Path, plugin: str) -> str:
-    identity = registry.wiki_identity(wiki)
+def cleanup_claimed(identity: str, plugin: str) -> str:
+    """Remove known immutable cache files while the caller holds the plugin claim."""
     try:
-        with claim_plugin(identity, plugin) as acquired:
-            if not acquired:
-                return "deferred"
-            path = _location(identity, plugin)
-            owned = _read(path)
-            for relative, digest in tuple(owned.items()):
-                leaf = path / "artifacts" / relative
-                try:
-                    if _digest(leaf) != digest:
-                        continue
-                    leaf.unlink()
-                except FileNotFoundError:
-                    pass
-                except (ValueError, OSError):
+        path = _location(identity, plugin)
+        owned = _read(path)
+        for relative, digest in tuple(owned.items()):
+            leaf = path / "artifacts" / relative
+            try:
+                if _digest(leaf) != digest:
                     continue
-                del owned[relative]
-            if (path / "owned.json").exists():
-                replace_record(registry.state_directory(), _safe(path / "owned.json"), dict(owned))
+                leaf.unlink()
+            except FileNotFoundError:
+                pass
+            except (ValueError, OSError):
+                continue
+            del owned[relative]
+        if (path / "owned.json").exists():
+            replace_record(registry.state_directory(), _safe(path / "owned.json"), dict(owned))
     except (DraftError, OSError, ValueError):
         return "deferred"
     return "preserved_unverified" if owned else "complete"

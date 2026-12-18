@@ -103,14 +103,43 @@ def test_approved_upgrade_keeps_scope_and_rollback_keeps_revocation(tmp_path: Pa
     new = _pack(tmp_path, "0.1.1")
     old_args = (str(old), "--publisher-key", str(old / "publisher.pub"))
     new_args = (str(new), "--publisher-key", str(new / "publisher.pub"))
-    plugin = manage(tmp_path, root, "install", *old_args)["plugin_id"]
+    old_install = manage(tmp_path, root, "install", *old_args)
+    plugin = old_install["plugin_id"]
     enable(tmp_path, root, plugin)
     explicit = cli(tmp_path, "plugin", "install", *new_args, *target)
     assert json.loads(explicit.stdout)["error"]["code"] == "plugin.upgrade_unverified"
-    assert manage(tmp_path, root, "install", *new_args, "--upgrade")["plugin_id"] == plugin
+    omitted = cli(tmp_path, "plugin", "install", *new_args, "--upgrade", *target)
+    assert json.loads(omitted.stdout)["error"]["code"] == "plugin.source_invalid"
+    updated = manage(
+        tmp_path,
+        root,
+        "install",
+        *new_args,
+        "--upgrade",
+        "--expect-installed",
+        old_install["digest"],
+    )
+    assert updated["plugin_id"] == plugin
+    third = _pack(tmp_path, "0.1.2")
+    stale = cli(
+        tmp_path,
+        "plugin",
+        "install",
+        str(third),
+        "--publisher-key",
+        str(third / "publisher.pub"),
+        "--upgrade",
+        "--expect-installed",
+        old_install["digest"],
+        *target,
+    )
+    assert json.loads(stale.stdout)["error"]["code"] == "plugin.upgrade_unverified"
     allowed = _invoke(tmp_path, root, plugin, "5")
     assert allowed.returncode == 0, allowed.stdout + allowed.stderr
     manage(tmp_path, root, "revoke", plugin)
-    assert manage(tmp_path, root, "install", *old_args, "--upgrade")["plugin_id"] == plugin
+    restored = manage(
+        tmp_path, root, "install", *old_args, "--upgrade", "--expect-installed", updated["digest"]
+    )
+    assert restored["plugin_id"] == plugin
     denied = _invoke(tmp_path, root, plugin, "6")
     assert json.loads(denied.stdout)["error"]["code"] == "plugin.permission_denied"

@@ -12,7 +12,7 @@ from typing import cast
 from draft.errors import DraftError
 from draft.plugin_host import registry
 from draft.plugin_host.call_record_files import CALL_ID, create_record, read_record, record_path
-from draft.plugin_host.install_sources import RemoteSource
+from draft.plugin_host.install_sources import RemoteSource, fetch_budget
 from draft.plugin_host.package import read_package, read_package_file
 
 
@@ -48,7 +48,7 @@ def _pin(
 def inspect_install(wiki: Path, request_id: str) -> dict[str, object]:
     identity = registry.wiki_identity(wiki)
     path = record_path(registry.state_directory(), identity, "install-sources", request_id)
-    receipt = registry.read_install_receipt(wiki, request_id)
+    receipt = registry.read_install_receipt(identity, request_id)
     if receipt is not None:
         return receipt[1]
     pinned = read_record(path, max_bytes=32768)
@@ -72,10 +72,13 @@ def install(
     identity = registry.wiki_identity(wiki)
     if request_id is not None and not CALL_ID.fullmatch(request_id):
         raise DraftError("plugin.invocation_invalid")
-    if expected is not None and (not upgrade or not re.fullmatch("[0-9a-f]{64}", expected)):
+    if upgrade != (expected is not None) or (
+        expected is not None and not re.fullmatch("[0-9a-f]{64}", expected)
+    ):
         raise DraftError("plugin.source_invalid")
     if isinstance(package, Path):
         content = read_package(package, key_path)
+        registry.require_wiki_identity(wiki, identity)
         fingerprint = hashlib.sha256(
             json.dumps([str(package.resolve()), upgrade, expected]).encode()
             + b"".join(hashlib.sha256(part).digest() for part in content)
@@ -87,12 +90,13 @@ def install(
         return registry.install_package(
             wiki,
             content,
+            identity=identity,
             allow_upgrade=upgrade,
             expected=expected,
             request_id=request_id,
             fingerprint=fingerprint,
         )
-    if request_id is None or (upgrade and expected is None):
+    if request_id is None:
         raise DraftError("plugin.source_invalid")
     key = read_package_file(key_path, 32)
     if len(key) != 32:
@@ -102,22 +106,24 @@ def install(
     ).hexdigest()
     directory = registry.state_directory()
     path = record_path(directory, identity, "install-sources", request_id)
-    receipt = registry.read_install_receipt(wiki, request_id)
+    receipt = registry.read_install_receipt(identity, request_id)
     if receipt is not None:
         if receipt[0] != fingerprint:
             raise DraftError("plugin.install_request_changed")
+        registry.require_wiki_identity(wiki, identity)
         return receipt[1]
-    record = read_record(path, max_bytes=32768)
-    if record is None:
-        resolved = {**asdict(package), **package.resolve()}
-        record = _pin(directory, path, fingerprint, resolved)
-    source = _resolution(record, fingerprint)
-    payload = package.read({k: v for k, v in source.items() if k not in asdict(package)})
-    if registry.wiki_identity(wiki) != identity:
-        raise DraftError("plugin.root_scope_unverified")
+    with fetch_budget():
+        record = read_record(path, max_bytes=32768)
+        if record is None:
+            resolved = {**asdict(package), **package.resolve()}
+            record = _pin(directory, path, fingerprint, resolved)
+        source = _resolution(record, fingerprint)
+        payload = package.read({k: v for k, v in source.items() if k not in asdict(package)})
+    registry.require_wiki_identity(wiki, identity)
     return registry.install_package(
         wiki,
         (*payload, key),
+        identity=identity,
         allow_upgrade=upgrade,
         expected=expected,
         request_id=request_id,

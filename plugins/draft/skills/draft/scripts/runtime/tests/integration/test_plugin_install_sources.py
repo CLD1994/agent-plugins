@@ -278,3 +278,102 @@ def test_bad_signature_and_wrong_expected_digest_leave_previous_installation(
         tmp_path, *_args(root, uuid.uuid4().hex, key, *args, installed["digest"]), no_wasm=True
     )
     assert ok["plugin_id"] == installed["plugin_id"] and ok["digest"] != installed["digest"]
+
+
+def test_install_does_not_change_selected_wiki_after_normal_folder_replacement(
+    tmp_path: Path,
+    bundle: tuple[Path, Path, Path, Path],
+) -> None:
+    root, package, key, _ = bundle
+    replacement = tmp_path / "other-wiki"
+    result(tmp_path, "init", str(replacement), "--experimental-yaml")
+    request = uuid.uuid4().hex
+    # Both directories are ordinary registered test Wikis.
+    swapped = cli(
+        tmp_path,
+        *_args(root, request, key, str(package)),
+        no_wasm=True,
+        guard=f"""
+from pathlib import Path
+from draft.plugin_host import registry
+original = registry.install_package
+def relocated(wiki, *args, **kwargs):
+    wiki.rename(wiki.with_name("original-wiki"))
+    Path({str(replacement)!r}).rename(wiki)
+    return original(wiki, *args, **kwargs)
+registry.install_package = relocated
+""",
+    )
+    assert json.loads(swapped.stdout)["error"]["code"] == "plugin.root_scope_unverified"
+    assert result(tmp_path, *_receipt(root, request), no_wasm=True)["status"] == "not_recorded"
+    commands = result(
+        tmp_path, "plugin", "commands", "--root", str(root), "--experimental", no_wasm=True
+    )
+    assert commands["commands"] == []
+
+
+def test_git_install_stops_when_ordinary_workspace_exceeds_lowered_test_budget(
+    tmp_path: Path,
+    bundle: tuple[Path, Path, Path, Path],
+) -> None:
+    root, _, key, repo = bundle
+    request = uuid.uuid4().hex
+    args = _args(root, request, key, "--git", str(repo), "--ref", "v1", "--subdir", "dist")
+    quota = cli(
+        tmp_path,
+        *args,
+        no_wasm=True,
+        guard=f"""
+from pathlib import Path
+import tempfile
+from draft.plugin_host import install_sources
+tempfile.tempdir = Path({str(tmp_path)!r})
+install_sources._GIT_WORK_MAX = 128
+""",
+    )
+    assert json.loads(quota.stdout)["error"]["code"] == "plugin.source_limit_exceeded"
+    assert result(tmp_path, *_receipt(root, request), no_wasm=True)["status"] == "unconfirmed"
+    assert list(tmp_path.glob("draft-git-*")) == []
+    commands = result(
+        tmp_path,
+        "plugin",
+        "commands",
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert commands["commands"] == []
+    assert result(tmp_path, *args, no_wasm=True)["status"] == "installed"
+
+
+def test_budget_expires_before_fetching_archive_when_resolution_has_used_it(
+    tmp_path: Path,
+    bundle: tuple[Path, Path, Path, Path],
+    registry_server: tuple[str, dict[str, bytes], list[str]],
+) -> None:
+    root, package, key, _ = bundle
+    origin, responses, requests = registry_server
+    _npm(responses, origin, _archive(package))
+    request = uuid.uuid4().hex
+    args = _args(root, request, key, "--npm", "sample@1.0.0", "--registry", origin)
+    stopped = cli(
+        tmp_path,
+        *args,
+        no_wasm=True,
+        guard="""
+import time
+from draft.plugin_host import install_sources
+original = install_sources.RemoteSource.resolve
+def completed_at_deadline(self):
+    value = original(self)
+    install_sources._DEADLINE.set(time.monotonic() - 1)
+    return value
+install_sources.RemoteSource.resolve = completed_at_deadline
+""",
+    )
+    assert json.loads(stopped.stdout)["error"]["code"] == "plugin.source_timeout"
+    assert requests == ["/sample/1.0.0"]
+    assert result(tmp_path, *_receipt(root, request), no_wasm=True)["status"] == "unconfirmed"
+    assert result(tmp_path, *args, no_wasm=True)["status"] == "installed"
+    assert requests == ["/sample/1.0.0", "/sample.tgz"]

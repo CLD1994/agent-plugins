@@ -158,6 +158,26 @@ def save_grants(directory: Path, wiki: str, plugin: str, grants: Grants) -> None
             pending.unlink(missing_ok=True)
 
 
+def remove_grants(directory: Path, wiki: str, plugin: str) -> None:
+    """Remove an inactive installation's grant file under the registry writer."""
+    path = grant_path(directory, wiki, plugin)
+    _check_path(path)
+    try:
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(mode):
+                raise DraftError("plugin.state_invalid")
+            path.unlink(missing_ok=True)
+        # An earlier cleanup may have stopped immediately after unlinking.
+        if path.parent.is_dir():
+            _sync_directory(path.parent)
+    except OSError as error:
+        raise DraftError("plugin.state_invalid") from error
+
+
 def _sync_directory(directory: Path) -> None:
     if os.name == "posix":
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)

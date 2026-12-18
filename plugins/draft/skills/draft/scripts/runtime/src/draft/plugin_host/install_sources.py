@@ -10,10 +10,15 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
-import urllib.request
+import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
@@ -129,52 +134,143 @@ def _valid_tag(tag: str) -> bool:
     )
 
 
-def _git(cwd: Path, *args: str) -> bytes:
+_GIT_WORK_MAX = 64 * 1024 * 1024
+_DEADLINE: ContextVar[float | None] = ContextVar("draft_install_source_deadline", default=None)
+
+
+@contextmanager
+def fetch_budget() -> Iterator[None]:
+    token = _DEADLINE.set(time.monotonic() + _TIMEOUT)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
+def _work_size(path: Path, limit: int) -> int:
+    total = 0
+    for base, _, names in os.walk(path, followlinks=False):
+        for name in names:
+            try:
+                total += (Path(base) / name).lstat().st_size
+            except FileNotFoundError:
+                continue
+            if total > limit:
+                return total
+    return total
+
+
+def _stop_fetch(process: subprocess.Popen[bytes]) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except ProcessLookupError:
+        pass
+    finally:
+        process.wait()
+
+
+def _fetch_command(
+    args: Sequence[str],
+    output_limit: int,
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    watch: Path | None = None,
+) -> bytes:
+    deadline = _DEADLINE.get()
+    if deadline is None:
+        deadline = time.monotonic() + _TIMEOUT
+    if time.monotonic() >= deadline:
+        raise DraftError("plugin.source_timeout")
+    try:
+        with (
+            tempfile.TemporaryFile() as output,
+            subprocess.Popen(
+                args,
+                cwd=cwd,
+                env=env,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=os.name == "posix",
+            ) as process,
+        ):
+            finished = False
+            try:
+                while True:
+                    size = os.fstat(output.fileno()).st_size
+                    if size > output_limit or (
+                        watch is not None and _work_size(watch, _GIT_WORK_MAX) > _GIT_WORK_MAX
+                    ):
+                        raise DraftError("plugin.source_limit_exceeded")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise DraftError("plugin.source_timeout")
+                    code = process.poll()
+                    if code is not None:
+                        # The writer may have finished between the size sample and this poll.
+                        if os.fstat(output.fileno()).st_size > output_limit or (
+                            watch is not None and _work_size(watch, _GIT_WORK_MAX) > _GIT_WORK_MAX
+                        ):
+                            raise DraftError("plugin.source_limit_exceeded")
+                        if code != 0:
+                            raise DraftError("plugin.source_unavailable")
+                        finished = True
+                        output.seek(0)
+                        return output.read(output_limit)
+                    time.sleep(min(0.025, remaining))
+            finally:
+                if not finished:
+                    _stop_fetch(process)
+    except OSError as error:
+        raise DraftError("plugin.source_unavailable") from error
+
+
+def _git(cwd: Path, *args: str, watch: Path | None = None, output_limit: int = 65536) -> bytes:
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
         GIT_TERMINAL_PROMPT="0",
         GIT_ALLOW_PROTOCOL="https:file",
+        GIT_CEILING_DIRECTORIES=str(cwd.parent),
     )
-    try:
-        return subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=" + os.devnull,
-                "-c",
-                "http.followRedirects=false",
-                "-c",
-                "credential.helper=",
-                *args,
-            ],
-            cwd=cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            check=True,
-            timeout=_TIMEOUT,
-        ).stdout
-    except (OSError, subprocess.SubprocessError) as error:
-        raise DraftError("plugin.source_unavailable") from error
+    return _fetch_command(
+        [
+            "git",
+            "-c",
+            "core.hooksPath=" + os.devnull,
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            "credential.helper=",
+            *args,
+        ],
+        output_limit,
+        cwd=cwd,
+        env=env,
+        watch=watch,
+    )
 
 
 def _resolve_git(source: RemoteSource) -> str:
     if _OID.fullmatch(source.revision):
         return source.revision
     tag = "refs/tags/" + source.revision.removeprefix("refs/tags/")
-    output = _git(
-        Path(tempfile.gettempdir()),
-        "ls-remote",
-        "--exit-code",
-        "--tags",
-        "--",
-        source.location,
-        tag,
-        tag + "^{}",
-    )
+    with tempfile.TemporaryDirectory(prefix="draft-git-ref-") as directory:
+        output = _git(
+            Path(directory),
+            "ls-remote",
+            "--exit-code",
+            "--tags",
+            "--",
+            source.location,
+            tag,
+            tag + "^{}",
+        )
     # An annotated tag advertises both its object and the peeled commit.
     refs: dict[bytes, str] = {}
     try:
@@ -207,8 +303,9 @@ def _read_git(source: RemoteSource, commit: str) -> dict[str, bytes]:
             "--",
             source.location,
             commit,
+            watch=cwd,
         )
-        if _git(cwd, "cat-file", "-t", commit).strip() != b"commit":
+        if _git(cwd, "cat-file", "-t", commit, watch=cwd).strip() != b"commit":
             raise DraftError("plugin.source_invalid")
         files: dict[str, bytes] = {}
         for name, limit in _FILE_LIMITS.items():
@@ -225,38 +322,24 @@ def _read_git(source: RemoteSource, commit: str) -> dict[str, bytes]:
             ):
                 raise DraftError("plugin.source_invalid")
             blob = raw.decode("ascii")
-            if not _OID.fullmatch(blob) or int(_git(cwd, "cat-file", "-s", blob)) > limit:
+            if (
+                not _OID.fullmatch(blob)
+                or int(_git(cwd, "cat-file", "-s", blob, watch=cwd)) > limit
+            ):
                 raise DraftError("plugin.source_invalid")
-            body = _git(cwd, "cat-file", "blob", blob)
+            body = _git(cwd, "cat-file", "blob", blob, watch=cwd, output_limit=limit)
             if len(body) > limit:
                 raise DraftError("plugin.source_invalid")
             files[name] = body
         return files
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: object,
-        newurl: str,
-    ) -> None:
-        return None
-
-
 def _get(url: str, limit: int) -> bytes:
     _origin(url)
-    try:
-        with urllib.request.build_opener(_NoRedirect()).open(url, timeout=_TIMEOUT) as response:
-            data = cast(bytes, response.read(limit + 1))
-    except (OSError, ValueError) as error:
-        raise DraftError("plugin.source_unavailable") from error
-    if len(data) > limit:
-        raise DraftError("plugin.source_invalid")
-    return data
+    return _fetch_command(
+        [sys.executable, "-m", "draft.plugin_host.install_http", url, str(limit + 1)],
+        limit,
+    )
 
 
 def _resolve_npm(source: RemoteSource) -> dict[str, str]:
