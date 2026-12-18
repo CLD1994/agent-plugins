@@ -9,14 +9,13 @@ import sqlite3
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
 from draft.errors import DraftError
 from draft.graph import WikiPageProtocol, read_marker
 from draft.models import RootState
-from draft.plugin_host import call_admissions
+from draft.plugin_host import call_admissions, call_results
 from draft.plugin_host.contracts import (
     Capability,
     CapabilityInterface,
@@ -40,9 +39,6 @@ CREATE TABLE IF NOT EXISTS installations (
  manifest BLOB NOT NULL, module BLOB NOT NULL, signature BLOB NOT NULL, key BLOB NOT NULL,
  enabled INTEGER NOT NULL, reads TEXT NOT NULL, publishes TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
-CREATE TABLE IF NOT EXISTS invocation_results (
- wiki TEXT NOT NULL, invocation TEXT NOT NULL, result TEXT NOT NULL,
- PRIMARY KEY (wiki, invocation));
 CREATE TABLE IF NOT EXISTS effects (
  wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
  target TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
@@ -309,7 +305,9 @@ def require_authorized(plugin: InstalledPlugin) -> None:
         raise DraftError("plugin.permission_denied")
 
 
-def begin_call(wiki: Path, request: InvocationRequest, digest: str) -> bool:
+def begin_call(
+    wiki: Path, request: InvocationRequest, digest: str, *, maintenance_generation: str | None
+) -> bool:
     identity = wiki_identity(wiki)
     # Do not silently reuse a call number from an older experimental installation.
     with database() as db:
@@ -323,24 +321,17 @@ def begin_call(wiki: Path, request: InvocationRequest, digest: str) -> bool:
             is not None
         ):
             raise DraftError("plugin.state_invalid")
-    return call_admissions.record_admission(state_directory(), identity, request, digest)
+    return call_admissions.record_admission(
+        state_directory(), identity, request, digest, maintenance_generation
+    )
 
 
 def finish_call(
     wiki: Path, outcome: InvocationOutcome, *, maintenance_generation: str | None = None
 ) -> None:
-    identity = wiki_identity(wiki)
-    with database(write=True) as db:
-        assert db is not None
-        db.execute(
-            "INSERT INTO invocation_results VALUES (?,?,?)",
-            (identity, outcome.invocation_id, json.dumps(asdict(outcome))),
-        )
-        if maintenance_generation is not None and outcome.status is RunStatus.COMPLETED:
-            db.execute(
-                "DELETE FROM maintenance WHERE wiki=? AND plugin=? AND generation=?",
-                (identity, outcome.plugin_id, maintenance_generation),
-            )
+    call_results.save_result(
+        state_directory(), wiki_identity(wiki), outcome, maintenance_generation
+    )
 
 
 def has_enabled_installations(wiki: Path) -> bool:
@@ -397,22 +388,22 @@ def queue_confirmed_write(
 
 
 def pending_maintenance(wiki: Path) -> dict[str, str]:
+    identity = wiki_identity(wiki)
     with database() as db:
-        if (
-            db is None
-            or db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='maintenance'"
-            ).fetchone()
-            is None
-        ):
-            # 较早的实验登记没有维护表，也没有可重放的通知队列。
+        if db is None or not has_table(db, "maintenance"):
             return {}
-        return {
+        queued = {
             str(row["plugin"]): str(row["generation"])
             for row in db.execute(
-                "SELECT plugin, generation FROM maintenance WHERE wiki=?", (wiki_identity(wiki),)
+                "SELECT plugin, generation FROM maintenance WHERE wiki=?", (identity,)
             )
         }
+    directory = state_directory()
+    return {
+        plugin: generation
+        for plugin, generation in queued.items()
+        if call_results.completed_maintenance(directory, identity, plugin, generation) is None
+    }
 
 
 def require_confirmed_effects(wiki: Path, plugin_id: str) -> None:
@@ -442,17 +433,11 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
     admission = call_admissions.read_admission(state_directory(), identity, invocation_id)
     if admission is None:
         raise DraftError("plugin.receipt_missing")
+    outcome = call_results.read_result(state_directory(), identity, invocation_id, admission)
     with database() as db:
         if db is None:
             raise DraftError("plugin.state_invalid")
         key = (identity, invocation_id)
-        row = (
-            db.execute(
-                "SELECT result FROM invocation_results WHERE wiki=? AND invocation=?", key
-            ).fetchone()
-            if has_table(db, "invocation_results")
-            else None
-        )
         by_position: dict[int, EffectOutcome | MetadataEffectOutcome] = {
             int(item["position"]): EffectOutcome(
                 cast(str, item["target"]),
@@ -476,16 +461,8 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
                     cast(str | None, item["error"]),
                 )
         effects = tuple(by_position[position] for position in sorted(by_position))
-        if row is None:
-            return InvocationOutcome(
-                admission.plugin, invocation_id, RunStatus.UNCONFIRMED, effects
-            )
-        value = cast(dict[str, object], json.loads(row["result"]))
-        return InvocationOutcome(
-            admission.plugin,
-            invocation_id,
-            RunStatus(value["status"]),
-            effects,
-            cast(str | None, value["error"]),
-            tuple(cast(list[dict[str, str]], value["notices"])),
-        )
+    if outcome is None:
+        return InvocationOutcome(admission.plugin, invocation_id, RunStatus.UNCONFIRMED, effects)
+    return InvocationOutcome(
+        admission.plugin, invocation_id, outcome.status, effects, outcome.error, outcome.notices
+    )
