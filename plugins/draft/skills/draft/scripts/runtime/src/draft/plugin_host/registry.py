@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS noticed_writes (
 CREATE TABLE IF NOT EXISTS settings_grants (
  wiki TEXT NOT NULL, plugin TEXT NOT NULL, path TEXT NOT NULL,
  PRIMARY KEY (wiki, plugin));
+CREATE TABLE IF NOT EXISTS metadata_grants (
+ wiki TEXT NOT NULL, plugin TEXT NOT NULL, scope TEXT NOT NULL,
+ PRIMARY KEY (wiki, plugin, scope));
 CREATE TABLE IF NOT EXISTS capability_grants (
  wiki TEXT NOT NULL, plugin TEXT NOT NULL, access TEXT NOT NULL,
  name TEXT NOT NULL, major INTEGER NOT NULL,
@@ -148,6 +151,15 @@ def _decode(row: sqlite3.Row, db: sqlite3.Connection) -> InstalledPlugin:
             grants[CapabilityAccess(grant["access"])].append(
                 CapabilityInterface(str(grant["name"]), int(grant["major"]))
             )
+    metadata_writes = ()
+    if has_table(db, "metadata_grants"):
+        metadata_writes = tuple(
+            cast(str, grant["scope"])
+            for grant in db.execute(
+                "SELECT scope FROM metadata_grants WHERE wiki=? AND plugin=? ORDER BY scope",
+                (row["wiki"], row["plugin"]),
+            )
+        )
     return InstalledPlugin(
         cast(str, row["plugin"]),
         digest,
@@ -160,6 +172,7 @@ def _decode(row: sqlite3.Row, db: sqlite3.Connection) -> InstalledPlugin:
         settings_file,
         tuple(grants[CapabilityAccess.USE]),
         tuple(grants[CapabilityAccess.PROVIDE]),
+        metadata_writes,
     )
 
 
@@ -235,6 +248,7 @@ def change_registration(
     reads: tuple[str, ...] = (),
     publishes: tuple[str, ...] = (),
     *,
+    metadata_writes: tuple[str, ...] = (),
     settings_file: str | None = None,
     uses: tuple[CapabilityInterface, ...] = (),
     provides: tuple[CapabilityInterface, ...] = (),
@@ -252,15 +266,21 @@ def change_registration(
         elif action == "grant":
             from draft.plugin_host.paths import validate_relative
 
-            for value in (*reads, *publishes):
+            for value in (*reads, *publishes, *metadata_writes):
                 validate_relative(value)
             if any(not value.endswith(".md") for value in publishes):
                 raise DraftError("plugin.path_invalid")
             allowed = plugin.runtime.capabilities
-            if (reads and Capability.READ not in allowed) or (
-                publishes and Capability.PUBLISH not in allowed
+            if (
+                (reads and Capability.READ not in allowed)
+                or (publishes and Capability.PUBLISH not in allowed)
+                or (metadata_writes and Capability.WRITE_METADATA not in allowed)
             ):
                 raise DraftError("plugin.permission_denied")
+            db.executemany(
+                "INSERT OR IGNORE INTO metadata_grants VALUES (?,?,?)",
+                ((*key, scope) for scope in metadata_writes),
+            )
             if any(item not in plugin.runtime.uses for item in uses) or any(
                 item not in tuple(offer.interface for offer in plugin.runtime.provides)
                 for item in provides
@@ -294,6 +314,7 @@ def change_registration(
                 ),
             )
         elif action == "revoke":
+            db.execute("DELETE FROM metadata_grants WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM capability_grants WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM settings_grants WHERE wiki=? AND plugin=?", key)
             db.execute(
@@ -301,6 +322,7 @@ def change_registration(
                 ("[]", "[]", *key),
             )
         elif action == "uninstall":
+            db.execute("DELETE FROM metadata_grants WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM capability_grants WHERE wiki=? AND plugin=?", key)
             db.execute("DELETE FROM capability_selections WHERE wiki=? AND caller=?", key)
             db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
@@ -316,6 +338,7 @@ def require_authorized(plugin: InstalledPlugin) -> None:
     if (
         (Capability.READ in plugin.runtime.capabilities and not plugin.reads)
         or (Capability.PUBLISH in plugin.runtime.capabilities and not plugin.publishes)
+        or (Capability.WRITE_METADATA in plugin.runtime.capabilities and not plugin.metadata_writes)
         or (Capability.SETTINGS in plugin.runtime.capabilities and plugin.settings_file is None)
     ):
         raise DraftError("plugin.permission_denied")

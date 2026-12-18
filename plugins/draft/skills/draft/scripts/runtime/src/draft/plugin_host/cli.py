@@ -56,6 +56,12 @@ def add_commands(
         if name == "grant":
             parser.add_argument("--read", action="append", default=[])
             parser.add_argument("--publish", action="append", default=[])
+            parser.add_argument(
+                "--write-metadata",
+                action="append",
+                default=[],
+                help="授权修改指定页面内的插件自有字段",
+            )
             parser.add_argument("--settings", help="授权读取该插件的 Wiki 内相对 JSON 设置文件")
             parser.add_argument(
                 "--use", action="append", default=[], help="授权使用能力 NAME@MAJOR"
@@ -143,6 +149,7 @@ def run(
         action,
         tuple(getattr(args, "read", ())),
         tuple(getattr(args, "publish", ())),
+        metadata_writes=tuple(getattr(args, "write_metadata", ())),
         settings_file=getattr(args, "settings", None),
         uses=tuple(parse_interface_argument(item) for item in getattr(args, "use", ())),
         provides=tuple(parse_interface_argument(item) for item in getattr(args, "provide", ())),
