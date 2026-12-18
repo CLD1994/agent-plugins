@@ -16,7 +16,7 @@
 | 命令发现、生命周期 | `commands`；`enable`、`disable`、`uninstall` 加插件 ID | 发现返回清单、参数与效果说明，不加载 Wasm；停用不撤权，卸载撤权但保留设置、派生页与查证证据。 |
 | 写入和撤销授权 | `grant ID` 配 `--read`、`--publish`、`--write-metadata`、`--settings`、`--handoff`、`--use` 或 `--provide`；`revoke ID` | 授权是本机状态，变更只对下一条命令生效；`revoke` 当前清除该插件对该 Wiki 的授权，不是撤掉某个参数指定的一条。 |
 | 查找和选择能力 | `capabilities ID NAME@MAJOR --scope PATH`；`select-capability ID NAME@MAJOR --scope PATH` 加 `--provider ID` 或 `--clear` | 查找不运行 Wasm；区分可用、无提供方、歧义和不可用。只在请求与双方授权的交集内转交，不按安装顺序选。 |
-| 主动调用和请求最新汇总 | `invoke ID ENTRY --arguments JSON --invocation-id ID32`；`read-derived ID ENTRY PAGE --arguments JSON --invocation-id ID32` | 调用 ID 由 Agent 预先保存。接管只在 `invoke` 同时给出 `--take-over PAGE` 与 `--expect-sha256 HASH` 时生效；请求最新汇总失败时不返回正文。 |
+| 主动调用插件 | `invoke ID ENTRY --arguments JSON --invocation-id ID32` | 调用 ID 由 Agent 预先保存。接管仍须同时给出 `--take-over PAGE` 与 `--expect-sha256 HASH`。显式刷新走插件命令；通过回执确认目标写入后，Agent 用 shell 读取。 |
 | 查询上限、查证和恢复 | `metadata-limit [--pages N]`；`receipt ID32`；`recover-publication ID32 OP`；`recover-metadata ID32 OP`；`handoff-receipt TRASH`；`recover-handoff TRASH` | 不传 `--pages` 只读。交接查证可按 `--attempt` 或已有 `--expect` 定位；恢复保留原操作身份。只读查证不重新执行、重试或推进维护。核对哪些操作需要单独 ID，不能用重新调用插件代替。 |
 
 ## 机器可读结果和错误
@@ -24,9 +24,8 @@
 | 结果 | 候选字段和语义 | 发布前要验证 |
 | --- | --- | --- |
 | 已受理插件调用 | `plugin_id`、`invocation_id`、`status`、`effects`、`error`、`notices`、`details`；运行状态为 `completed`、`failed`、`busy`、`unconfirmed` | 调用成功不是文件或外部动作成功。核心操作、运行结果、单项效果和证据分别读。候选实现对 `invoke` 已完成返回 0，其余运行状态返回 3；查证读到未确认的效果不等于查证命令失败。 |
-| 主动读取派生页 | 成功 `result_type: plugin_derived_current`，含 `path`、`operation_id`、`refreshed`、`content` | 不启动 Wasm 的命中、写回确认后的刷新、无正文失败三种情况分别验；不能用文件存在或另一笔回执证明此次刷新。 |
 | 独立效果 | 发布用目标路径和操作 ID；批量写用完整目标清单和同一操作 ID；交接用回收条目和尝试标识 | 写入、未改、拒绝、未写、回滚、未确认不能折叠为布尔值。只有证明未写且原尝试不能再写，才允许结案为未写。 |
-| 请求不能受理或无法执行 | 优先评审候选错误码：根或页头 `plugin.root_scope_unverified`、`plugin.page_protocol_unsupported`；身份 `plugin.not_installed`、`plugin.ambiguous`；权限/启停 `plugin.permission_denied`、`plugin.disabled`；兼容 `plugin.interface_incompatible`、`plugin.capability_unsupported`；证据 `plugin.sources_changed`、`plugin.derived_unconfirmed` | 按「触发条件 → 退出码 → JSON 外壳与字段 → Agent 下一步」冻结。尤其不能把命令外层 `error.code` 与调用结果内的 `error`、或者超时与未写入混为一谈。上述列表是优先审查项，不是完整错误码承诺。 |
+| 请求不能受理或无法执行 | 优先评审候选错误码：根或页头 `plugin.root_scope_unverified`、`plugin.page_protocol_unsupported`；身份 `plugin.not_installed`、`plugin.ambiguous`；权限/启停 `plugin.permission_denied`、`plugin.disabled`；兼容 `plugin.interface_incompatible`、`plugin.capability_unsupported`；证据 `plugin.sources_changed` | 按「触发条件 → 退出码 → JSON 外壳与字段 → Agent 下一步」冻结。尤其不能把命令外层 `error.code` 与调用结果内的 `error`、或者超时与未写入混为一谈。上述列表是优先审查项，不是完整错误码承诺。 |
 
 ## 插件包、通知与 Wasm 导入
 
