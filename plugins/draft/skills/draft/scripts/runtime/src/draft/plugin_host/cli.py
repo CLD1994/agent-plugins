@@ -136,6 +136,15 @@ def run(
     return {"result_type": "plugin_registration", "action": action, "plugin_id": args.plugin_id}, 0
 
 
+def needs_durable_maintenance(root: Path) -> bool:
+    """只有已登记插件的库才为新事务保留额外的补办依据。"""
+    try:
+        return registry.has_installations(root)
+    except (DraftError, OSError, sqlite3.Error, UnicodeError):
+        # 本机插件状态不可读时仍允许核心写入；尽量保留可用于下次补办的依据。
+        return True
+
+
 def after_changes(
     root: Path, changes: tuple[ConfirmedWrite, ...], *, maintenance: bool = False
 ) -> list[dict[str, object]]:
@@ -151,13 +160,18 @@ def after_changes(
 
         if read_marker(root).root_state is not RootState.REGISTERED:
             return []
-        from draft.plugin_host.service import dispatch_maintenance, dispatch_notices
+        from draft.plugin_host.service import (
+            dispatch_maintenance,
+            dispatch_notices,
+            reconcile_confirmed_writes,
+        )
 
         for write in changes:
             outcomes.extend(
                 dispatch_notices(root, tuple(asdict(change) for change in changes_for_write(write)))
             )
         if maintenance:
+            reconcile_confirmed_writes(root)
             outcomes.extend(
                 dispatch_maintenance(
                     root, attempted=frozenset(outcome.plugin_id for outcome in outcomes)

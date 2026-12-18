@@ -1658,7 +1658,20 @@ def main(
         return code
     from draft.confirmed_changes import collect_confirmed_changes
 
-    with observe_page_write(report_page_outcome), collect_confirmed_changes() as changes:
+    persist_for_maintenance = False
+    if (
+        root is not None
+        and command
+        in ("create", "status", "relation", "move", "promote", "collapse", "trash", "restore")
+        and not _is_dry_run(args)
+    ):
+        from draft.plugin_host.cli import needs_durable_maintenance
+
+        persist_for_maintenance = needs_durable_maintenance(root)
+    with (
+        observe_page_write(report_page_outcome),
+        collect_confirmed_changes(persist_for_maintenance=persist_for_maintenance) as changes,
+    ):
         try:
             payload, human, code = _dispatch(args, root=root, now=captured_now)
         except DraftError as error:
