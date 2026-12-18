@@ -42,6 +42,7 @@ from draft.plugin_field_values import (
     PluginFieldValue,
     PluginPageReference,
     parse_plugin_field_value,
+    serialize_plugin_field_value,
 )
 from draft.vocabulary import RelationCode, StatusCode
 
@@ -119,6 +120,10 @@ class FrontmatterPluginFields:
     owners: Mapping[str, Mapping[str, PluginFieldValue]]
     source_span: SourceSpan
     references: tuple[FrontmatterPluginReference, ...]
+    owner_spans: Mapping[str, SourceSpan]
+    value_span: SourceSpan
+    flow_style: bool
+    indent: str
 
 
 @dataclass(frozen=True)
@@ -1239,6 +1244,10 @@ def _parse_plugin_fields(
         raise ValueError("cannot locate the plugin namespace")
     owners: dict[str, Mapping[str, PluginFieldValue]] = {}
     references: list[FrontmatterPluginReference] = []
+    owner_spans: dict[str, SourceSpan] = {}
+    value_span = _absolute_span(value.span, opening.end)
+    flow_style = text[value_span.start : value_span.start + 1] == "{"
+    indent = ""
     for owner, record in value.pairs:
         identity = _simple_scalar_name(owner)
         if (
@@ -1257,7 +1266,24 @@ def _parse_plugin_fields(
                 _decode_plugin_yaml_value(field_value, text, opening.end, references)
             )
         owners[identity] = fields
-    return FrontmatterPluginFields(owners, SourceSpan(start, end), tuple(references))
+        slot = _absolute_span(record.span, opening.end)
+        lexical_end = slot.start + len(text[slot.start : slot.end].rstrip(" \t\r\n"))
+        owner_spans[identity] = SourceSpan(slot.start, lexical_end)
+        if not flow_style and not indent:
+            key_start = opening.end + owner.span.start
+            line = next(line for line in lines if line.start <= key_start < line.end)
+            indent = text[line.start : key_start]
+            if not indent or indent.strip(" "):
+                raise ValueError("cannot authenticate the plugin owner indentation")
+    return FrontmatterPluginFields(
+        owners,
+        SourceSpan(start, end),
+        tuple(references),
+        owner_spans,
+        value_span,
+        flow_style,
+        indent,
+    )
 
 
 def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResult:
@@ -1843,3 +1869,70 @@ def remap_frontmatter_plugin_references(
     for span, path in sorted(edits, key=lambda edit: edit[0].start, reverse=True):
         text = text[: span.start] + _yaml_string(path.as_posix()) + text[span.end :]
     return text
+
+
+def _plugin_owner_json(fields: Mapping[str, PluginFieldValue]) -> str:
+    return json.dumps(
+        {field: serialize_plugin_field_value(typed) for field, typed in fields.items()},
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+    )
+
+
+def write_frontmatter_plugin_fields(
+    text: str, page: Path, owner: str, updates: Mapping[str, object]
+) -> str:
+    """构造一个所有者的字段编辑；权限和并发依据由宿主在提交时验证。"""
+    if _PLUGIN_OWNER.fullmatch(owner) is None:
+        raise ValueError("invalid full plugin identity")
+    if not updates:
+        return text
+    if any(
+        not name or any(unicodedata.category(ch).startswith("C") for ch in name) for name in updates
+    ):
+        raise ValueError("invalid plugin field name")
+    parsed = parse_frontmatter(text, page)
+    if parsed.metadata is None or parsed.header_span is None:
+        raise ValueError("cannot edit invalid frontmatter")
+    namespace = parsed.metadata.plugin_fields
+    empty: dict[str, PluginFieldValue] = {}
+    original = namespace.owners.get(owner, empty) if namespace is not None else empty
+    next_fields = dict(original)
+    next_fields.update({field: parse_plugin_field_value(raw) for field, raw in updates.items()})
+    value = _plugin_owner_json(next_fields)
+    if value == _plugin_owner_json(original):
+        return text
+    line_ending = _lines(text)[0].line_ending
+    if namespace is None:
+        position = parsed.header_span.end
+        replacement = f"plugins:{line_ending}  {_yaml_string(owner)}: {value}{line_ending}"
+        span = SourceSpan(position, position)
+    elif owner in namespace.owner_spans:
+        span = namespace.owner_spans[owner]
+        replacement = value
+    elif namespace.flow_style:
+        position = namespace.value_span.end - 1
+        if text[position] != "}":
+            raise ValueError("cannot locate the end of the plugin namespace")
+        trailing_comma = text[namespace.value_span.start : position].rstrip().endswith(",")
+        separator = ", " if namespace.owners and not trailing_comma else ""
+        span = SourceSpan(position, position)
+        replacement = f"{separator}{_yaml_string(owner)}: {value}"
+    else:
+        position = namespace.source_span.end
+        span = SourceSpan(position, position)
+        replacement = f"{namespace.indent}{_yaml_string(owner)}: {value}{line_ending}"
+    edited = text[: span.start] + replacement + text[span.end :]
+    confirmed = parse_frontmatter(edited, page).metadata
+    if confirmed is None or confirmed.plugin_fields is None:
+        raise ValueError("plugin field write does not produce a valid header")
+    expected = dict(namespace.owners) if namespace is not None else {}
+    expected[owner] = next_fields
+    actual = confirmed.plugin_fields.owners
+    if set(actual) != set(expected) or any(
+        _plugin_owner_json(actual[identity]) != _plugin_owner_json(values)
+        for identity, values in expected.items()
+    ):
+        raise ValueError("plugin field write did not preserve the namespace")
+    return edited
