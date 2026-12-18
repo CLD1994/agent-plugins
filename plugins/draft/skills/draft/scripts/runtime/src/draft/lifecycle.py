@@ -124,7 +124,9 @@ def adopt(root: Path) -> OperationResult | None:
             details=tuple(issue.code for issue in report.errors),
         )
     before_bytes = snapshot.raw_bytes
-    after_bytes = marker_bytes(RootState.REGISTERED, state.conclusions_state)
+    after_bytes = marker_bytes(
+        RootState.REGISTERED, state.conclusions_state, protocol=state.page_protocol
+    )
     if sha256_bytes(before_bytes) == sha256_bytes(after_bytes):
         # 结构性排除 before==after：不得写入前后摘要相同的 adopt journal。
         raise DraftError(CheckCode.FORMAT_INVALID.value, target / MARKER_PATH)

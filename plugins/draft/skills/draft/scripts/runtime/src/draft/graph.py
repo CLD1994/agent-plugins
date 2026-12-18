@@ -7,6 +7,7 @@ import re
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import IntEnum
 from pathlib import Path, PurePosixPath
 from typing import cast
 from urllib.parse import unquote
@@ -41,7 +42,14 @@ CONCLUSIONS_PAGE = Path("conclusions.md")
 PAGES_DIR = Path("pages")
 INTERNAL_DIR = ".draft"
 MARKER_PATH = Path(INTERNAL_DIR) / "draft.json"
-FORMAT_VERSION = 1
+
+
+class WikiPageProtocol(IntEnum):
+    BLOCKQUOTE = 1
+    YAML = 2
+
+
+FORMAT_VERSION = WikiPageProtocol.BLOCKQUOTE.value
 
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -98,6 +106,10 @@ class MarkerState:
     root_state: RootState
     conclusions_state: ConclusionsState = ConclusionsState.NOT_GENERATED
 
+    @property
+    def page_protocol(self) -> WikiPageProtocol:
+        return WikiPageProtocol(self.version)
+
 
 @dataclass(frozen=True)
 class MarkerSnapshot:
@@ -119,10 +131,14 @@ class MarkerSnapshot:
 def marker_bytes(
     root_state: RootState,
     conclusions_state: ConclusionsState = ConclusionsState.NOT_GENERATED,
+    *,
+    protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
 ) -> bytes:
     """编码 Wiki 登记信息；初始化、登记和结论发布使用同一份字段定义。"""
+    if protocol is WikiPageProtocol.YAML and root_state is not RootState.REGISTERED:
+        raise DraftError(CheckCode.FORMAT_INVALID.value, MARKER_PATH)
     payload = {
-        "format_version": FORMAT_VERSION,
+        "format_version": protocol.value,
         "root_state": root_state.value,
         "conclusions_state": conclusions_state.value,
     }
@@ -144,14 +160,17 @@ def _expect_marker_string(value: object, marker: Path) -> str:
     return value
 
 
-def parse_marker_value(decoded: object, marker: Path) -> MarkerState:
+def parse_marker_value(
+    decoded: object, marker: Path, *, allow_yaml: bool = False
+) -> MarkerState:
     if not isinstance(decoded, dict):
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
     data = cast("dict[str, object]", decoded)
     version = data.get("format_version")
     if not isinstance(version, int) or isinstance(version, bool):
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
-    if version != FORMAT_VERSION:
+    versions = (FORMAT_VERSION, WikiPageProtocol.YAML.value) if allow_yaml else (FORMAT_VERSION,)
+    if version not in versions:
         raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, marker)
     keys = set(data)
     if keys != {"format_version", "root_state", "conclusions_state"}:
@@ -160,6 +179,8 @@ def parse_marker_value(decoded: object, marker: Path) -> MarkerState:
         root_state = RootState(_expect_marker_string(data.get("root_state"), marker))
     except ValueError as exc:
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker) from exc
+    if version == WikiPageProtocol.YAML.value and root_state is not RootState.REGISTERED:
+        raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
     return MarkerState(
         version=version,
         root_state=root_state,
@@ -213,7 +234,7 @@ def _classify_marker_leaf(marker: Path) -> None:
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
 
 
-def read_marker_snapshot(root: Path) -> MarkerSnapshot:
+def read_marker_snapshot(root: Path, *, allow_yaml: bool = False) -> MarkerSnapshot:
     """一次读取返回不可变 marker 快照（round-15 H1）：state、bytes、digest 同源。
 
     实现顺序必须是稳定分类 .draft 中间组件 -> 稳定分类 marker 最终节点 -> 读取普通
@@ -230,7 +251,9 @@ def read_marker_snapshot(root: Path) -> MarkerSnapshot:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         # 非法 UTF-8 的登记文件与 JSON 损坏一致映射 format.invalid（回归 M3）。
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker) from exc
-    return MarkerSnapshot(state=parse_marker_value(decoded, marker), raw_bytes=raw)
+    return MarkerSnapshot(
+        state=parse_marker_value(decoded, marker, allow_yaml=allow_yaml), raw_bytes=raw
+    )
 
 
 def read_marker(root: Path) -> MarkerState:
