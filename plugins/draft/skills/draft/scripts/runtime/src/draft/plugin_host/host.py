@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import time
@@ -23,7 +22,7 @@ from draft.observations import (
     verify_observations,
 )
 from draft.operations import execute_plan, sha256_bytes
-from draft.plugin_host import registry
+from draft.plugin_host import metadata_records, registry
 from draft.plugin_host.contracts import (
     MAX_BYTES,
     MAX_PAGES,
@@ -217,14 +216,11 @@ class HostSession:
         targets = tuple(edit.page.as_posix() for edit in edits)
         identity = registry.wiki_identity(self.wiki)
         operation_id = uuid.uuid4().hex
-        key = (identity, self.request.invocation_id, 0)
-        with registry.database(write=True) as db:
-            assert db is not None
-            db.execute(
-                "INSERT INTO metadata_effects VALUES (?,?,?,?,?,?,NULL)",
-                (*key, json.dumps(targets), operation_id, EffectStatus.UNCONFIRMED),
-            )
+        directory = registry.state_directory()
+        plugin = self.plugin.plugin_id
+        invocation = self.request.invocation_id
         outcome = MetadataEffectOutcome(targets, operation_id, EffectStatus.UNCONFIRMED)
+        metadata_records.reserve_metadata_effect(directory, identity, plugin, invocation, outcome)
         self.effects.append(outcome)
         try:
 
@@ -244,15 +240,6 @@ class HostSession:
             )
             if result.phase is not OperationPhase.COMPLETED:
                 raise DraftError("plugin.metadata_unconfirmed")
-            status = EffectStatus.UPDATED if result.changed_paths else EffectStatus.UNCHANGED
-            with registry.database(write=True) as db:
-                assert db is not None
-                db.execute(
-                    "UPDATE metadata_effects SET status=? "
-                    "WHERE wiki=? AND invocation=? AND position=?",
-                    (status, *key),
-                )
-            outcome = MetadataEffectOutcome(targets, operation_id, status)
         except DraftError as error:
             from draft.operations import operation_journal_path, read_settled_journal
 
@@ -265,19 +252,18 @@ class HostSession:
                     journal = None
                 rejected = journal is not None and journal.phase is OperationPhase.ROLLED_BACK
             if rejected:
-                outcome = MetadataEffectOutcome(
+                rejected_effect = MetadataEffectOutcome(
                     targets, operation_id, EffectStatus.REJECTED, error.code
                 )
-                with registry.database(write=True) as db:
-                    assert db is not None
-                    db.execute(
-                        "UPDATE metadata_effects SET status=?, error=? "
-                        "WHERE wiki=? AND invocation=? AND position=?",
-                        (outcome.status, outcome.error, *key),
-                    )
+                metadata_records.settle_metadata_effect(
+                    directory, identity, plugin, invocation, rejected_effect
+                )
+                self.effects[0] = rejected_effect
             raise
-        finally:
-            self.effects[0] = outcome
+        status = EffectStatus.UPDATED if result.changed_paths else EffectStatus.UNCHANGED
+        confirmed = MetadataEffectOutcome(targets, operation_id, status)
+        metadata_records.settle_metadata_effect(directory, identity, plugin, invocation, confirmed)
+        self.effects[0] = confirmed
         return 0
 
     def reuse_publication(

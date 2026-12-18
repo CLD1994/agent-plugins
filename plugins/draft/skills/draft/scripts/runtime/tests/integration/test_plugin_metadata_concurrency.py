@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import monotonic, sleep
 
+import pytest
+
 from tests.integration.metadata_support import (
     install_metadata_writer,
     metadata_invocation,
@@ -108,4 +110,48 @@ HostSession.update_metadata = update_after_config_change
     second = cli(tmp_path, *metadata_invocation(root, plugin, "b" * 32))
     assert second.returncode != 0
     assert json.loads(second.stdout)["error"]["code"] == "plugin.permission_denied"
+    assert metadata_pages(root) == committed
+
+
+@pytest.mark.parametrize("before_core", [True, False], ids=["before-core", "after-batch"])
+def test_metadata_receipt_survives_process_exit_with_database_writer(
+    tmp_path: Path,
+    before_core: bool,
+) -> None:
+    import sqlite3
+
+    root, plugin = install_metadata_writer(tmp_path)
+    initial = metadata_pages(root)
+    database = tmp_path / "state/draft/plugin-host/registry.sqlite3"
+    checkpoint = (
+        "from draft.plugin_host import host; host.commit_metadata_batch = stop"
+        if before_core
+        else "from draft.plugin_host import registry; registry.finish_call = stop"
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("BEGIN IMMEDIATE")
+        stopped = cli(
+            tmp_path,
+            *metadata_invocation(root, plugin),
+            guard="import os\ndef stop(*args, **kwargs): os._exit(87)\n" + checkpoint,
+        )
+        assert stopped.returncode == 87, stopped.stdout + stopped.stderr
+        receipt = metadata_receipt(tmp_path, root)
+
+    assert receipt["status"] == "unconfirmed"
+    assert len(receipt["effects"]) == 1
+    assert receipt["effects"][0]["targets"] == ["pages/a.md", "pages/b.md"]
+    committed = metadata_pages(root)
+    if before_core:
+        assert receipt["effects"][0]["status"] == "unconfirmed"
+        assert receipt["metadata_evidence"][0]["state"] == "unconfirmed"
+        assert committed == initial
+    else:
+        assert receipt["effects"][0]["status"] == "updated"
+        assert all(before != after for before, after in zip(initial, committed, strict=True))
+
+    repeat = cli(tmp_path, *metadata_invocation(root, plugin), no_wasm=True)
+    replayed = json.loads(repeat.stdout)
+    assert replayed["status"] == receipt["status"]
+    assert replayed["effects"] == receipt["effects"]
     assert metadata_pages(root) == committed
