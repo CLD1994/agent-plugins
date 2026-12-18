@@ -13,12 +13,9 @@
 
 ---
 
-Status: ready-for-agent
+Status: needs-triage
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/structure.md
   - plugins/draft/docs/spec/runtime/admission-and-effects.md
   - plugins/draft/docs/spec/runtime/authority-and-projections.md
   - plugins/draft/docs/spec/runtime/recovery.md
@@ -27,31 +24,17 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ## 依赖
 
-使用[任务 01](01-installed-counter.md)的签名包、授权和真实 CLI，先按[前置 A](../prerequisites.md#a-统一隔离-wiki-的页头读写)把隔离 YAML 的核心读写与恢复验收完整。开发进度和已通过的用例见[开发分支的实施进度与验收](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host/.scratch/draft-plugin-host/progress.md)。
-
-## 实施顺序
-
-1. **字段与来源。** 页头预留 `plugins`，先以完整插件 ID 区分所有者，再按该插件的字段名称定位记录。单个字段使用 JSON 兼容值；独立的 `{"$page": "pages/a.md"}` 是页面引用，普通同值字符串不是引用。引用的目标使用一行规范双引号标量。隔离 YAML 样本要验证字段从原文认证，移页、升降格和回收后的恢复随结构映射更新该标量；普通同名备注和其他字段应保留。
-2. **两页写入与授权。** 从实际授权的读取记录提取字段依据。只读了页头时，提交用写锁内当前正文，不覆盖人的无关正文改动；完整页面读取仍绑定整页。权限、字段归属、目标页面或读取依据变化时，两页均在第一份写入前拒绝。批量效果使用既有事务、恢复和回执，不添加第二套提交。
-3. **标记随结构操作移动。** 复用当前结构计划的映射，只改经过认证的引用目标位置。插件停用也要改标记过的引用，普通文字与其他字段保留。先隔离验收，最后再替 YAML Wiki 开启对应的插件入口。
+Blocked by:
+- [从安装包运行首个第三方计数器](01-installed-counter.md)：等待其公开入口与整条验收条件通过。
 
 ## 文件
 
-- 新建 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/metadata.py`：插件字段归属、授权和输入核对。新页头接入确定后，沿实际页面读取、`page_metadata.py`、结构 mapping 与链接闭包消费者接入通用字段和引用；保留现用旧格式行为。
+- 新建 `plugins/draft/skills/draft/scripts/runtime/src/draft/plugin_host/metadata.py`：插件字段归属、授权和输入核对。修改 `plugins/draft/skills/draft/scripts/runtime/src/draft/page_metadata.py` 与 `plugins/draft/skills/draft/scripts/runtime/src/draft/move_closure.py` 的通用页头与已标记引用接头；保持现有 `plugins/draft/skills/draft/scripts/runtime/src/draft/frontmatter.py` 的旧格式行为。
 - 新建 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_metadata_batch.py`；给现有 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_move_promotion.py` 增加隔离回归样本。
-- 已有边界测试位于 `plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_metadata_boundary.py`；与通知测试共用 `plugin_support.py` 中的真实签名 Wasm 通知记录器。
 
 ## 接口与调用约定
 
-以[隔离 YAML Wiki 的插件实验接口](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)为当前调用依据。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
-
-## 接口冻结前需要补齐的合同
-
-| 问题 | 需要确定或验证什么 |
-| --- | --- |
-| 可写订阅和批量限制 | 当前只读订阅不满足目标中可写字段的关系处理器。定义通知回调的写入和后续触发规则，再验同一个签名包能按权限订阅并提交字段，不重复触发上一笔。明确每次调用的批次数、每批页数及越界结果，再冻结接口。 |
-| 批量回执 | 列出意图未登记、意图已登记但无核心日志、部分落盘、已回滚、整批已提交但调用回执丢失等分区。确定 Agent 能查证什么、何时可恢复、是否可重试；为意图登记之后、核心日志建立之前增加进程中断对照。不把缺少日志当作未写入证明。 |
-| 跨 Wiki 并发 | A 库在核心提交期间持有本机登记写事务。暂停 A 的提交，在 B 库发起插件请求，并对照独立的普通核心写入；核实阻塞、拒绝与回执后再决定是否调整锁的范围。不得为提速放宽提交前授权复核。 |
+`update_metadata(ctx: InvocationContext, edits: tuple[MetadataEdit, ...]) -> WriteOutcome`。单个 `MetadataEdit` 有页面标识、自有字段、候选值及宿主可核实的依赖凭据。插件不能以自报的依赖替代宿主读取证据；整笔结果使用已有写入结果的确认、拒绝、未确认语义，不为每页制造一个成功。
 
 ## 步骤与验收
 

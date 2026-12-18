@@ -1,6 +1,6 @@
 # Draft 支持第三方插件的提案
 
-**状态：首版目标与架构已确认；部分实验入口已通过 Linux 安装包验收，完整交付门禁未通过。** 本提案独立交付插件宿主，不要求同时发布正式业务插件。本提案与设计、规格及[实施计划](../../../../../.scratch/draft-plugin-host/map.md)在 `dot/draft-wiki-cli` 维护，再合入实验开发分支。开发分支已验证的范围以[开发分支的实施进度与验收](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host/.scratch/draft-plugin-host/progress.md)为准。
+**状态：首版范围和架构已确认，尚未实现或验收。** 本提案独立交付插件宿主，不要求同时发布正式业务插件。
 
 ## 为什么做
 
