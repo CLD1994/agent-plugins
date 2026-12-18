@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Mapping
@@ -21,6 +22,7 @@ from draft.plugin_host.contracts import (
     TIMEOUT_SECONDS,
     InvocationOutcome,
     InvocationRequest,
+    PublicationConsent,
     RunStatus,
 )
 from draft.plugin_host.package import parse_arguments
@@ -55,6 +57,7 @@ def add_commands(
         if name == "install":
             parser.add_argument("package", type=Path)
             parser.add_argument("--publisher-key", type=Path, required=True)
+            parser.add_argument("--upgrade", action="store_true")
         elif name in ("receipt", "recover-publication", "recover-metadata"):
             parser.add_argument("invocation_id")
             if name != "receipt":
@@ -101,6 +104,9 @@ def add_commands(
             parser.add_argument("entry")
             if name == "read-derived":
                 parser.add_argument("page")
+            else:
+                parser.add_argument("--take-over")
+                parser.add_argument("--expect-sha256")
             parser.add_argument("--arguments", required=True)
             parser.add_argument("--invocation-id", required=True)
 
@@ -120,7 +126,9 @@ def run(
     identity = registry.wiki_identity(root)
     action = cast(str, args.plugin_command)
     if action == "install":
-        plugin_id = registry.install(root, cwd / args.package, cwd / args.publisher_key)
+        plugin_id = registry.install(
+            root, cwd / args.package, cwd / args.publisher_key, allow_upgrade=args.upgrade
+        )
         return {"result_type": "plugin_install", "plugin_id": plugin_id}, 0
     if action == "commands":
         return {
@@ -199,7 +207,23 @@ def run(
             arguments = parse_arguments(json.loads(args.arguments))
         except (ValueError, RecursionError) as error:
             raise DraftError("plugin.arguments_invalid") from error
-        request = InvocationRequest(args.plugin_id, args.entry, arguments, args.invocation_id)
+        takeover = None
+        if args.take_over is not None or args.expect_sha256 is not None:
+            from draft.plugin_host.paths import checked_path
+
+            if (
+                args.take_over is None
+                or args.expect_sha256 is None
+                or not re.fullmatch("[0-9a-f]{64}", args.expect_sha256)
+            ):
+                raise DraftError("plugin.takeover_invalid")
+            target = checked_path(root, args.take_over)
+            if target.suffix != ".md":
+                raise DraftError("plugin.takeover_invalid")
+            takeover = PublicationConsent(target.as_posix(), args.expect_sha256)
+        request = InvocationRequest(
+            args.plugin_id, args.entry, arguments, args.invocation_id, takeover=takeover
+        )
         snapshot = capture_command_snapshot(root)
         deadline = time.monotonic() + TIMEOUT_SECONDS
         yaml_wiki = read_marker(root).page_protocol is WikiPageProtocol.YAML
@@ -242,8 +266,6 @@ def run(
 
 def read_derived(args: argparse.Namespace, root: Path) -> dict[str, object]:
     """只返回有当前来源证据的派生正文，且不沿用未确认的刷新。"""
-    import re
-
     from draft.plugin_host.contracts import EffectOutcome, EffectStatus
     from draft.plugin_host.current_publication import read_current_publication
     from draft.plugin_host.package import validate_arguments

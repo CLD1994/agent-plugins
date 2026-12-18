@@ -126,12 +126,19 @@ class CommandInfo:
 
 
 @dataclass(frozen=True)
+class PublicationConsent:
+    target: str
+    expected_sha256: str
+
+
+@dataclass(frozen=True)
 class InvocationRequest:
     plugin_id: str
     command: str
     arguments: dict[str, str]
     invocation_id: str
     notices: tuple[dict[str, str], ...] = ()
+    takeover: PublicationConsent | None = None
 
 
 @dataclass(frozen=True)

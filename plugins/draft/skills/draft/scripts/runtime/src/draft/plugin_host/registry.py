@@ -215,22 +215,44 @@ def list_commands(wiki: Path) -> tuple[CommandInfo, ...]:
     )
 
 
-def install(wiki: Path, directory: Path, key_path: Path) -> str:
+def install(wiki: Path, directory: Path, key_path: Path, *, allow_upgrade: bool = False) -> str:
     identity = wiki_identity(wiki)
     raw, module, signature, key = read_package(directory, key_path)
     digest = verify_package(raw, module, signature, key)
     manifest = parse_manifest(raw)
-    read_runtime(raw, manifest)
+    runtime = read_runtime(raw, manifest)
     plugin_id = f"ed25519:{hashlib.sha256(key).hexdigest()}/{manifest.name}"
     with database(write=True) as db:
         assert db is not None
         previous = db.execute(
-            "SELECT digest FROM installations WHERE wiki=? AND plugin=?", (identity, plugin_id)
+            "SELECT * FROM installations WHERE wiki=? AND plugin=?", (identity, plugin_id)
         ).fetchone()
         if previous is not None:
-            if previous["digest"] != digest:
+            if previous["digest"] == digest:
+                return plugin_id
+            if not allow_upgrade:
                 raise DraftError("plugin.upgrade_unverified")
+            former = _decode(previous)
+            if former.manifest.interface.split(".", 1)[0] != manifest.interface.split(".", 1)[0]:
+                raise DraftError("plugin.interface_incompatible")
+            grants = read_grants(state_directory(), identity, plugin_id)
+            try:
+                _validate_grants(runtime, grants)
+            except DraftError as error:
+                raise DraftError("plugin.upgrade_permissions_changed") from error
+            if (
+                grants.settings_file is not None
+                and former.runtime.wiki_settings != runtime.wiki_settings
+            ):
+                raise DraftError("plugin.upgrade_permissions_changed")
+            db.execute(
+                "UPDATE installations SET digest=?, manifest=?, module=?, signature=?, key=? "
+                "WHERE wiki=? AND plugin=?",
+                (digest, raw, module, signature, key, identity, plugin_id),
+            )
             return plugin_id
+        if allow_upgrade:
+            raise DraftError("plugin.not_installed")
         save_grants(state_directory(), identity, plugin_id, Grants())
         db.execute(
             "INSERT INTO installations VALUES (?,?,?,?,?,?,?,0,?,?)",

@@ -62,6 +62,36 @@ def _install(
           (i32.const {len(event_path)})))
         (return (i32.const {1 if mode == "fail" else 0}))
 """
+    checkpoint_data = ""
+    comparator = ""
+    if producer and mode == "compare":
+        # A 保存当前关系；B 是测试给定的上一次投影。按字节比较插件自有字段。
+        checkpoint_data = '(data (i32.const 192) "pages/b.md")'
+        comparator = """
+ (func $same (param $length i32) (result i32)
+   (local $index i32)
+   (block $finished
+     (loop $compare
+       (br_if $finished (i32.ge_u (local.get $index) (local.get $length)))
+       (if (i32.ne
+         (i32.load8_u (i32.add (i32.const 4096) (local.get $index)))
+         (i32.load8_u (i32.add (i32.const 12288) (local.get $index))))
+         (then (return (i32.const 0))))
+       (local.set $index (i32.add (local.get $index) (i32.const 1)))
+       (br $compare)))
+   (i32.const 1))
+"""
+        action = f"""
+        (local.set $snapshot (call $read (i32.const 0) (i32.const {len(A)}) (i32.const 0)
+          (i32.const 4096) (i32.const 4096)))
+        (local.set $previous (call $read (i32.const 192) (i32.const {len(B)}) (i32.const 0)
+          (i32.const 12288) (i32.const 4096)))
+        (if (i32.or (i32.ne (local.get $snapshot) (local.get $previous))
+            (i32.eqz (call $same (local.get $snapshot))))
+          (then (drop (call $emit (i32.const 128) (i32.const {len(KIND)})
+            (i32.const 64) (i32.const {len(A)})))))
+        (return (i32.const 0))
+"""
     source.write_text(f"""
 (module
  (import "draft_experimental_1" "context" (func $context (param i32 i32) (result i32)))
@@ -72,8 +102,10 @@ def _install(
  (data (i32.const 0) "{A}")
  (data (i32.const 64) "{event_path}")
  (data (i32.const 128) "{KIND}")
+ {checkpoint_data}
+ {comparator}
  (func (export "run") (result i32)
-   (local $size i32) (local $ptr i32)
+   (local $size i32) (local $ptr i32) (local $snapshot i32) (local $previous i32)
    (local.set $size (call $context (i32.const 1024) (i32.const 2048)))
    (local.set $ptr (i32.const 1024))
    (loop $find
@@ -202,3 +234,43 @@ service.dispatch_notices = lambda *args, **kwargs: os._exit(86)
     assert "plugin_runs" not in result(
         tmp_path, "query", "page", A, "--root", str(root), no_wasm=True
     )
+
+
+def test_unrelated_body_edit_emits_no_relation_notice(tmp_path: Path) -> None:
+    from draft.frontmatter import write_frontmatter_plugin_fields
+
+    root = _wiki(tmp_path)
+    interested = _install(tmp_path, root, "a-domain", subscriptions=(KIND,))
+    ordinary = _install(tmp_path, root, "b-page", subscriptions=("page.updated",))
+    producer = _install(
+        tmp_path,
+        root,
+        "z-projection",
+        subscriptions=("page.updated",),
+        producer=True,
+        mode="compare",
+    )
+
+    def save_relation_sample(path: str) -> None:
+        page = root / path
+        body = page.read_text()
+        page.write_text(
+            write_frontmatter_plugin_fields(
+                body, Path(path), producer, {"challenges": {"$page": B}}
+            )
+        )
+
+    save_relation_sample(A)
+    relation_change = result(tmp_path, "status", "set", A, "pending", "--root", str(root))
+    (relation_run,) = (
+        run for run in relation_change["plugin_runs"] if run["plugin_id"] == interested
+    )
+    assert [notice["kind"] for notice in relation_run["notices"]] == [KIND]
+    save_relation_sample(B)
+    page = root / A
+    page.write_bytes(page.read_bytes() + b"\nTypo correction in the body.\n")
+    generic_change = result(tmp_path, "status", "set", A, "proposed", "--root", str(root))
+    runs = generic_change["plugin_runs"]
+    assert {run["plugin_id"] for run in runs} == {producer, ordinary}
+    assert all(run["status"] == "completed" for run in runs)
+    assert all(notice["kind"] != KIND for run in runs for notice in run["notices"])

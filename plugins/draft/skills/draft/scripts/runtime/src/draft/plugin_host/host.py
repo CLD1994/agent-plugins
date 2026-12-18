@@ -52,6 +52,7 @@ from draft.plugin_host.ownership import (
     publication_lock,
     render_yaml_publication,
     require_publication_page,
+    require_takeover_page,
     yaml_publication_heading,
 )
 from draft.plugin_host.paths import checked_path, permits_read, validate_relative
@@ -470,7 +471,18 @@ class HostSession:
                     raise DraftError("plugin.target_unowned")
                 previous_id: str | None = None
                 previous_content: bytes | None = None
-                if before.kind is EntryKind.FILE:
+                consent = self.request.takeover
+                taking_over = consent is not None and consent.target == target
+                if taking_over:
+                    assert consent is not None
+                    if owner is not None or before.kind is not EntryKind.FILE:
+                        raise DraftError("plugin.target_unowned", path)
+                    if before.sha256 != consent.expected_sha256:
+                        raise DraftError("plugin.takeover_changed", path)
+                    previous_content = require_takeover_page(
+                        self.wiki, path, consent.expected_sha256
+                    )
+                elif before.kind is EntryKind.FILE:
                     if owner is None or owner["plugin"] != self.plugin.plugin_id:
                         raise DraftError("plugin.target_unowned")
                     previous_id = str(owner["operation"])
@@ -516,7 +528,7 @@ class HostSession:
                         observations=facts.observations,
                     )
                     existing = next(m.content for m in creation.mutations if m.path == path)
-                elif previous_id is not None and before.sha256 is not None:
+                elif previous_content is not None:
                     existing = previous_content
 
                 def render(operation: str) -> bytes:

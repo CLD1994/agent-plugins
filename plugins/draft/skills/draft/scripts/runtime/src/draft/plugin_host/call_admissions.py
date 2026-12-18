@@ -60,7 +60,10 @@ def record_admission(
     generation: str | None,
 ) -> bool:
     # 包版本、实际命令、参数和通知必须同时相同，才是同一次调用。
-    stamp = json.dumps({"request": asdict(request), "digest": digest}, sort_keys=True)
+    invocation = asdict(request)
+    if request.takeover is None:
+        del invocation["takeover"]
+    stamp = json.dumps({"request": invocation, "digest": digest}, sort_keys=True)
     expected = Admission(request.plugin_id, hashlib.sha256(stamp.encode()).hexdigest(), generation)
     path = record_path(directory, wiki, "admissions", request.invocation_id)
     record: dict[str, object] = {
