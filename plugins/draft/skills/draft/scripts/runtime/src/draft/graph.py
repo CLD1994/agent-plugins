@@ -612,6 +612,13 @@ def load_graph_tolerant(
                     line=None,
                 )
             )
+    if state is not None and state.page_protocol is not WikiPageProtocol.BLOCKQUOTE:
+        return LoadResult(
+            graph=DraftGraph(resolved, {}, {}, {}, {}, {}),
+            issues=[error_issue(CheckCode.FORMAT_UNSUPPORTED, MARKER_PATH)],
+            resource_facts=[],
+            marker_state=state,
+        )
     conclusions_state = state.conclusions_state if state is not None else None
     result = _load(resolved, conclusions_state, page_edits=page_edits or {})
     return LoadResult(

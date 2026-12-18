@@ -784,3 +784,21 @@ def test_existing_cli_does_not_treat_reserved_yaml_root_as_legacy(
     payload = json.loads(capsys.readouterr().out)
     assert payload["error"]["code"] == "format.unsupported"
     assert snapshot_tree(root) == before
+
+
+def test_known_yaml_registration_cannot_fall_back_to_reading_legacy_pages(tmp_path: Path) -> None:
+    from draft.graph import WikiPageProtocol, marker_bytes, read_marker_snapshot
+    from draft.query import load_tolerant_view
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    path = root / ".draft/draft.json"
+    path.write_bytes(marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML))
+    state = read_marker_snapshot(root, allow_yaml=True).state
+    before = snapshot_tree(root)
+
+    with pytest.raises(DraftError) as error:
+        load_tolerant_view(root, marker_state=state)
+
+    assert error.value.code == "format.unsupported"
+    assert snapshot_tree(root) == before
