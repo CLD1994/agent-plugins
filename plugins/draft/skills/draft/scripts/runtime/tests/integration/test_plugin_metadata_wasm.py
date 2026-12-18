@@ -105,7 +105,7 @@ def test_recover_completes_existing_batch_and_readonly_receipt_never_runs_guest(
     assert second.read_bytes().endswith(b"Edited after recovery.\n")
 
 
-def test_legacy_publisher_cannot_modify_yaml_wiki(tmp_path: Path) -> None:
+def test_common_publisher_keeps_core_yaml_authoritative(tmp_path: Path) -> None:
     from tests.integration.plugin_support import enable
 
     root = tmp_path / "wiki"
@@ -132,9 +132,13 @@ def test_legacy_publisher_cannot_modify_yaml_wiki(tmp_path: Path) -> None:
         str(root),
         "--experimental",
     )
-    assert response.returncode == 3
-    assert json.loads(response.stdout)["error"] == "plugin.abi_invalid"
-    assert not (root / "pages/count.md").exists()
+    assert response.returncode == 0, response.stdout + response.stderr
+    assert json.loads(response.stdout)["effects"][0]["status"] == "published"
+    page = (root / "pages/count.md").read_bytes()
+    _, yaml, body = page.split(b"---", 2)
+    assert yaml.strip() == b'status: pending\nparent: "index.md"'
+    assert b"# " in body and b"draft:publication:" in body
+    assert result(tmp_path, "check", "--root", str(root))["ok"]
 
 
 @pytest.mark.parametrize("mode", [0, 1])

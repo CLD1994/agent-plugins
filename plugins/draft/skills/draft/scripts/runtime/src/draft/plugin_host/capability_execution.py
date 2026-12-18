@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from draft.errors import DraftError
-from draft.observations import Observation
+from draft.observations import (
+    FilesystemObservationProbe,
+    Observation,
+    ObservationManifest,
+    verify_observations,
+)
 from draft.plugin_host import registry
 from draft.plugin_host.capabilities import resolve_query
 from draft.plugin_host.capability_declarations import parse_interface
@@ -56,7 +61,7 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
     selected = resolution.selected
     if resolution.status is not ResolutionStatus.AVAILABLE or selected is None:
         if resolution.status is ResolutionStatus.ABSENT:
-            caller.capability_evidence.append((interface, scope, resolution.status, None, ()))
+            caller.capability_evidence.append((interface, scope, resolution.status, None, (), ()))
         return _encode(resolution.status)
     if selected.plugin_id == caller.plugin.plugin_id:
         return _encode("failed")
@@ -79,7 +84,9 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
                 query_scope=scope,
             )
             run_module(execution)
-        if execution.query_output is None or not execution.metadata_reads:
+        if execution.query_output is None or not (
+            execution.metadata_reads or execution.observations
+        ):
             return _encode("failed")
         output: object = json.loads(execution.query_output.decode())
         caller.capability_evidence.append(
@@ -89,6 +96,7 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
                 resolution.status,
                 selected,
                 tuple(execution.metadata_reads.values()),
+                tuple(execution.observations.values()),
             )
         )
         return _encode("ok", output)
@@ -98,7 +106,7 @@ def run_capability_query(caller: HostSession, body: bytes) -> bytes:
 
 def verify_query_sources(caller: HostSession) -> dict[Path, Observation]:
     observations: dict[Path, Observation] = {}
-    for interface, scope, status, provider, witnesses in caller.capability_evidence:
+    for interface, scope, status, provider, witnesses, queries in caller.capability_evidence:
         current = resolve_query(
             caller.wiki, caller.plugin, interface, scope, installed=caller.available_plugins
         )
@@ -110,6 +118,15 @@ def verify_query_sources(caller: HostSession) -> dict[Path, Observation]:
             caller.wiki, provider.plugin_id, provider.package_digest
         ):
             raise DraftError("plugin.sources_changed")
+        changed = verify_observations(
+            FilesystemObservationProbe(caller.wiki), ObservationManifest(queries)
+        )
+        if changed:
+            raise DraftError("plugin.sources_changed", *changed)
+        for query in queries:
+            if query.path in observations and observations[query.path] != query:
+                raise DraftError("plugin.sources_changed", query.path)
+            observations[query.path] = query
         authority = MetadataAuthority(provider.plugin_id, (scope,), ())
         for witness in witnesses:
             observation = observe_query_dependency(caller.wiki, witness, authority)
