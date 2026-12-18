@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 from contextlib import suppress
 from pathlib import Path
@@ -9,9 +8,9 @@ from draft.checker import check_draft
 from draft.diagnostic_codes import OPERATION_EXTERNAL_CHANGE, CheckCode, RootCode
 from draft.errors import DraftError
 from draft.graph import (
-    FORMAT_VERSION,
     INTERNAL_DIR,
     MARKER_PATH,
+    marker_bytes,
 )
 from draft.models import (
     FileMutation,
@@ -26,20 +25,6 @@ from draft.operations import (
     fsync_directory,
 )
 from draft.paths import resolve_draft_root
-from draft.vocabulary import ConclusionsState
-
-
-def marker_bytes(
-    root_state: RootState,
-    conclusions_state: ConclusionsState = ConclusionsState.NOT_GENERATED,
-) -> bytes:
-    """构造精确三键正式 marker；root_state 与 conclusions_state 正交。"""
-    payload = {
-        "format_version": FORMAT_VERSION,
-        "root_state": root_state.value,
-        "conclusions_state": conclusions_state.value,
-    }
-    return (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def create_marker_parent_durably(root: Path) -> None:
