@@ -33,6 +33,7 @@ def add_commands(
         "uninstall",
         "invoke",
         "receipt",
+        "recover-publication",
         "capabilities",
         "select-capability",
         "handoff-receipt",
@@ -43,8 +44,10 @@ def add_commands(
         if name == "install":
             parser.add_argument("package", type=Path)
             parser.add_argument("--publisher-key", type=Path, required=True)
-        elif name == "receipt":
+        elif name in ("receipt", "recover-publication"):
             parser.add_argument("invocation_id")
+            if name == "recover-publication":
+                parser.add_argument("operation_id")
         elif name == "handoff-receipt":
             parser.add_argument("trash_id", help="触发旧维护前已知的回收条目 ID")
             parser.add_argument("--expect", help="操作前保存的 lookup JSON，用于核对条目与 Wiki")
@@ -104,6 +107,10 @@ def run(
         if evidence:
             payload["publication_evidence"] = evidence
         return payload, 0
+    if action == "recover-publication":
+        from draft.plugin_host.publication_receipts import recover_publication
+
+        return asdict(recover_publication(root, args.invocation_id, args.operation_id)), 0
     if action == "handoff-receipt":
         from draft.plugin_host.handoff_receipts import inspect_builtin_handoff, parse_handoff_lookup
 
