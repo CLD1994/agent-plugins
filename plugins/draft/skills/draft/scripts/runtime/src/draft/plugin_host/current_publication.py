@@ -61,6 +61,7 @@ def publication_context(host: HostSession, sources: ObservationManifest) -> dict
             {
                 "request": _request_key(snapshot, host.request),
                 "observations": observations,
+                "queries_verified": not host.unverified_capability_query,
                 "queries": [
                     [
                         f"{interface.name}@{interface.major}",
@@ -68,6 +69,7 @@ def publication_context(host: HostSession, sources: ObservationManifest) -> dict
                         status,
                         provider.plugin_id if provider else None,
                         provider.package_digest if provider else None,
+                        provider.reads if provider else (),
                     ]
                     for interface, scope, status, provider, _, _ in host.capability_evidence
                 ],
@@ -96,9 +98,9 @@ def _current_queries(
         return False
     plugin = next(item for item in snapshot.plugins if item.plugin_id == request.plugin_id)
     for record in cast(list[object], value):
-        if not isinstance(record, list) or len(cast(list[object], record)) != 5:
+        if not isinstance(record, list) or len(cast(list[object], record)) != 6:
             return False
-        interface, scope, status, provider, digest = cast(list[object], record)
+        interface, scope, status, provider, digest, reads = cast(list[object], record)
         if not isinstance(interface, str) or not isinstance(scope, str):
             return False
         resolution = resolve_query(
@@ -107,10 +109,11 @@ def _current_queries(
         chosen = resolution.selected
         if resolution.status != status:
             return False
-        if (chosen.plugin_id if chosen else None, chosen.package_digest if chosen else None) != (
-            provider,
-            digest,
-        ):
+        if (
+            chosen.plugin_id if chosen else None,
+            chosen.package_digest if chosen else None,
+            list(chosen.reads) if chosen else [],
+        ) != (provider, digest, reads):
             return False
     return True
 
@@ -143,7 +146,9 @@ def read_current_publication(
     if not isinstance(evidence, dict):
         return None
     fields = cast(dict[str, object], evidence)
-    if fields.get("request") != _request_key(snapshot, request):
+    if fields.get("queries_verified") is not True or fields.get("request") != _request_key(
+        snapshot, request
+    ):
         return None
     expected = fields.get("observations")
     if not isinstance(expected, dict) or not _current_queries(

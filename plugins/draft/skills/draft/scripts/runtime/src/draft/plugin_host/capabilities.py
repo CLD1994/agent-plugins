@@ -16,17 +16,19 @@ from draft.plugin_host.contracts import (
     InstalledPlugin,
     ResolutionStatus,
 )
-from draft.plugin_host.paths import permits_read, validate_relative
+from draft.plugin_host.paths import intersect_read_scopes, validate_relative
 
 
-def _can_read(plugin: InstalledPlugin, scope: Path) -> bool:
+def _read_scopes(plugin: InstalledPlugin, scopes: tuple[str, ...]) -> tuple[str, ...]:
     try:
         registry.require_authorized(plugin)
     except DraftError as error:
         if error.code not in ("plugin.disabled", "plugin.permission_denied"):
             raise
-        return False
-    return Capability.READ in plugin.runtime.capabilities and permits_read(plugin.reads, scope)
+        return ()
+    if Capability.READ not in plugin.runtime.capabilities:
+        return ()
+    return intersect_read_scopes(scopes, plugin.reads)
 
 
 def _resolve(
@@ -39,11 +41,8 @@ def _resolve(
 ) -> CapabilityResolution:
     relative = validate_relative(scope)
     registry.require_authorized(caller)
-    if (
-        interface not in caller.runtime.uses
-        or interface not in caller.uses
-        or not _can_read(caller, relative)
-    ):
+    caller_scope = _read_scopes(caller, (relative.as_posix(),))
+    if interface not in caller.runtime.uses or interface not in caller.uses or not caller_scope:
         raise DraftError("plugin.permission_denied")
     choice: str | None = None
     if registry.has_table(db, "capability_selections"):
@@ -63,10 +62,15 @@ def _resolve(
         if offer is None:
             continue
         declared = True
-        if interface in plugin.provides and _can_read(plugin, relative):
+        effective_scope = _read_scopes(plugin, caller_scope) if interface in plugin.provides else ()
+        if effective_scope:
             providers.append(
                 CapabilityProvider(
-                    plugin.plugin_id, plugin.digest, plugin.manifest.version, offer.command
+                    plugin.plugin_id,
+                    plugin.digest,
+                    plugin.manifest.version,
+                    offer.command,
+                    effective_scope,
                 )
             )
     selected: CapabilityProvider | None = None

@@ -7,7 +7,6 @@ import os
 import stat
 import time
 import uuid
-from dataclasses import replace
 from pathlib import Path
 
 from draft.errors import DraftError
@@ -18,9 +17,11 @@ from draft.observations import (
     FilesystemObservationProbe,
     Observation,
     ObservationManifest,
+    classify_node,
     file_observation,
     markdown_tree_observation,
     marker_observation,
+    missing_observation,
     verify_observations,
 )
 from draft.operations import execute_plan, operation_protocol_metadata, sha256_bytes
@@ -55,7 +56,12 @@ from draft.plugin_host.ownership import (
     require_takeover_page,
     yaml_publication_heading,
 )
-from draft.plugin_host.paths import checked_path, permits_read, validate_relative
+from draft.plugin_host.paths import (
+    checked_path,
+    intersect_read_scopes,
+    permits_read,
+    validate_relative,
+)
 from draft.wiki_move_fs import open_wiki_directory
 
 
@@ -82,6 +88,7 @@ class HostSession:
         self.force_publication = force_publication
         self.query_output: bytes | None = None
         self.handoff_requested = False
+        self.unverified_capability_query = False
         self.capability_evidence: list[
             tuple[
                 CapabilityInterface,
@@ -110,10 +117,8 @@ class HostSession:
         self.check_budget()
         if capability not in self.plugin.runtime.capabilities:
             raise DraftError("plugin.permission_denied")
-        if self.query_scope is not None:
-            if capability is not Capability.READ:
-                raise DraftError("plugin.permission_denied")
-            return replace(self.plugin, reads=(self.query_scope,))
+        if self.query_scope is not None and capability is not Capability.READ:
+            raise DraftError("plugin.permission_denied")
         return self.plugin
 
     def query_capability(self, request: bytes) -> bytes:
@@ -158,11 +163,32 @@ class HostSession:
     def query_pages(self, prefix: str, exclude: str) -> int:
         current = self.authorize(Capability.READ)
         relative = checked_path(self.wiki, prefix)
-        if not permits_read(current.reads, relative):
-            raise DraftError("plugin.permission_denied")
         excluded = checked_path(self.wiki, exclude)
         pages: list[Path] = []
-        pending = [relative]
+        pending: list[Path]
+        if self.query_scope is None:
+            if not permits_read(current.reads, relative):
+                raise DraftError("plugin.permission_denied")
+            pending = [relative]
+        else:
+            scopes = intersect_read_scopes(current.reads, (relative.as_posix(),))
+            if not scopes:
+                raise DraftError("plugin.permission_denied")
+            pending = []
+            for scope in scopes:
+                self.check_budget()
+                path = checked_path(self.wiki, scope)
+                node = classify_node(self.wiki / path)
+                if node is EntryKind.DIRECTORY:
+                    pending.append(path)
+                elif node is EntryKind.MISSING:
+                    self.remember(missing_observation(path))
+                elif node is EntryKind.FILE:
+                    if path.suffix == ".md" and path != excluded:
+                        self.read_metadata(scope, whole_page=True)
+                        pages.append(path)
+                else:
+                    raise DraftError("plugin.path_invalid", path)
         while pending:
             self.check_budget()
             parent = pending.pop()
@@ -425,6 +451,8 @@ class HostSession:
 
     def publish(self, target: str, content: bytes) -> int:
         current = self.authorize(Capability.PUBLISH)
+        if self.force_publication and self.unverified_capability_query:
+            raise DraftError("plugin.derived_unconfirmed")
         if len(self.effects) >= 16:
             raise DraftError("plugin.resource_limit")
         path = checked_path(self.wiki, target)

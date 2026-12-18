@@ -27,3 +27,19 @@ def checked_path(wiki: Path, value: str) -> Path:
 
 def permits_read(scopes: tuple[str, ...], relative: Path) -> bool:
     return any(relative == Path(scope) or relative.is_relative_to(Path(scope)) for scope in scopes)
+
+
+def intersect_read_scopes(left: tuple[str, ...], right: tuple[str, ...]) -> tuple[str, ...]:
+    """求路径前缀集合的交集；较窄的授权不能扩张到同级页面。"""
+    overlap: set[str] = set()
+    for first in left:
+        for second in right:
+            if permits_read((first,), Path(second)):
+                overlap.add(second)
+            elif permits_read((second,), Path(first)):
+                overlap.add(first)
+    return tuple(
+        scope
+        for scope in sorted(overlap)
+        if not any(other != scope and permits_read((other,), Path(scope)) for other in overlap)
+    )
