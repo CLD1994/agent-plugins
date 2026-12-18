@@ -9,7 +9,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from draft.errors import DraftError
-from draft.graph import resolve_local_destination
+from draft.graph import MarkerState, WikiPageProtocol, resolve_local_destination
 from draft.markdown import extract_body_links
 from draft.models import MutationKind, OperationKind, OperationPhase, OperationPlan, OperationResult
 from draft.plan_effects import PlanAction
@@ -36,11 +36,13 @@ class ConfirmedWrite:
     operation_id: str
     plan: OperationPlan
     originals: Mapping[Path, bytes]
+    marker: MarkerState | None = None
 
 
 @dataclass
 class _Collection:
     persist_for_maintenance: bool = False
+    marker: MarkerState | None = None
     pending: dict[str, ConfirmedWrite] = field(default_factory=lambda: dict[str, ConfirmedWrite]())
     confirmed: list[ConfirmedWrite] = field(default_factory=lambda: list[ConfirmedWrite]())
 
@@ -65,9 +67,9 @@ _KINDS = frozenset(
 
 @contextmanager
 def collect_confirmed_changes(
-    *, persist_for_maintenance: bool = False
+    *, persist_for_maintenance: bool = False, marker: MarkerState | None = None
 ) -> Generator[list[ConfirmedWrite], None, None]:
-    collection = _Collection(persist_for_maintenance=persist_for_maintenance)
+    collection = _Collection(persist_for_maintenance=persist_for_maintenance, marker=marker)
     token = _sink.set(collection)
     try:
         yield collection.confirmed
@@ -91,7 +93,7 @@ def stage_operation_changes(
         for index, body in originals.items()
         if _page(plan.mutations[index].path)
     }
-    write = ConfirmedWrite(operation_id, plan, before)
+    write = ConfirmedWrite(operation_id, plan, before, sink.marker)
     sink.pending[operation_id] = write
     if not sink.persist_for_maintenance:
         return None
@@ -122,11 +124,20 @@ def record_confirmed_changes(plan: OperationPlan, result: OperationResult) -> No
             sink.confirmed.append(write)
 
 
-def _links(path: Path, body: bytes | None) -> tuple[tuple[bool, str, str], ...]:
+def _links(
+    path: Path, body: bytes | None, marker: MarkerState | None
+) -> tuple[tuple[bool, str, str], ...]:
     if body is None:
         return ()
+    text = body.decode("utf-8")
+    if marker is not None and marker.page_protocol is WikiPageProtocol.YAML:
+        from draft.link_index import extract_index_links
+
+        extracted = extract_index_links(path, text, marker)
+    else:
+        extracted = extract_body_links(text)
     links: list[tuple[bool, str, str]] = []
-    for link in extract_body_links(body.decode("utf-8")):
+    for link in extracted:
         try:
             target, anchor = resolve_local_destination(path, link.destination, Path("."))
             destination = target.as_posix() + ("#" + anchor if anchor is not None else "")
@@ -168,7 +179,7 @@ def changes_for_write(write: ConfirmedWrite) -> tuple[ConfirmedChange, ...]:
         changes.update(((ChangeKind.MOVED, source), (ChangeKind.MOVED, target)))
         if before != after:
             changes.add((ChangeKind.UPDATED, target))
-        if _links(source, before) != _links(target, after):
+        if _links(source, before, write.marker) != _links(target, after, write.marker):
             changes.add((ChangeKind.LINKS, target))
     for path, mutation in mutations.items():
         if path in relocated or mutation.before_sha256 == mutation.after_sha256:
@@ -188,7 +199,7 @@ def changes_for_write(write: ConfirmedWrite) -> tuple[ConfirmedChange, ...]:
             )
         else:
             changes.add((ChangeKind.UPDATED, path))
-        if _links(path, before) != _links(path, after):
+        if _links(path, before, write.marker) != _links(path, after, write.marker):
             changes.add((ChangeKind.LINKS, path))
     return tuple(
         ConfirmedChange(write.operation_id, kind, path.as_posix()) for kind, path in sorted(changes)
