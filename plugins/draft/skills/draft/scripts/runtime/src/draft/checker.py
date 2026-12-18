@@ -28,6 +28,7 @@ from draft.graph import (
     load_graph_tolerant,
     resolve_local_destination,
 )
+from draft.handoff_claim import read_handoff_claim
 from draft.link_index_maintenance import LINK_INDEX_STAGED_FILE_NAME
 from draft.models import (
     CheckIssue,
@@ -1322,7 +1323,7 @@ def _check_trash_handoff_pending(
     package_issue = _trash_package_issue(root, journal_path, journal)
     if package_issue is not None:
         return [package_issue]
-    if has_handoff_failure(journal.metadata):
+    if read_handoff_claim(journal.metadata) is not None or has_handoff_failure(journal.metadata):
         return [_warning(CheckCode.TRASH_HANDOFF_PENDING, relative, journal.operation_id)]
     return [_error(CheckCode.TRASH_PENDING_UNEXPLAINED, relative, None, journal.operation_id)]
 

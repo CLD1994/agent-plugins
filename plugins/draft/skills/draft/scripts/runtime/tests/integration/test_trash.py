@@ -938,9 +938,7 @@ class _RestoreMaterialFailure:
         else:  # pragma: no cover
             raise AssertionError(self.tamper)
         self.restore_tree = _node_snapshot(restore_directory)
-        self.package_tree = _node_snapshot(
-            self.root / ".draft/trash/outgoing" / self.trash_id
-        )
+        self.package_tree = _node_snapshot(self.root / ".draft/trash/outgoing" / self.trash_id)
         self.fired = True
         raise OSError(errno.EIO, "injected recovery material failure")
 
@@ -981,9 +979,7 @@ def test_restore_execution_error_validates_r_and_t_before_pending_publish(
     assert caught.value.code == expected_code
     restore_directory = observer.restore_directory
     assert (restore_directory / "journal.json").read_bytes() == observer.restore_current
-    assert (
-        restore_directory / "journal.json.pending"
-    ).read_bytes() == observer.restore_pending
+    assert (restore_directory / "journal.json.pending").read_bytes() == observer.restore_pending
     assert (
         root / ".draft/operations" / pending.operation_id / "journal.json"
     ).read_bytes() == observer.trash_current
@@ -1201,9 +1197,7 @@ def crash_after_restore_phase(
     real_write = operations_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if not fired and journal.kind is OperationKind.RESTORE and journal.phase is phase:
@@ -1293,9 +1287,7 @@ def test_trash_link_index_phase_crash_recovers_to_retained_with_index_result(
     real_write = operations_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if (
@@ -1340,9 +1332,7 @@ def test_trash_applying_phase_crash_recovers_mutation_through_public_entry(
     real_write = operations_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if (
@@ -1576,9 +1566,7 @@ def crash_after_restore_unclaim(monkeypatch: pytest.MonkeyPatch) -> None:
     real_write = trash_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if (
@@ -1805,9 +1793,7 @@ def _restore_preclaim_crash_scene(
     real_write = trash_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         if (
             not fired
@@ -1849,9 +1835,7 @@ def crash_after_restore_rolled_back(monkeypatch: pytest.MonkeyPatch) -> None:
     real_write = trash_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if (

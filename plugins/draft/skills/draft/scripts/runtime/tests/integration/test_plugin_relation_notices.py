@@ -29,7 +29,7 @@ def _install(
 ) -> str:
     package = tmp / name
     manifest = tmp / f"{name}.json"
-    runtime = {
+    runtime: dict[str, object] = {
         "abi": "draft_experimental_1",
         "required_capabilities": ["pages.read"],
         "subscriptions": subscriptions,

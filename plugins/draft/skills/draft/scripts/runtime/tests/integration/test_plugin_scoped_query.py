@@ -7,15 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.integration.capability_support import build_capability_package
+from tests.integration.capability_support import build_capability_package, wat_literal
 from tests.integration.plugin_support import cli, manage, result
 
 PUBLIC = "pages/public.md"
 PRIVATE = "pages/private.md"
-
-
-def _literal(value: str) -> str:
-    return "".join(f"\\{byte:02x}" for byte in value.encode())
 
 
 def _query() -> str:
@@ -59,8 +55,8 @@ def _caller(expected: str) -> str:
  (import "draft_experimental_1" "capability_query"
    (func $query (param i32 i32 i32 i32) (result i32)))
  (memory (export "memory") 1)
- (data (i32.const 0) "{_literal(request)}")
- (data (i32.const 1024) "{_literal(expected)}")
+ (data (i32.const 0) "{wat_literal(request)}")
+ (data (i32.const 1024) "{wat_literal(expected)}")
  (func (export "run") (result i32)
    (local $length i32) (local $i i32)
    (local.set $length (call $query (i32.const 0) (i32.const {len(request)})
@@ -94,7 +90,7 @@ def _provider(page: str, *, nested: bool) -> str:
    (func $read (param i32 i32 i32 i32 i32) (result i32)))
  (memory (export "memory") 1)
  (data (i32.const 0) "{page}")
- (data (i32.const 128) "{_literal(request)}")
+ (data (i32.const 128) "{wat_literal(request)}")
  (func (export "run") (result i32)
    (local $length i32)
    {hop}

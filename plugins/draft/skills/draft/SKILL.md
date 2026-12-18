@@ -87,6 +87,10 @@ uvx --isolated --from "<skill_root>/scripts/runtime" draft COMMAND ...
 
 不要手工编辑 `.draft/` 下的 marker、record、authority、package、lock 或派生索引。authority、生命周期、清理和宿主适配的实现边界分别见 [Authority 提交与派生投影](../../docs/spec/runtime/authority-and-projections.md#authority-提交与派生投影)、[自动生命周期与交接](../../docs/spec/runtime/lifecycle-and-handoff.md#自动生命周期与交接) 和 [插件与入口](../../docs/spec/delivery/plugin-and-entrypoints.md#责任边界)。
 
+## 在隔离 Wiki 验证插件
+
+第三方插件入口使用 `draft plugin`。对隔离的受管理 Wiki 明确传入 `--root <Wiki 路径> --experimental`；实验入口不改变普通 Markdown Wiki 的日常操作。先用 `install` 指定签名包与发布者公钥，再用 `enable` 和 `grant` 授予必要范围。用 `commands` 查看命令，用 `invoke` 传入入口参数与唯一调用 ID。通过 `receipt` 只读查证原调用；查证不运行插件。出现未确认效果时，先核对原条目或操作编号，再使用相应的恢复入口，不另起一次插件调用试探结果。
+
 ## 何时拆分
 
 语义上需要独立确认、否定或关闭的子问题拆成子页面；容量提醒只作为人工判断线索。需要结构变化时先读取 [结构操作](../../docs/spec/draft/structure.md#move)，由该 owner 定义 `promote` 的角色、parent、mapping、闭包和导航前置条件；`collapse` 的触发和提交边界也由同一 owner 定义。

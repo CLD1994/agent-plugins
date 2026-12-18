@@ -27,6 +27,7 @@ class Grants:
     settings_file: str | None = None
     uses: tuple[CapabilityInterface, ...] = ()
     provides: tuple[CapabilityInterface, ...] = ()
+    handoffs: tuple[str, ...] = ()
 
 
 def grant_path(directory: Path, wiki: str, plugin: str) -> Path:
@@ -80,7 +81,7 @@ def read_grants(directory: Path, wiki: str, plugin: str) -> Grants:
             raise ValueError("grant configuration must be an object")
         record = cast(dict[str, object], value)
         if (
-            set(record)
+            set(record) - {"handoffs"}
             != {
                 "version",
                 "wiki",
@@ -113,6 +114,7 @@ def read_grants(directory: Path, wiki: str, plugin: str) -> Grants:
             setting,
             tuple(parse_interface_argument(item) for item in _strings(record["uses"])),
             tuple(parse_interface_argument(item) for item in _strings(record["provides"])),
+            _paths(record.get("handoffs", [])),
         )
     except FileNotFoundError:
         return Grants()
@@ -133,6 +135,7 @@ def save_grants(directory: Path, wiki: str, plugin: str, grants: Grants) -> None
         "settings_file": grants.settings_file,
         "uses": [f"{item.name}@{item.major}" for item in grants.uses],
         "provides": [f"{item.name}@{item.major}" for item in grants.provides],
+        "handoffs": grants.handoffs,
     }
     payload = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode()
     if len(payload) > _MAX_BYTES:

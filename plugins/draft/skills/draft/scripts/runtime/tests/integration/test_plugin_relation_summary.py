@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tests.integration.capability_support import build_capability_package
+from tests.integration.capability_support import build_capability_package, wat_literal
 from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
 from tests.integration.plugin_support import cli, manage, result
-from tests.integration.test_plugin_scoped_query import _literal
 
 
 def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path) -> None:
@@ -28,11 +27,11 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
    (func $query (param i32 i32 i32 i32) (result i32)))
  (import "draft_experimental_1" "publish" (func $publish (param i32 i32 i32 i32) (result i32)))
  (memory (export "memory") 1)
- (data (i32.const 0) "{_literal(request)}")
- (data (i32.const 512) "{_literal(base)}")
- (data (i32.const 768) "{_literal(enhanced)}")
+ (data (i32.const 0) "{wat_literal(request)}")
+ (data (i32.const 512) "{wat_literal(base)}")
+ (data (i32.const 768) "{wat_literal(enhanced)}")
  (data (i32.const 1024) "pages/summary.md")
- (data (i32.const 1280) "{_literal(empty)}")
+ (data (i32.const 1280) "{wat_literal(empty)}")
  (func (export "run") (result i32)
    (drop (call $query (i32.const 0) (i32.const {len(request)}) (i32.const 4096) (i32.const 512)))
    (if (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 97))

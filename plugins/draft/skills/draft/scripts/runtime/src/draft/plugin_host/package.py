@@ -45,7 +45,9 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         required = tuple(Capability(item) for item in cast(list[str], capabilities))
     except (ValueError, TypeError) as error:
         raise DraftError("plugin.capability_unsupported") from error
-    if Capability.WRITE_METADATA in required and Capability.READ not in required:
+    if (
+        Capability.WRITE_METADATA in required or Capability.HANDOFF in required
+    ) and Capability.READ not in required:
         raise DraftError("plugin.package_invalid")
     settings = parse_declarations(data.get("wiki_settings", {}))
     if bool(settings) != (Capability.SETTINGS in required):

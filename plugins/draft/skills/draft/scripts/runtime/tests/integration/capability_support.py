@@ -62,3 +62,7 @@ def build_capability_package(
         timeout=30,
     )
     return package
+
+
+def wat_literal(value: str) -> str:
+    return "".join(f"\\{byte:02x}" for byte in value.encode())

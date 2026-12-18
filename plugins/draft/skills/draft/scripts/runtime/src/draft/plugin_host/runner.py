@@ -6,12 +6,15 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
 import wasmtime
 
 from draft.errors import DraftError
+from draft.plugin_host.compile_cache import compilation_config
 from draft.plugin_host.contracts import ABI, FUEL, MAX_BYTES, MEMORY_BYTES, Capability
 from draft.plugin_host.host import HostSession
 from draft.plugin_host.paths import permits_read
@@ -19,13 +22,17 @@ from draft.plugin_host.paths import permits_read
 
 def run_module(host: HostSession) -> None:
     try:
-        _run_module(host)
+        with compilation_config(host) as cache:
+            _run_module(host, cache)
     except wasmtime.WasmtimeError as error:
         raise DraftError("plugin.abi_invalid") from error
 
 
-def _run_module(host: HostSession) -> None:
+def _run_module(host: HostSession, cache: Path | None = None) -> None:
     config = wasmtime.Config()
+    if cache is not None:
+        with suppress(wasmtime.WasmtimeError):
+            config.cache = str(cache)
     config.consume_fuel = True
     config.epoch_interruption = True
     config.wasm_threads = False
@@ -170,6 +177,31 @@ def _run_module(host: HostSession) -> None:
             def capability_result(caller: wasmtime.Caller, ptr: int, size: int) -> int:
                 return host.save_query_output(read(caller, ptr, size))
 
+            def handoff(caller: wasmtime.Caller, ptr: int, size: int, out: int, limit: int) -> int:
+                from draft.plugin_host.handoff import request_handoff
+
+                bounds(caller, out, limit)
+                if limit < 512:
+                    raise DraftError("plugin.buffer_too_small")
+                receipt = request_handoff(host, text(caller, ptr, size))
+                return write(caller, out, limit, json.dumps(asdict(receipt)).encode())
+
+            def inspect_trash(
+                caller: wasmtime.Caller, ptr: int, size: int, out: int, limit: int
+            ) -> int:
+                from draft.plugin_host.handoff import allowed_item
+
+                trash_id = text(caller, ptr, size)
+                path = allowed_item(host, trash_id)
+                return write(
+                    caller,
+                    out,
+                    limit,
+                    json.dumps({"trash_id": trash_id, "path": path.as_posix()}).encode(),
+                )
+
+            bind("trash_handoff", 4, handoff)
+            bind("trash_inspect", 4, inspect_trash)
             bind("argument", 4, argument)
             bind("context", 2, context)
             bind("capability_query", 4, capability_query)

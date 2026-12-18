@@ -13,6 +13,7 @@ from tests.integration.distribution_support import (
     InstalledRuntime,
     build_runtime,
     inspect_installation,
+    supplied_runtime,
 )
 from tests.integration.support import DraftFactory, managed_marker_text
 from tests.support.paths import RUNTIME_ROOT
@@ -78,7 +79,8 @@ def unresolvable_home(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="session")
 def candidate_runtime(tmp_path_factory: pytest.TempPathFactory) -> InstalledRuntime:
-    runtime = build_runtime(RUNTIME_ROOT, tmp_path_factory.mktemp("candidate-install"))
+    directory = tmp_path_factory.mktemp("candidate-install")
+    runtime = supplied_runtime("DRAFT_RELEASE", directory) or build_runtime(RUNTIME_ROOT, directory)
     information = inspect_installation(runtime)
     assert "wasmtime" in information["versions"]
     print("CANDIDATE_INSTALL " + json.dumps(information, ensure_ascii=False))

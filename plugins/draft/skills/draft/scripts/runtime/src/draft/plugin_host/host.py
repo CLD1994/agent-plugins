@@ -76,6 +76,7 @@ class HostSession:
         self.available_plugins = available_plugins
         self.query_scope = query_scope
         self.query_output: bytes | None = None
+        self.handoff_requested = False
         self.capability_evidence: list[
             tuple[
                 CapabilityInterface,

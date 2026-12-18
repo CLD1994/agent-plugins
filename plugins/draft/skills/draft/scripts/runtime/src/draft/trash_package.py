@@ -503,7 +503,7 @@ def _remove_verified_dir(root: Path, relative: Path, code_path: Path) -> None:
 
 
 _CLEANUP_EVIDENCE_VERSION = 2
-_CLEANUP_EVIDENCE_NAME = "cleanup-evidence.json"
+CLEANUP_EVIDENCE_NAME = "cleanup-evidence.json"
 _EVIDENCE_TOP_FIELDS = frozenset({"version", "operation_id", "cleanup_phase", "leaves"})
 _EVIDENCE_LEAF_FIELDS = frozenset({"relative", "sha256", "state"})
 _EVIDENCE_PRESENT_FIELDS = frozenset({"relative", "sha256", "state", "content"})
@@ -803,7 +803,7 @@ def _consume_cleanup_preflight(
 
 def _cleanup_evidence_path(journal: Journal) -> Path:
     """清理证据路径：锁所属操作目录内，包目录全部成功移除前不得清理。"""
-    return journal.directory / _CLEANUP_EVIDENCE_NAME
+    return journal.directory / CLEANUP_EVIDENCE_NAME
 
 
 def parse_cleanup_evidence(data: bytes, journal: Journal, code_path: Path) -> CleanupEvidence:
@@ -947,7 +947,7 @@ def _write_cleanup_evidence(
     }
     durable_write(
         journal.directory,
-        Path(_CLEANUP_EVIDENCE_NAME),
+        Path(CLEANUP_EVIDENCE_NAME),
         (json.dumps(payload) + "\n").encode("utf-8"),
     )
 
@@ -967,13 +967,13 @@ def classify_cleanup_evidence_artifacts(
 
     evidence_path = _cleanup_evidence_path(journal)
     names = (
-        (_CleanupEvidenceRole.FINAL, Path(_CLEANUP_EVIDENCE_NAME)),
-        (_CleanupEvidenceRole.PENDING, Path(_pending_name(_CLEANUP_EVIDENCE_NAME))),
-        (_CleanupEvidenceRole.QUARANTINE, Path(_quarantine_name(_CLEANUP_EVIDENCE_NAME))),
+        (_CleanupEvidenceRole.FINAL, Path(CLEANUP_EVIDENCE_NAME)),
+        (_CleanupEvidenceRole.PENDING, Path(_pending_name(CLEANUP_EVIDENCE_NAME))),
+        (_CleanupEvidenceRole.QUARANTINE, Path(_quarantine_name(CLEANUP_EVIDENCE_NAME))),
     )
     with anchored_leaf(
         journal.directory,
-        Path(_CLEANUP_EVIDENCE_NAME),
+        Path(CLEANUP_EVIDENCE_NAME),
         code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
         code_path=evidence_path,
     ) as leaf:
@@ -1079,7 +1079,7 @@ def _publish_cleanup_evidence_name(journal: Journal, source: str, *, code_path: 
 
     with anchored_leaf(
         journal.directory,
-        Path(_CLEANUP_EVIDENCE_NAME),
+        Path(CLEANUP_EVIDENCE_NAME),
         code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
         code_path=code_path,
     ) as final_leaf:
@@ -1180,18 +1180,18 @@ def converge_cleanup_evidence(
         code_path = _cleanup_evidence_path(journal)
         if action is CleanupEvidenceAction.PUBLISH_PENDING:
             _publish_cleanup_evidence_name(
-                journal, _pending_name(_CLEANUP_EVIDENCE_NAME), code_path=code_path
+                journal, _pending_name(CLEANUP_EVIDENCE_NAME), code_path=code_path
             )
         elif action is CleanupEvidenceAction.RESTORE_QUARANTINE:
             _publish_cleanup_evidence_name(
-                journal, _quarantine_name(_CLEANUP_EVIDENCE_NAME), code_path=code_path
+                journal, _quarantine_name(CLEANUP_EVIDENCE_NAME), code_path=code_path
             )
         elif action is CleanupEvidenceAction.CONSUME_PENDING:
-            _consume_cleanup_evidence_name(journal, Path(_pending_name(_CLEANUP_EVIDENCE_NAME)))
+            _consume_cleanup_evidence_name(journal, Path(_pending_name(CLEANUP_EVIDENCE_NAME)))
         elif action is CleanupEvidenceAction.CONSUME_FINAL:
-            _consume_cleanup_evidence_name(journal, Path(_CLEANUP_EVIDENCE_NAME))
+            _consume_cleanup_evidence_name(journal, Path(CLEANUP_EVIDENCE_NAME))
         elif action is CleanupEvidenceAction.CONSUME_QUARANTINE:
-            _consume_cleanup_evidence_name(journal, Path(_quarantine_name(_CLEANUP_EVIDENCE_NAME)))
+            _consume_cleanup_evidence_name(journal, Path(_quarantine_name(CLEANUP_EVIDENCE_NAME)))
         else:
             raise AssertionError(f"unexpected cleanup evidence action: {action}")
         next_preflight = None
@@ -1219,7 +1219,7 @@ def _restore_missing_leaves_from_evidence(
 
     with anchored_leaf(
         journal.directory,
-        Path(_CLEANUP_EVIDENCE_NAME),
+        Path(CLEANUP_EVIDENCE_NAME),
         code=CheckCode.TRASH_PACKAGE_CORRUPT.value,
         code_path=evidence_path,
     ) as evidence_leaf:

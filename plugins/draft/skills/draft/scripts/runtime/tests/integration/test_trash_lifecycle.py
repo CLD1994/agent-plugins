@@ -9,7 +9,7 @@ import pytest
 from draft.diagnostic_codes import OPERATION_PLAN_INVALID, CheckCode
 from draft.errors import DraftError
 from draft.models import OperationKind, OperationPhase
-from draft.operations import JOURNAL_VERSION, Journal, RecoveryPreflight, TrashDeadlines
+from draft.operations import JOURNAL_VERSION, RecoveryPreflight, TrashDeadlines
 from draft.trash import trash_page
 from draft.trash_lifecycle import (
     advance_trash_lifecycle,
@@ -1118,9 +1118,7 @@ def test_no_lock_trash_mid_write_phase_is_inconsistent(
     real_write = operations_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if not fired and journal.kind is OperationKind.TRASH and journal.phase is phase:
@@ -1869,9 +1867,7 @@ def test_no_lock_trash_at_index_phase_is_inconsistent(
     real_write = operations_module.write_journal
     fired = False
 
-    def write_then_crash(
-        journal: Journal, *, preflight: RecoveryPreflight | None = None
-    ) -> None:
+    def write_then_crash(journal: Journal, *, preflight: RecoveryPreflight | None = None) -> None:
         nonlocal fired
         real_write(journal, preflight=preflight)
         if (

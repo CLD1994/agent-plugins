@@ -64,7 +64,6 @@ def _rendered_message(issue: CheckIssue) -> str:
     return message
 
 
-
 def test_catalog_covers_every_typed_check_code() -> None:
     assert frozenset(code.value for code in CheckCode) == KNOWN_CHECK_CODES
 

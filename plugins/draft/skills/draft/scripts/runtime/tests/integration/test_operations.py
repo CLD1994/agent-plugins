@@ -328,7 +328,7 @@ def _write_locked_restore_material_scene(
         pending_path.write_text(json.dumps(restore_payload) + "\n", encoding="utf-8")
     else:
         restore_path.write_text(json.dumps(restore_payload) + "\n", encoding="utf-8")
-    trash_payload = {
+    trash_payload: dict[str, object] = {
         "journal_version": JOURNAL_VERSION,
         "operation_id": trash_id,
         "kind": OperationKind.TRASH.value,
