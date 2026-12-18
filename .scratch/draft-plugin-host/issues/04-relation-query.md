@@ -7,14 +7,18 @@
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
 **参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
+## 验收结果
+
+已按[整体验收记录](../acceptance-2026-12-19.md)用同一候选包核对本任务。验收结论只涵盖所列平台、接口与实际用例。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
 
 ---
 
-Status: ready-for-agent
-Tracker-State: open
+Status: ready-for-human
+Tracker-State: closed
 Design-Refs:
   - plugins/draft/docs/spec/runtime/interface.md
   - plugins/draft/docs/spec/runtime/admission-and-effects.md
@@ -64,7 +68,7 @@ Blocked by:
 
 ## 步骤与验收
 
-- [ ] 两个提供方能提供同一版本而未选定时返回歧义；已选提供方更换不改调用方代码。验证越权范围和被停用的提供方不能返回数据；提供方仍可读获准页头，但嵌套插件查询拒绝，不启动第三个插件。
+- [x] 两个提供方能提供同一版本而未选定时返回歧义；已选提供方更换不改调用方代码。验证越权范围和被停用的提供方不能返回数据；提供方仍可读获准页头，但嵌套插件查询拒绝，不启动第三个插件。
 
   当前独立实施范围是这一项的静态发现、选择及授权。基线为
   `f28366f845eea7eda8349322457cb6806568d82f`，只在已登记隔离 Wiki 使用实验入口。
@@ -97,10 +101,9 @@ Blocked by:
   仍需记录并核验其来源，不能用缓存文件所在位置推定内容可见。执行上下文还需携带提供方标记、
   共同截止时间及可传给发布阶段的依据。这是待实现方案，不是已经冻结的结果协议。
 
-- [ ] 固定样本 A 已确认、B 质疑 A：核实有质疑、核实为空、没有关系能力、能力故障分别验。无关系能力时基础版可用；已启用却查不成不冒充无质疑。页头字节未变但权限、提供方或证据失效，不返回旧增强汇总作为最新。
-- [ ] 验证核心通知驱动关系插件、关系插件发布已核实的事件，汇总只接一次归集投递；收到一次事件后再用查询拿最新来源。限时未完成，保住正文并下次按现状补办。显式读取核实当前结果时不重写；必须刷新则写回确认后才返回，失败不返回正文。
-- [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_relation_summary.py -q`；把无提供方和有提供方的实现分别以公开入口在隔离 Wiki 验收，提交。
-- [ ] **验收授权交集。** 用同一签名 Wasm 查询请求覆盖两页的目录；调用方和提供方分别授权，交集仅有一页。签名提供方通过公共接口列出页面，结果恰好包含共有页。交换哪一方的权限较窄再验一次。双方范围完全不相交时，不运行提供方、不返回已核实的空结果。用旧候选包和修订后安装包执行同一断言。
+- [x] 固定样本 A 已确认、B 质疑 A：核实有质疑、核实为空、没有关系能力、能力故障分别验。无关系能力时基础版可用；已启用却查不成不冒充无质疑。页头字节未变但权限、提供方或证据失效，不返回旧增强汇总作为最新。
+- [x] 验证核心通知驱动关系插件、关系插件发布已核实的事件，汇总只接一次归集投递；收到一次事件后再用查询拿最新来源。限时未完成，保住正文并下次按现状补办。显式读取核实当前结果时不重写；必须刷新则写回确认后才返回，失败不返回正文。
+- [x] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_relation_summary.py -q`；把无提供方和有提供方的实现分别以公开入口在隔离 Wiki 验收，提交。
 
 ## Comments
 

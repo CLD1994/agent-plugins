@@ -1,5 +1,9 @@
 # Draft 插件宿主开发进度
 
+## 当前结论
+
+任务 01–06 已通过候选版的整体验收。查看[验收记录](acceptance-2026-12-19.md)中的固定提交、安装包摘要、三环境和测试结果。开发分支未发布，也未切换日用安装。
+
 [执行计划](map.md) · [实验接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)
 
 本页在开发分支 `dot/draft-plugin-host-dev` 维护。提案、设计、规格及计划在 `dot/draft-plugin-host` 维护，由开发分支合入。父分支为 `dot/draft-wiki-cli`。本页记录实现与验收，不补写或改变行为契约。
@@ -95,19 +99,6 @@ Wasmtime 编译缓存按 Wiki 和插件隔离，卸载只移除可用归属和�
 
 相关安装包集成用例通过 32 项，核心静态与类型检查已通过。最终安装包另行记录 Linux、WSL2 和 Dev Container 证据；本节不代表完整发布门禁已经通过。
 
-## 已通过的验收
+## 任务完成情况
 
-| 任务 | 已验证的范围 | 还不能据此认定完成的范围 |
-| --- | --- | --- |
-| [01：安装包与计数器](issues/01-installed-counter.md) | Linux 隔离环境从安装包通过签名、安装、授权、Wasm 计数和派生页发布。 | 不替代所有平台的冷安装及最终门禁。 |
-| [02：启停和核心通知](issues/02-lifecycle-notices.md) | 旧格式及实验 YAML 页面均验收了六类通知、按授权投递和中断后的补办。旧格式验证了普通路径设置的授权与保留。 | 可重建缓存的卸载清理、可写 YAML 订阅与完整接口仍未验收。 |
-| [03：两页字段写入](issues/03-metadata-batch.md) | 实验 YAML 用真实签名 Wasm 更新两页自有字段；只读页头时保留新增正文，缺少读证据或任一页写权时整批拒绝。中断可恢复并用原调用 ID 核对整批；停用插件后移页仍更新已标记引用。 | [接口冻结前的合同](issues/03-metadata-batch.md#接口冻结前需要补齐的合同)仍包括可写订阅、批量回执的前置中断分区和跨 Wiki 写入并发。 |
-| [04：跨插件查询](issues/04-relation-query.md) | 已验签名发现、单跳实际转交、授权范围和同一 YAML Wiki 的基础/增强汇总及来源变化。 | 关系事件的生产、归并与补办须单独验收。 |
-| [05：系统回收交接](issues/05-trash-handoff.md) | 已独立验证旧路径 Linux 适配器的真实交接与丢失回复查证。 | 插件交接入口、辅助进程、认领互斥和逐次回执仍需验收。 |
-| [06：安装包与兼容](issues/06-release-gate.md) | [阶段评审](review-2026-12-17.md)用同一 Linux 安装包验证了当时的真实插件路径、普通 Markdown 和旧关系 Wiki。 | 尚未完成包括 WSL2、Dev Container 在内的最终门禁。未发布，未更换现用版。 |
-
-最近安装包证据：[两页 Wasm 写入与查证，67 项组合验收](https://github.com/CLD1994/agent-plugins/commit/5a27a618ed93dcdf4588b4b59768670320d87ae9) · [字段通知与中断补办，84 项组合验收](https://github.com/CLD1994/agent-plugins/commit/4258ff57709d70fa290adf2d9ed78eead89edf03) · [普通 YAML 页面六类通知，65 项回归](https://github.com/CLD1994/agent-plugins/commit/6335baa708f03985b32d098cb0224bec2ac2f95d)。各批测试范围不同，含重复用例，不累计计数。
-
-## 下一步
-
-按实施计划执行同一候选安装包的三环境与完整回归验收，并保留测试结果。未切换现用安装或合并父分支。
+[01 安装与计数](issues/01-installed-counter.md)、[02 生命周期](issues/02-lifecycle-notices.md)、[03 字段批次](issues/03-metadata-batch.md)、[04 关系与汇总](issues/04-relation-query.md)、[05 系统回收](issues/05-trash-handoff.md)、[06 整体验收](issues/06-release-gate.md)均通过本轮验收。后续评审、合并与发布分别处理。

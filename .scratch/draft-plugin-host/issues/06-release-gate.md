@@ -7,14 +7,18 @@
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
 **参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
+## 验收结果
+
+已按[整体验收记录](../acceptance-2026-12-19.md)用同一候选包核对本任务。验收结论只涵盖所列平台、接口与实际用例。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
 
 ---
 
-Status: ready-for-agent
-Tracker-State: open
+Status: ready-for-human
+Tracker-State: closed
 Design-Refs:
   - plugins/draft/docs/spec/runtime/interface.md
   - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
@@ -50,10 +54,10 @@ Blocked by:
 
 ## 步骤与验收
 
-- [ ] 从同一份带摘要的候选安装包在干净环境跑计数器、关系、汇总和回收，不依赖业务插件的正式发布。确认六类核心通知、四组能力和管理入口都至少有一个正向用例。
-- [ ] 用候选版新建统一 YAML 页头的受管理 Wiki。复用任务 04 的同一份 Wiki：写 A/B 正反关系、受限查询、发布增强汇总，并独立核实无提供方的基础汇总和已启用提供方的失败状态。检查页面和插件字段，改状态并移页；分别核对正文、已标记的页头引用、普通备注及中断恢复结果。
-- [ ] 分别记录 Linux、WSL2 与 Dev Container 实测证据。系统回收适配器至少有获邀支持的平台上一次隔离成功；没有测试的平台不写成支持。
-- [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_host_release.py -q`，以及 Draft AGENTS.md 的核心和适配层单元、非联网集成及静态检查。仅当同一候选包的整体验收通过，提交整体验收结论；主线合并、发布和现行规格同步分别等待相应授权。
+- [x] 从同一份带摘要的候选安装包在干净环境跑计数器、关系、汇总和回收，不依赖业务插件的正式发布。确认六类核心通知、四组能力和管理入口都至少有一个正向用例。
+- [x] 用候选版新建统一 YAML 页头的受管理 Wiki。复用任务 04 的同一份 Wiki：写 A/B 正反关系、受限查询、发布增强汇总，并独立核实无提供方的基础汇总和已启用提供方的失败状态。检查页面和插件字段，改状态并移页；分别核对正文、已标记的页头引用、普通备注及中断恢复结果。
+- [x] 分别记录 Linux、WSL2 与 Dev Container 实测证据。系统回收适配器至少有获邀支持的平台上一次隔离成功；没有测试的平台不写成支持。
+- [x] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_host_release.py -q`，以及 Draft AGENTS.md 的核心和适配层单元、非联网集成及静态检查。仅当同一候选包的整体验收通过，提交整体验收结论；主线合并、发布和现行规格同步分别等待相应授权。
 
 ## 普通 Markdown Wiki 操作
 

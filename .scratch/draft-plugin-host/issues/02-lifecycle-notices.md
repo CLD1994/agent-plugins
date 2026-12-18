@@ -7,6 +7,10 @@
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
 **参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
+## 验收结果
+
+已按[整体验收记录](../acceptance-2026-12-19.md)用同一候选包核对本任务。验收结论只涵盖所列平台、接口与实际用例。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
@@ -14,7 +18,7 @@
 ---
 
 Status: ready-for-human
-Tracker-State: open
+Tracker-State: closed
 Design-Refs:
   - plugins/draft/docs/spec/runtime/admission-and-effects.md
   - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
@@ -84,15 +88,15 @@ Wasm 用 `setting(name_ptr, name_len, out_ptr, capacity)` 读取自身字段；�
 
 ## 步骤与验收
 
-- [ ] 隔离样本中暂停一条已获授权的调用，再保存同一 Wiki 的缩权配置。原调用仍按原范围执行，但不能获得新增授权；后续新命令使用新配置。模拟配置保存中断，验证新命令不会拿到半份配置，也不会从 Wiki 内容或插件清单扩大授权。
+- [x] 隔离样本中暂停一条已获授权的调用，再保存同一 Wiki 的缩权配置。原调用仍按原范围执行，但不能获得新增授权；后续新命令使用新配置。模拟配置保存中断，验证新命令不会拿到半份配置，也不会从 Wiki 内容或插件清单扩大授权。
 
 - [x] 参数化测试页面新增、更新、移动、回收、恢复和链接变更；复合写入给同一插件一次，只交给它订阅且获准的通知。查询、无变化、预演、未确认不发页面变更通知。
 - [x] 覆盖确认后释放核心写锁再启动插件；忙碌和超时后下次按现状补办。插件结果缺失不覆盖正文成功；禁止正文失败触发假成功。
   查询与确认写入已接通维护机会，使用新的调用标识与空通知按现状计算。未知单项效果保留并阻断自动补办，须另行查证和恢复。
-- [ ] 用两个隔离根验证设置可复制、本机启用和授权不复制；停用后显式重启沿用仍有效的授权，卸载后重装必须重授。卸载只清明示归属且可重建的缓存；验证设置、派生页、回执不变。
-  已验证普通路径设置随 Wiki 复制，目的机器需要重新安装、启用并授权读取；停用/重启保留有效绑定，撤销或卸载后须重新授权。卸载后设置、派生页、未知归属文件、只读回执与可恢复记录保留。卸载只撤销本机安装、授权和待办；可重建缓存的生产与登记接口尚未交付，正向清理保持待决。
-- [ ] 实现登记、调度及超时结果，分别执行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_lifecycle.py -q` 和 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_notices.py -q`。记录测试所用根和真实终端入口，提交。
-  六类通知、维护补办和普通路径设置已通过真实入口；该项仍等待缓存正向清理及其恢复规则的组合验收。
+- [x] 用两个隔离根验证设置可复制、本机启用和授权不复制；停用后显式重启沿用仍有效的授权，卸载后重装必须重授。卸载只清明示归属且可重建的缓存；验证设置、派生页、回执不变。
+  已验证普通路径设置随 Wiki 复制，目的机器需要重新安装、启用并授权读取；停用/重启保留有效绑定，撤销或卸载后须重新授权。卸载后设置、派生页、未知归属文件、只读回执与可恢复记录保留。卸载清理经归属和摘要核实的本机编译缓存；未知和已变化的文件保留。
+- [x] 实现登记、调度及超时结果，分别执行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_lifecycle.py -q` 和 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_notices.py -q`。记录测试所用根和真实终端入口，提交。
+  六类通知、维护补办和普通路径设置已通过真实入口；真实缓存、卸载清理、重装与重新授权均已核验。
 
 ## Comments
 

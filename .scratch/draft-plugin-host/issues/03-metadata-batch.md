@@ -7,14 +7,18 @@
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
 **参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
+## 验收结果
+
+已按[整体验收记录](../acceptance-2026-12-19.md)用同一候选包核对本任务。验收结论只涵盖所列平台、接口与实际用例。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。本任务不得单独改动发布边界或现行规格。
 
 ---
 
-Status: ready-for-agent
-Tracker-State: open
+Status: ready-for-human
+Tracker-State: closed
 Design-Refs:
   - plugins/draft/docs/spec/draft/pages-and-navigation.md
   - plugins/draft/docs/spec/draft/status-and-relations.md
@@ -61,16 +65,16 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ## 步骤与验收
 
-- [ ] 用 `test_plugin_metadata_concurrency.py` 验证登记前后、第一份落盘后、整批确认后但调用回执丢失四处断点。原进程仍能写时，恢复须报告忙；只有确证未写才返回 `not_written`。用 `test_plugin_metadata_wasm.py` 核对匹配日志的继续写入、已完成、无变化、回滚及缺证据；对错操作 ID 和不同 Wiki 一律不写。查回执零写，重复恢复不运行插件或重写页面，调用状态和批次结果独立查询。
-- [ ] 在 `test_plugin_metadata_concurrency.py` 把 A 暂停在两页中间。B 用同一已安装包先完成普通核心写入，再完成独立插件批次并回查；确认 A 仍未放行。不靠提高数据库等待时间通过。
+- [x] 用 `test_plugin_metadata_concurrency.py` 验证登记前后、第一份落盘后、整批确认后但调用回执丢失四处断点。原进程仍能写时，恢复须报告忙；只有确证未写才返回 `not_written`。用 `test_plugin_metadata_wasm.py` 核对匹配日志的继续写入、已完成、无变化、回滚及缺证据；对错操作 ID 和不同 Wiki 一律不写。查回执零写，重复恢复不运行插件或重写页面，调用状态和批次结果独立查询。
+- [x] 在 `test_plugin_metadata_concurrency.py` 把 A 暂停在两页中间。B 用同一已安装包先完成普通核心写入，再完成独立插件批次并回查；确认 A 仍未放行。不靠提高数据库等待时间通过。
 
-- [ ] 两个 Wiki 配置不同页数上限，提交同一份介于两者之间的批次：较低上限的库应返回请求页数与有效上限且零写，较高上限的库在权限、来源和运行预算均满足时应一次确认整批。验证省略配置时采用默认值，插件不能修改上限。
+- [x] 两个 Wiki 配置不同页数上限，提交同一份介于两者之间的批次：较低上限的库应返回请求页数与有效上限且零写，较高上限的库在权限、来源和运行预算均满足时应一次确认整批。验证省略配置时采用默认值，插件不能修改上限。
 
-- [ ] 同一个签名插件先提交一次包含两页的批次，再提交第二批。核对首批仍只有一个可查的结果，第二批未写入，回执不把首批误报为未发生。
+- [x] 同一个签名插件先提交一次包含两页的批次，再提交第二批。核对首批仍只有一个可查的结果，第二批未写入，回执不把首批误报为未发生。
 
-- [ ] 从安装包运行一个订阅页面通知且获准写两页的签名插件。确认回调能写两页；写入确认后，另一获准订阅者收到变更，写入方不因本次写入再次启动，Agent 后续的独立写入仍可触发它。另验单页写权缺失时整笔拒绝，以及确认后投递前中断、按现状补办时不把该笔写入回送给发起插件。
+- [x] 从安装包运行一个订阅页面通知且获准写两页的签名插件。确认回调能写两页；写入确认后，另一获准订阅者收到变更，写入方不因本次写入再次启动，Agent 后续的独立写入仍可触发它。另验单页写权缺失时整笔拒绝，以及确认后投递前中断、按现状补办时不把该笔写入回送给发起插件。
 
-- [ ] 先验证 A→B 和 B→A 作为一笔操作；其他插件字段、核心字段和原始正文保持不变。目标碰撞、当前命令启动时权限不足或任何依赖无法核实，整批在写入前拒绝；正在运行的命令不热加载授权改动。
-- [ ] 并发对照：仅改无关正文且证据可核实时保留新正文；改关系输入或无法证明无关时不写两页。模拟第一份写后中断，确认无成功通知，从已有恢复边界收尾，重复恢复不重复写入。
-- [ ] 验证已标记路径随移动一起更新，备注里的同名路径保持不变；把插件停用后重复用例。用统一 YAML 页头的隔离样本验证。
-- [ ] 接入当前可恢复写入能力，再运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_metadata_batch.py -q` 与 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_move_promotion.py -q`。若通用多页提交无法满足无部分成功，停止该切片并提出缺口，不能改用两次裸写。提交。
+- [x] 先验证 A→B 和 B→A 作为一笔操作；其他插件字段、核心字段和原始正文保持不变。目标碰撞、当前命令启动时权限不足或任何依赖无法核实，整批在写入前拒绝；正在运行的命令不热加载授权改动。
+- [x] 并发对照：仅改无关正文且证据可核实时保留新正文；改关系输入或无法证明无关时不写两页。模拟第一份写后中断，确认无成功通知，从已有恢复边界收尾，重复恢复不重复写入。
+- [x] 验证已标记路径随移动一起更新，备注里的同名路径保持不变；把插件停用后重复用例。用统一 YAML 页头的隔离样本验证。
+- [x] 接入当前可恢复写入能力，再运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_metadata_batch.py -q` 与 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_move_promotion.py -q`。若通用多页提交无法满足无部分成功，停止该切片并提出缺口，不能改用两次裸写。提交。
