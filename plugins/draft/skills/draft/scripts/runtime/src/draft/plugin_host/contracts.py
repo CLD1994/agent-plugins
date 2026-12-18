@@ -81,6 +81,7 @@ class EffectStatus(StrEnum):
     UPDATED = "updated"
     UNCHANGED = "unchanged"
     REJECTED = "rejected"
+    NOT_WRITTEN = "not_written"
     UNCONFIRMED = "unconfirmed"
 
 

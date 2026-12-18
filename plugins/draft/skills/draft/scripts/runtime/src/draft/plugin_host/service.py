@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 import time
@@ -20,6 +19,7 @@ from draft.plugin_host.contracts import (
 )
 from draft.plugin_host.host import HostSession
 from draft.plugin_host.package import validate_arguments
+from draft.plugin_host.running import claim_plugin
 
 
 def invoke(wiki: Path, request: InvocationRequest) -> InvocationOutcome:
@@ -37,19 +37,8 @@ def _invoke(
     registry.require_authorized(plugin)
     validate_arguments(plugin.manifest, request.command, request.arguments)
     request = replace(request, plugin_id=plugin.plugin_id)
-    if os.name != "posix":
-        raise DraftError("plugin.platform_unverified")
-    import fcntl
-
-    directory = registry.state_directory() / "running"
-    directory.mkdir(exist_ok=True, mode=0o700)
-    import hashlib
-
-    key = hashlib.sha256(f"{registry.wiki_identity(wiki)}\0{plugin.plugin_id}".encode()).hexdigest()
-    with (directory / key).open("a+b") as lock:
-        try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with claim_plugin(registry.wiki_identity(wiki), plugin.plugin_id) as claimed:
+        if not claimed:
             return InvocationOutcome(
                 plugin.plugin_id,
                 request.invocation_id,
@@ -57,46 +46,40 @@ def _invoke(
                 error="plugin.busy",
                 notices=request.notices,
             )
+        if maintenance_generation is not None:
+            if registry.pending_maintenance(wiki).get(plugin.plugin_id) != maintenance_generation:
+                return None
+            registry.require_confirmed_effects(wiki, plugin.plugin_id)
+        if not registry.begin_call(
+            wiki, request, plugin.digest, maintenance_generation=maintenance_generation
+        ):
+            return registry.read_receipt(wiki, request.invocation_id)
+        host = HostSession(wiki, plugin, request, time.monotonic() + TIMEOUT_SECONDS)
+        error_code: str | None = None
         try:
-            if maintenance_generation is not None:
-                if (
-                    registry.pending_maintenance(wiki).get(plugin.plugin_id)
-                    != maintenance_generation
-                ):
-                    return None
-                registry.require_confirmed_effects(wiki, plugin.plugin_id)
-            if not registry.begin_call(
-                wiki, request, plugin.digest, maintenance_generation=maintenance_generation
-            ):
-                return registry.read_receipt(wiki, request.invocation_id)
-            host = HostSession(wiki, plugin, request, time.monotonic() + TIMEOUT_SECONDS)
-            error_code: str | None = None
-            try:
-                from draft.plugin_host.runner import run_module
+            from draft.plugin_host.runner import run_module
 
-                run_module(host)
-                status = RunStatus.COMPLETED
-            except DraftError as error:
-                status, error_code = RunStatus.FAILED, error.code
-            except (OSError, sqlite3.Error):
-                status, error_code = RunStatus.UNCONFIRMED, "plugin.host_io_failed"
-            outcome = InvocationOutcome(
-                plugin.plugin_id,
-                request.invocation_id,
-                status,
-                tuple(host.effects),
-                error_code,
-                request.notices,
+            run_module(host)
+            status = RunStatus.COMPLETED
+        except DraftError as error:
+            status, error_code = RunStatus.FAILED, error.code
+        except (OSError, sqlite3.Error):
+            status, error_code = RunStatus.UNCONFIRMED, "plugin.host_io_failed"
+        outcome = InvocationOutcome(
+            plugin.plugin_id,
+            request.invocation_id,
+            status,
+            tuple(host.effects),
+            error_code,
+            request.notices,
+        )
+        try:
+            registry.finish_call(wiki, outcome, maintenance_generation=maintenance_generation)
+        except (DraftError, OSError, sqlite3.Error):
+            return replace(
+                outcome, status=RunStatus.UNCONFIRMED, error="plugin.receipt_write_failed"
             )
-            try:
-                registry.finish_call(wiki, outcome, maintenance_generation=maintenance_generation)
-            except (DraftError, OSError, sqlite3.Error):
-                return replace(
-                    outcome, status=RunStatus.UNCONFIRMED, error="plugin.receipt_write_failed"
-                )
-            return outcome
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        return outcome
 
 
 def _notice_subscribers(

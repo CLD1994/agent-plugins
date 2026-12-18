@@ -1,4 +1,4 @@
-"""读写本机调用证据。每条记录只发布一次。"""
+"""以完整文件发布本机调用证据。"""
 
 from __future__ import annotations
 
@@ -44,6 +44,16 @@ def read_record(path: Path, *, max_bytes: int | None = None) -> dict[str, object
 
 
 def create_record(directory: Path, path: Path, value: dict[str, object]) -> bool:
+    return _publish_record(directory, path, value, replace_existing=False)
+
+
+def replace_record(directory: Path, path: Path, value: dict[str, object]) -> None:
+    _publish_record(directory, path, value, replace_existing=True)
+
+
+def _publish_record(
+    directory: Path, path: Path, value: dict[str, object], *, replace_existing: bool
+) -> bool:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     pending: Path | None = None
     try:
@@ -54,10 +64,13 @@ def create_record(directory: Path, path: Path, value: dict[str, object]) -> bool
             handle.write(json.dumps(value).encode())
             handle.flush()
             os.fsync(handle.fileno())
-        try:
-            os.link(pending, path)
-        except FileExistsError:
-            return False
+        if replace_existing:
+            os.replace(pending, path)
+        else:
+            try:
+                os.link(pending, path)
+            except FileExistsError:
+                return False
         for parent in (path.parent, *path.parent.parents):
             fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
             try:

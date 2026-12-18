@@ -34,6 +34,7 @@ def add_commands(
         "invoke",
         "receipt",
         "recover-publication",
+        "recover-metadata",
         "capabilities",
         "select-capability",
         "handoff-receipt",
@@ -44,9 +45,9 @@ def add_commands(
         if name == "install":
             parser.add_argument("package", type=Path)
             parser.add_argument("--publisher-key", type=Path, required=True)
-        elif name in ("receipt", "recover-publication"):
+        elif name in ("receipt", "recover-publication", "recover-metadata"):
             parser.add_argument("invocation_id")
-            if name == "recover-publication":
+            if name != "receipt":
                 parser.add_argument("operation_id")
         elif name == "handoff-receipt":
             parser.add_argument("trash_id", help="触发旧维护前已知的回收条目 ID")
@@ -117,6 +118,10 @@ def run(
         if metadata_evidence:
             payload["metadata_evidence"] = metadata_evidence
         return payload, 0
+    if action == "recover-metadata":
+        from draft.plugin_host.metadata_receipts import recover_metadata_before_write
+
+        return asdict(recover_metadata_before_write(root, args.invocation_id, args.operation_id)), 0
     if action == "recover-publication":
         from draft.plugin_host.publication_receipts import recover_publication
 
