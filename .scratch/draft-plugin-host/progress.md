@@ -1,5 +1,13 @@
 # Draft 插件宿主开发进度
 
+## Wasm 入口校验与安装边界
+
+开发候选先静态核对 `run` 签名，只有本次合法入口运行期间才开放宿主导入。初始化仍可改变模块自身内存。旧候选包在两个有签名的无害测试上表现不符合约定：错误入口先进入初始化，初始化期间的只读宿主调用被接受。新包拒绝两种情况，保留纯 Wasm 初始化与正常入口，错误调用不留下插件业务效果。
+
+用云端 Linux 的独立安装验证 SHA-256 `ef6c329267e6e663cf3c6a1a230d53856408de054031c0cbe392de45a22670fc`：相关集成 113 项，核心单元 1,160 项和 2 个子测试，安装包兼容门禁 3 项；Ruff、格式和 Pyright 通过。本次未重跑正式接口三环境最终验收。
+
+安装层的取包、验签和登记边界已写入[安装设计评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md)。没有启用 Git/npm 安装实现；公开语法、实验记录过渡和 `read-derived` 刷新的写入边界仍待评审。没有发版、合并回提案分支或更换日用安装。
+
 ## 接口对抗评审与安装来源
 
 首版安装范围包括本地、Git 和 npm；支持范围仍为已登记的 YAML Wiki。[对抗评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/adversarial-interface-review.md)和[安装设计评审](../../plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md)已同步。签名信任、Wasm 启动边界、读取入口的副作用、升级中断、实验回执和机器输出是冻结前的评审项。未改运行时代码或已验收的候选包。
