@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from draft.checker import check_draft
+from draft.diagnostic_codes import CheckCode
 from draft.diagnostics import issue_payload
 from draft.graph import WikiPageProtocol, marker_bytes, read_marker_snapshot
 from draft.lifecycle import initialize
@@ -43,7 +44,7 @@ def test_yaml_navigation_reports_the_responsible_fact(
     before_paths = {p.relative_to(root) for p in root.rglob("*")}
 
     issues = check_draft(root, marker_state=marker.state).errors
-    applicable = [issue for issue in issues if issue.code == "navigation.invalid"]
+    applicable = [issue for issue in issues if issue.code == CheckCode.NAVIGATION_INVALID.value]
     assert applicable and any(
         issue_payload(issue)["details"] == {"reason": reason} and issue.line == line
         for issue in applicable

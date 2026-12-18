@@ -127,8 +127,8 @@ def test_builtin_adapter_currently_holds_wiki_write_lock(
             )
             assert status.returncode != 0
             assert json.loads(status.stdout)["error"]["code"] in {
-                "operation.recovery_required",
-                "operation.inconsistent_state",
+                CheckCode.OPERATION_RECOVERY_REQUIRED.value,
+                CheckCode.OPERATION_INCONSISTENT_STATE.value,
                 "draft.not_clean",
             }
             assert not first.done()

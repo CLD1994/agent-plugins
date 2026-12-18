@@ -189,7 +189,7 @@ def add_yaml_parent_navigation(path: Path, text: str, title: str, destination: s
 
     page = read_yaml_page(path, text)
     if page.body is None:
-        raise DraftError("page.frontmatter_invalid", path)
+        raise DraftError(CheckCode.PAGE_FRONTMATTER_INVALID.value, path)
     tree = SyntaxTreeNode(COMMONMARK.parse(page.body, {}))
     headings = _subtopic_headings(tree)
     if page.navigation.problems:

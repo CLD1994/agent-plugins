@@ -30,6 +30,7 @@ from draft.graph import WikiPageProtocol
 from draft.models import (
     CheckReport,
     LifecycleWarning,
+    OperationKind,
     OperationPhase,
     OperationPlan,
     OperationResult,
@@ -1691,7 +1692,16 @@ def main(
         root is not None
         and plugins_supported
         and command
-        in ("create", "status", "relation", "move", "promote", "collapse", "trash", "restore")
+        in (
+            OperationKind.CREATE.value,
+            OperationKind.MOVE.value,
+            OperationKind.PROMOTE.value,
+            OperationKind.COLLAPSE.value,
+            OperationKind.TRASH.value,
+            OperationKind.RESTORE.value,
+            "status",
+            "relation",
+        )
         and not _is_dry_run(args)
     ):
         from draft.plugin_host.cli import needs_durable_maintenance

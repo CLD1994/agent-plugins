@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
 from draft.graph import MarkerState, WikiPageProtocol, resolve_local_destination
 from draft.markdown import extract_body_links
@@ -262,7 +263,9 @@ def recoverable_maintenance_changes(
                     ConfirmedChange(journal.operation_id, ChangeKind(pair[0]), pair[1])
                 )
         except (ValueError, RecursionError) as error:
-            raise DraftError("operation.journal_corrupt", journal.directory) from error
+            raise DraftError(
+                CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal.directory
+            ) from error
         if entries_with_scopes:
             origin = (
                 journal.metadata.get("plugin_id")
