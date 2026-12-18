@@ -43,6 +43,7 @@ def initialize(
     *,
     root_state: RootState = RootState.REGISTERED,
     protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
+    yaml_cli_enabled: bool = False,
 ) -> None:
     """创建全新受管根：``init ROOT`` 为 registered，``init --candidate ROOT`` 为 candidate。
 
@@ -56,7 +57,9 @@ def initialize(
             raise DraftError(RootCode.INVALID.value, target)
         if any(target.iterdir()):
             raise DraftError("init.not_empty", target)
-    marker_content = marker_bytes(root_state, protocol=protocol)
+    marker_content = marker_bytes(
+        root_state, protocol=protocol, yaml_cli_enabled=yaml_cli_enabled
+    )
     if protocol is WikiPageProtocol.YAML:
         from draft.frontmatter import FrontmatterMetadata
         from draft.models import StatusValue
@@ -91,7 +94,7 @@ def initialize(
             from draft.graph import read_marker_snapshot
 
             snapshot = read_marker_snapshot(target, allow_yaml=True)
-            if snapshot.state.page_protocol is not protocol:
+            if snapshot.raw_bytes != marker_content:
                 raise DraftError(OPERATION_EXTERNAL_CHANGE, target / MARKER_PATH)
             report = check_draft(target, marker_state=snapshot.state)
         else:

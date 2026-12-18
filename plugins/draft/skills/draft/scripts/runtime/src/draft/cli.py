@@ -26,6 +26,7 @@ from draft.diagnostic_codes import (
 )
 from draft.diagnostics import issue_payload, render_issue
 from draft.errors import DraftError
+from draft.graph import WikiPageProtocol
 from draft.models import (
     CheckReport,
     LifecycleWarning,
@@ -154,10 +155,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     init.set_defaults(advance_lifecycle=False)
     init.add_argument("root", metavar="ROOT", help="草稿根目录（将在此创建草稿结构）")
-    init.add_argument(
+    init_modes = init.add_mutually_exclusive_group()
+    init_modes.add_argument(
         "--candidate",
         action="store_true",
         help="创建 root_state=candidate 的候选根（允许渐进整理，adopt 前不登记）",
+    )
+    init_modes.add_argument(
+        "--experimental-yaml",
+        action="store_true",
+        help="显式创建已登记的 YAML 实验 Wiki；不迁移已有 Wiki",
     )
 
     _adopt = subparsers.add_parser(
@@ -951,7 +958,10 @@ def _dispatch(
 
         root = Path(cast(str, args.root))
         root_state = RootState.CANDIDATE if bool(args.candidate) else RootState.REGISTERED
-        initialize(root, root_state=root_state)
+        if args.experimental_yaml:
+            initialize(root, protocol=WikiPageProtocol.YAML, yaml_cli_enabled=True)
+        else:
+            initialize(root, root_state=root_state)
         return {"result_type": ResultType.INIT.value, "root": str(root)}, f"已初始化草稿：{root}", 0
     if command == "query":
         assert root is not None
@@ -1665,9 +1675,14 @@ def main(
         return code
     from draft.confirmed_changes import collect_confirmed_changes
 
+    # YAML 核心操作先独立验收，插件写入仍只接受旧页面协议。
+    plugins_supported = (
+        managed is not None and managed.marker.page_protocol is WikiPageProtocol.BLOCKQUOTE
+    )
     persist_for_maintenance = False
     if (
         root is not None
+        and plugins_supported
         and command
         in ("create", "status", "relation", "move", "promote", "collapse", "trash", "restore")
         and not _is_dry_run(args)
@@ -1692,7 +1707,7 @@ def main(
             )
             return _EXIT_RUNTIME
     maintenance = code == 0 and not _is_dry_run(args) and (command == "query" or bool(changes))
-    if root is not None and (changes or maintenance):
+    if root is not None and plugins_supported and (changes or maintenance):
         from draft.plugin_host.cli import after_changes
 
         runs = after_changes(root, tuple(changes), maintenance=maintenance)
