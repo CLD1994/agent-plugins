@@ -39,6 +39,7 @@ def add_commands(
         "revoke",
         "uninstall",
         "invoke",
+        "read-derived",
         "receipt",
         "recover-publication",
         "recover-metadata",
@@ -96,8 +97,10 @@ def add_commands(
             selection = parser.add_mutually_exclusive_group(required=True)
             selection.add_argument("--provider", help="已获准提供方的完整身份")
             selection.add_argument("--clear", action="store_true", help="清除本机选择")
-        if name == "invoke":
+        if name in ("invoke", "read-derived"):
             parser.add_argument("entry")
+            if name == "read-derived":
+                parser.add_argument("page")
             parser.add_argument("--arguments", required=True)
             parser.add_argument("--invocation-id", required=True)
 
@@ -186,6 +189,8 @@ def run(
             return {"result_type": "plugin_capability_selection", "interface": asdict(interface)}, 0
         resolution = discover_capability(root, args.plugin_id, interface, args.scope)
         return {"result_type": "plugin_capabilities", **asdict(resolution)}, 0
+    if action == "read-derived":
+        return read_derived(args, root), 0
     if action == "invoke":
         from draft.graph import WikiPageProtocol, read_marker
         from draft.plugin_host.service import invoke
@@ -233,6 +238,63 @@ def run(
 
         registration["cache_cleanup"] = cleanup(root, args.plugin_id)
     return registration, 0
+
+
+def read_derived(args: argparse.Namespace, root: Path) -> dict[str, object]:
+    """只返回有当前来源证据的派生正文，且不沿用未确认的刷新。"""
+    import re
+
+    from draft.plugin_host.contracts import EffectOutcome, EffectStatus
+    from draft.plugin_host.current_publication import read_current_publication
+    from draft.plugin_host.package import validate_arguments
+    from draft.plugin_host.paths import checked_path
+    from draft.plugin_host.service import invoke
+
+    snapshot = capture_command_snapshot(root)
+    plugin = registry.select_plugin(root, args.plugin_id, installed=snapshot.plugins)
+    registry.require_authorized(plugin)
+    target = checked_path(root, args.page)
+    if target.suffix != ".md" or target.as_posix() not in plugin.publishes:
+        raise DraftError("plugin.permission_denied")
+    try:
+        arguments = parse_arguments(json.loads(args.arguments))
+    except (ValueError, RecursionError) as error:
+        raise DraftError("plugin.arguments_invalid") from error
+    validate_arguments(plugin.manifest, args.entry, arguments)
+    if re.fullmatch("[0-9a-f]{32}", args.invocation_id) is None:
+        raise DraftError("plugin.invocation_invalid")
+    request = InvocationRequest(plugin.plugin_id, args.entry, arguments, args.invocation_id)
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    found = read_current_publication(root, target, snapshot, request)
+    refreshed = found is None
+    if found is None:
+        outcome = invoke(
+            root, request, snapshot=snapshot, deadline=deadline, force_publication=True
+        )
+        if outcome.status is not RunStatus.COMPLETED:
+            raise DraftError(
+                outcome.error or "plugin.derived_unconfirmed",
+                target,
+                details=(outcome.invocation_id,),
+            )
+        effects = tuple(
+            effect
+            for effect in outcome.effects
+            if isinstance(effect, EffectOutcome)
+            and effect.path == target.as_posix()
+            and effect.status is EffectStatus.PUBLISHED
+        )
+        found = read_current_publication(root, target, snapshot, request)
+        if found is None or not any(effect.operation_id == found[0] for effect in effects):
+            raise DraftError("plugin.derived_unconfirmed", target, details=(outcome.invocation_id,))
+    operation, body = found
+    return {
+        "result_type": "plugin_derived_current",
+        "path": target.as_posix(),
+        "operation_id": operation,
+        "refreshed": refreshed,
+        "content": body,
+    }
 
 
 def capture_maintenance_snapshot(root: Path) -> tuple[CommandSnapshot | None, str | None]:

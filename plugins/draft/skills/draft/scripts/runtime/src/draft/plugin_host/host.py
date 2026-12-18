@@ -68,6 +68,7 @@ class HostSession:
         metadata_page_limit: int = DEFAULT_PAGES,
         available_plugins: tuple[InstalledPlugin, ...] = (),
         query_scope: str | None = None,
+        force_publication: bool = False,
     ):
         self.wiki = wiki.resolve()
         self.plugin = plugin
@@ -76,6 +77,7 @@ class HostSession:
         self.metadata_page_limit = metadata_page_limit
         self.available_plugins = available_plugins
         self.query_scope = query_scope
+        self.force_publication = force_publication
         self.query_output: bytes | None = None
         self.handoff_requested = False
         self.capability_evidence: list[
@@ -483,11 +485,15 @@ class HostSession:
                 from draft.observations import merge_observations
                 from draft.operation_facts import load_operation_facts
                 from draft.page_create import plan_create_page, resolve_new_leaf_operand
+                from draft.plugin_host.current_publication import publication_context
 
                 marker = read_marker_snapshot(self.wiki)
                 observations = self.source_observations(include_metadata_reads=True)
                 if path in observations:
                     raise DraftError("plugin.target_is_source")
+                freshness = publication_context(
+                    self, ObservationManifest(tuple(observations.values()))
+                )
                 observations[path] = before
                 observations[marker_observation(marker).path] = marker_observation(marker)
                 yaml = marker.state.page_protocol is WikiPageProtocol.YAML
@@ -518,7 +524,11 @@ class HostSession:
                     assert existing is not None
                     return render_yaml_publication(path, content, existing, operation)
 
-                if previous_id is not None and before.sha256 == sha256_bytes(render(previous_id)):
+                if (
+                    not self.force_publication
+                    and previous_id is not None
+                    and before.sha256 == sha256_bytes(render(previous_id))
+                ):
                     assert before.sha256 is not None
                     previous = self.reuse_publication(
                         path,
@@ -566,6 +576,7 @@ class HostSession:
                             "operation_id": operation_id,
                             "plugin_id": self.plugin.plugin_id,
                             "invocation_id": self.request.invocation_id,
+                            **freshness,
                             **operation_protocol_metadata(marker.state.page_protocol),
                             **(
                                 {"previous_publication": previous_id}
