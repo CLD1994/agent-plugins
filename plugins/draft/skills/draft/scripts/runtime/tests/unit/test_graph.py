@@ -559,3 +559,22 @@ def test_read_marker_snapshot_content_errors(
         read_marker_snapshot(root)
     assert caught.value.code == expected_code
     assert caught.value.paths == (marker,)
+
+
+@pytest.mark.parametrize("value", [False, 1, "true", None])
+def test_yaml_cli_admission_requires_the_exact_boolean(value: object) -> None:
+    from draft.graph import WikiPageProtocol
+
+    decoded = json.loads(marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML))
+    decoded["yaml_cli_enabled"] = value
+    with pytest.raises(DraftError) as caught:
+        parse_marker_value(decoded, MARKER)
+    assert caught.value.code == CheckCode.FORMAT_INVALID.value
+
+
+def test_cli_admission_marker_does_not_override_blockquote_version() -> None:
+    decoded = json.loads(marker_bytes(RootState.REGISTERED))
+    decoded["yaml_cli_enabled"] = True
+    with pytest.raises(DraftError) as caught:
+        parse_marker_value(decoded, MARKER)
+    assert caught.value.code == CheckCode.FORMAT_INVALID.value

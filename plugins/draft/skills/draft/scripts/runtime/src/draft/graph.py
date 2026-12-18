@@ -54,6 +54,7 @@ class WikiPageProtocol(IntEnum):
 
 
 FORMAT_VERSION = WikiPageProtocol.BLOCKQUOTE.value
+_YAML_CLI_ENABLED = "yaml_cli_enabled"
 
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -123,6 +124,7 @@ class MarkerState:
     version: int
     root_state: RootState
     conclusions_state: ConclusionsState = ConclusionsState.NOT_GENERATED
+    yaml_cli_enabled: bool = False
 
     @property
     def page_protocol(self) -> WikiPageProtocol:
@@ -151,15 +153,20 @@ def marker_bytes(
     conclusions_state: ConclusionsState = ConclusionsState.NOT_GENERATED,
     *,
     protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE,
+    yaml_cli_enabled: bool = False,
 ) -> bytes:
     """编码 Wiki 登记信息；初始化、登记和结论发布使用同一份字段定义。"""
     if protocol is WikiPageProtocol.YAML and root_state is not RootState.REGISTERED:
         raise DraftError(CheckCode.FORMAT_INVALID.value, MARKER_PATH)
-    payload = {
+    if yaml_cli_enabled and protocol is not WikiPageProtocol.YAML:
+        raise DraftError(CheckCode.FORMAT_INVALID.value, MARKER_PATH)
+    payload: dict[str, int | str | bool] = {
         "format_version": protocol.value,
         "root_state": root_state.value,
         "conclusions_state": conclusions_state.value,
     }
+    if yaml_cli_enabled:
+        payload[_YAML_CLI_ENABLED] = True
     return (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -185,11 +192,18 @@ def parse_marker_value(decoded: object, marker: Path, *, allow_yaml: bool = Fals
     version = data.get("format_version")
     if not isinstance(version, int) or isinstance(version, bool):
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
-    versions = (FORMAT_VERSION, WikiPageProtocol.YAML.value) if allow_yaml else (FORMAT_VERSION,)
-    if version not in versions:
+    if version not in (FORMAT_VERSION, WikiPageProtocol.YAML.value):
         raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, marker)
-    keys = set(data)
-    if keys != {"format_version", "root_state", "conclusions_state"}:
+    yaml = version == WikiPageProtocol.YAML.value
+    opt_in = yaml and data.get(_YAML_CLI_ENABLED) is True
+    if yaml and _YAML_CLI_ENABLED in data and not opt_in:
+        raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
+    if yaml and not (allow_yaml or opt_in):
+        raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, marker)
+    expected = {"format_version", "root_state", "conclusions_state"}
+    if opt_in:
+        expected.add(_YAML_CLI_ENABLED)
+    if set(data) != expected:
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
     try:
         root_state = RootState(_expect_marker_string(data.get("root_state"), marker))
@@ -201,6 +215,7 @@ def parse_marker_value(decoded: object, marker: Path, *, allow_yaml: bool = Fals
         version=version,
         root_state=root_state,
         conclusions_state=_parse_conclusions_state(data.get("conclusions_state"), marker),
+        yaml_cli_enabled=opt_in,
     )
 
 
