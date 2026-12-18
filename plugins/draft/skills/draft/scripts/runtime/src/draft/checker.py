@@ -1400,7 +1400,11 @@ def _project_index_maintenance_error(exc: DraftError) -> tuple[CheckIssue, ...]:
 
 
 def check_link_index_maintenance(
-    root: Path, graph: DraftGraph, root_state: RootState
+    root: Path,
+    graph: DraftGraph,
+    root_state: RootState,
+    *,
+    marker_state: MarkerState | None = None,
 ) -> tuple[CheckIssue, ...]:
     """机会式维护并投影稳定 warning/error issue（spec §14/§16 检查决策表）。
 
@@ -1416,7 +1420,7 @@ def check_link_index_maintenance(
 
     try:
         prepared = prepare_link_index_update(
-            root, known_documents=known_documents_from_graph(root, graph)
+            root, known_documents=known_documents_from_graph(root, graph), marker_state=marker_state
         )
         if prepared.scan is None and not prepared.requires_rebuild:
             return ()  # fresh：无需维护，无索引 issue。
@@ -1521,7 +1525,9 @@ def check_draft(
     if maintain_index and state is not None and page_edits is None:
         ordered.extend(
             sorted(
-                check_link_index_maintenance(resolved, result.graph, state.root_state),
+                check_link_index_maintenance(
+                    resolved, result.graph, state.root_state, marker_state=state
+                ),
                 key=_sort_key,
             )
         )

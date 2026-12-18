@@ -589,14 +589,15 @@ def notify_files_changed(root: Path) -> None:
     真实根状态（candidate/registered 都允许）在调用维护前解析并穿通到预分配 journal；
     根与 marker 验证在本函数之前完成，此处失败按真实错误传播，不被吸收。
     """
-    root_state = _query_root_state(root)
+    from draft.graph import read_marker
     from draft.link_index_maintenance import maintain_link_index
     from draft.operations import read_lock
 
+    marker = read_marker(root)
     try:
         if read_lock(root) is not None:
             return
-        maintain_link_index(root, root_state=root_state)
+        maintain_link_index(root, root_state=marker.root_state, marker_state=marker)
     except DraftError as error:
         if not is_expected_link_index_maintenance_error(error):
             raise
@@ -652,12 +653,16 @@ def _dispatch_query(
             )
         # 机会式维护（spec §14）：为 backlink count 尝试维护；索引可用时用完整反向
         # 表，否则降级回退到全根 .md 完整闭包（spec §8）。
-        maintained = maintain_link_index_for_query(root, view.graph, root_state)
+        maintained = maintain_link_index_for_query(
+            root, view.graph, root_state, marker_state=view.marker_state
+        )
         identity = ResourceIdentity(ResourceKind.PAGE, page.as_posix())
         if maintained.index is not None:
             backlink_count = len(backlinks_from_index(maintained.index, identity))
         else:
-            backlink_count = len(backlinks_from_root(root, identity))
+            backlink_count = len(
+                backlinks_from_root(root, identity, marker_state=view.marker_state)
+            )
         summary = page_summary(view.graph, page, backlink_count=backlink_count)
         payload: dict[str, object] = {
             "result_type": ResultType.QUERY_PAGE.value,
@@ -721,11 +726,13 @@ def _dispatch_query(
         _raise_for_blocking(root, view, root_state)
         # 机会式维护（spec §14）：利用完整链接事实尝试维护；索引可用时读反向表，
         # 否则降级回退到全根 .md 完整闭包（受管 + 未受管，spec §8）。
-        maintained = maintain_link_index_for_query(root, view.graph, root_state)
+        maintained = maintain_link_index_for_query(
+            root, view.graph, root_state, marker_state=view.marker_state
+        )
         if maintained.index is not None:
             sources = backlinks_from_index(maintained.index, target)
         else:
-            sources = backlinks_from_root(root, target)
+            sources = backlinks_from_root(root, target, marker_state=view.marker_state)
         items = [{"page": path.as_posix()} for path in sources]
         payload = _collection_payload(
             items,

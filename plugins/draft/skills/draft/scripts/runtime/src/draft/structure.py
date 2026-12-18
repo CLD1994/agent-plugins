@@ -817,7 +817,7 @@ def plan_move_from_arguments(
     index: LinkIndex | None = None
     if baseline.index is not None:
         try:
-            scan = scan_link_index(root, baseline)
+            scan = scan_link_index(root, baseline, marker_state=facts.marker.state)
         except DraftError as exc:
             if exc.code in (OPERATION_INDEX_UPDATE_FAILED, OPERATION_EXTERNAL_CHANGE):
                 # 扫描失败或根不稳定：无法证明 fresh，回退到严格全根扫描。

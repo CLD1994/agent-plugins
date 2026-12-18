@@ -835,7 +835,7 @@ def test_check_link_index_maintenance_fresh_returns_no_issues(
 
     assert issues == ()
     seed = IndexedFile(A, sha256(page_text.encode("utf-8")).hexdigest(), ())
-    prepare.assert_called_once_with(ROOT, known_documents=(seed,))
+    prepare.assert_called_once_with(ROOT, known_documents=(seed,), marker_state=None)
     commit.assert_not_called()
 
 
@@ -863,7 +863,7 @@ def test_check_link_index_maintenance_projects_warning_issues(
     )
     issues = check_link_index_maintenance(ROOT, _graph(), RootState.CANDIDATE)
 
-    prepare.assert_called_once_with(ROOT, known_documents=())
+    prepare.assert_called_once_with(ROOT, known_documents=(), marker_state=None)
     commit.assert_called_once_with(ROOT, prepared, root_state=RootState.CANDIDATE)
     assert len(issues) == 2
     assert set(issues) == {

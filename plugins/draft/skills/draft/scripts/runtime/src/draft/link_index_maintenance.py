@@ -26,6 +26,7 @@ from draft.diagnostic_codes import (
     CheckCode,
 )
 from draft.errors import DraftError
+from draft.graph import MarkerState, WikiPageProtocol, read_marker_snapshot
 from draft.link_index import (
     INDEX_RELATIVE_PATH,
     DirectoryMember,
@@ -54,6 +55,7 @@ from draft.operations import (
     ensure_directory_chain,
     fsync_directory,
     operation_journal_path,
+    operation_protocol_metadata,
     preallocate_journal,
     read_journal,
     read_lock,
@@ -217,6 +219,8 @@ def scan_link_index(
     root: Path,
     baseline: LinkIndexBaseline | None,
     known_documents: tuple[IndexedFile, ...] = (),
+    *,
+    marker_state: MarkerState | None = None,
 ) -> LinkIndexScan:
     """严格扫描根内 Markdown 与目录事实。
 
@@ -279,6 +283,7 @@ def scan_link_index(
             baseline_index,
             root=root,
             known_documents=known_documents,
+            marker_state=marker_state,
         )
     except (UnicodeDecodeError, DraftError) as exc:
         # 任一覆盖 Markdown 无法按 UTF-8 解码或提取 CommonMark 链接：不发布完整索引。
@@ -812,6 +817,7 @@ class PreparedLinkIndexUpdate:
     observed_revision: str | None
     scan: LinkIndexScan | None
     requires_rebuild: bool
+    marker_state: MarkerState | None = None
 
 
 @dataclass(frozen=True)
@@ -830,6 +836,8 @@ class LinkIndexMaintenanceResult:
 def prepare_link_index_update(
     root: Path,
     known_documents: tuple[IndexedFile, ...] = (),
+    *,
+    marker_state: MarkerState | None = None,
 ) -> PreparedLinkIndexUpdate:
     """读取权威并严格扫描，返回维护候选（spec §14/§15）。
 
@@ -839,16 +847,24 @@ def prepare_link_index_update(
     - 扫描失败但可降级（index_update_failed / external_change）：``scan=None,
       requires_rebuild=True``；journal/制品矛盾（inconsistent_state）立即传播。
     """
+    yaml_state = (
+        marker_state
+        if marker_state is not None and marker_state.page_protocol is WikiPageProtocol.YAML
+        else None
+    )
     authority = read_link_index_authority(root)
     baseline = load_link_index_baseline(root)
     try:
-        scan = scan_link_index(root, baseline, known_documents=known_documents)
+        scan = scan_link_index(
+            root, baseline, known_documents=known_documents, marker_state=marker_state
+        )
     except DraftError as exc:
         if exc.code in (_SCAN_READ_FAILED, _SCAN_UNSTABLE):
             return PreparedLinkIndexUpdate(
                 observed_revision=authority.revision,
                 scan=None,
                 requires_rebuild=True,
+                marker_state=yaml_state,
             )
         raise
     if scan.changed:
@@ -856,6 +872,7 @@ def prepare_link_index_update(
             observed_revision=authority.revision,
             scan=scan,
             requires_rebuild=False,
+            marker_state=yaml_state,
         )
     return PreparedLinkIndexUpdate(
         observed_revision=authority.revision,
@@ -906,13 +923,24 @@ def commit_link_index_update(
             release_lock(root, operation_id)
             return LinkIndexMaintenanceResult(index=None, warnings=(), published=False)
 
+        metadata: dict[str, str] = {}
+        if prepared.marker_state is not None:
+            try:
+                current = read_marker_snapshot(root, allow_yaml=True).state
+            except DraftError:
+                release_lock(root, operation_id)
+                raise
+            if current != prepared.marker_state or current.root_state is not root_state:
+                release_lock(root, operation_id)
+                raise DraftError(OPERATION_EXTERNAL_CHANGE, root)
+            metadata = operation_protocol_metadata(current.page_protocol)
         journal = preallocate_journal(
             root,
             kind=OperationKind.LINK_INDEX_UPDATE,
             operation_id=operation_id,
             root_state=root_state,
             observations=EMPTY_OBSERVATIONS,
-            metadata={},
+            metadata=metadata,
         )
         next_revision = next_link_index_revision(authority)
         updating = with_link_index_state(
@@ -940,6 +968,8 @@ def maintain_link_index(
     root: Path,
     known_documents: tuple[IndexedFile, ...] = (),
     root_state: RootState = RootState.REGISTERED,
+    *,
+    marker_state: MarkerState | None = None,
 ) -> LinkIndexMaintenanceResult:
     """独立 maintenance 入口：扫描前读锁，已有锁直接返回未发布结果（spec §13/§14）。
 
@@ -948,7 +978,9 @@ def maintain_link_index(
     """
     if read_lock(root) is not None:
         return LinkIndexMaintenanceResult(index=None, warnings=(), published=False)
-    prepared = prepare_link_index_update(root, known_documents=known_documents)
+    prepared = prepare_link_index_update(
+        root, known_documents=known_documents, marker_state=marker_state
+    )
     return commit_link_index_update(root, prepared, root_state=root_state)
 
 

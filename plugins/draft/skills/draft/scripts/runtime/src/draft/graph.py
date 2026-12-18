@@ -327,6 +327,15 @@ def _root_conclusions_managed(state: ConclusionsState | None) -> bool:
     return state is not ConclusionsState.NOT_GENERATED
 
 
+def is_managed_markdown_path(path: Path, conclusions_state: ConclusionsState | None) -> bool:
+    """判定 Markdown 路径是否归受管理页面协议解释。"""
+    return path.suffix == ".md" and (
+        path == ROOT_PAGE
+        or PAGES_DIR in path.parents
+        or (path == CONCLUSIONS_PAGE and _root_conclusions_managed(conclusions_state))
+    )
+
+
 def _discover(
     root: Path, conclusions_state: ConclusionsState | None
 ) -> tuple[list[Path], list[CheckIssue]]:
@@ -362,22 +371,18 @@ def _discover(
                     continue
                 if not descendant.is_file() or descendant.suffix != ".md":
                     continue
-                if relative.parts[0] == PAGES_DIR.name:
+                if is_managed_markdown_path(relative, conclusions_state):
                     managed.append(relative)
                 else:
                     issues.append(error_issue(CheckCode.PAGE_UNMANAGED_PATH, relative))
             continue
         if entry.suffix != ".md":
             continue
-        if entry.name == ROOT_PAGE.name:
-            managed.append(Path(entry.name))
-        elif entry.name == CONCLUSIONS_PAGE.name:
-            if _root_conclusions_managed(conclusions_state):
-                managed.append(Path(entry.name))
-            else:
-                issues.append(error_issue(CheckCode.PAGE_UNMANAGED_PATH, Path(entry.name)))
+        relative = Path(entry.name)
+        if is_managed_markdown_path(relative, conclusions_state):
+            managed.append(relative)
         else:
-            issues.append(error_issue(CheckCode.PAGE_UNMANAGED_PATH, Path(entry.name)))
+            issues.append(error_issue(CheckCode.PAGE_UNMANAGED_PATH, relative))
     return managed, issues
 
 

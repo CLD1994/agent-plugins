@@ -2193,7 +2193,9 @@ def test_notify_scan_failure_is_delivered_and_records_rebuild_required(
     root = draft_factory({"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -2241,7 +2243,9 @@ def test_notification_flag_durability_warning_is_absorbed(
     root = draft_factory({"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(_root: Path, _baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        _root: Path, _baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         del known_documents
         raise DraftError("operation.index_update_failed", root)
 
@@ -2611,7 +2615,9 @@ def test_notify_rebuild_required_state_rebuilds_and_delivers(
     root = draft_factory({"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -2635,7 +2641,9 @@ def test_notify_rebuild_flag_failure_is_delivered_without_warning(
     root = draft_factory({"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)
@@ -2703,7 +2711,9 @@ def test_notify_program_contract_error_is_not_absorbed(
     root = draft_factory({"pages/a.md": "# A\n"})
     import draft.link_index_maintenance as maintenance
 
-    def fail_prepare(root: Path, *, known_documents: object = ()) -> object:
+    def fail_prepare(
+        root: Path, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError(OPERATION_PLAN_INVALID, root)
 
     monkeypatch.setattr(maintenance, "prepare_link_index_update", fail_prepare)
