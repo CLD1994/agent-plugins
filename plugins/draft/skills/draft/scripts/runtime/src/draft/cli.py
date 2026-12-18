@@ -1675,7 +1675,20 @@ def main(
 
     # 预演只构造计划，不能在分派前顺带处理其他回收项。
     # 正常查询与执行仍沿用各入口的自动推进设置。
-    if args.advance_lifecycle and managed is not None and not _is_dry_run(args):
+    delegated_maintenance = (
+        marker is not None
+        and marker.page_protocol is WikiPageProtocol.YAML
+        and (
+            (snapshot is not None and snapshot.delegates_automatic_handoff)
+            or snapshot_error is not None
+        )
+    )
+    if (
+        args.advance_lifecycle
+        and managed is not None
+        and not _is_dry_run(args)
+        and not delegated_maintenance
+    ):
         try:
             _advance_for_command(managed.path, now=captured_now)
         except DraftError as error:

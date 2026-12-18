@@ -34,6 +34,7 @@ from draft.plugin_host.contracts import (
     CapabilityProvider,
     EffectOutcome,
     EffectStatus,
+    HandoffEffectOutcome,
     InstalledPlugin,
     InvocationRequest,
     MetadataEffectOutcome,
@@ -92,7 +93,7 @@ class HostSession:
         ] = []
         self.observations: dict[Path, Observation] = {}
         self.queries: list[tuple[Path, ...]] = []
-        self.effects: list[EffectOutcome | MetadataEffectOutcome] = []
+        self.effects: list[EffectOutcome | MetadataEffectOutcome | HandoffEffectOutcome] = []
         self.metadata_reads: dict[Path, MetadataRead] = {}
         self.metadata_marker = read_marker_snapshot(self.wiki)
         self.metadata_mode = self.metadata_marker.state.page_protocol is WikiPageProtocol.YAML

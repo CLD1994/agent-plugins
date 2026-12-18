@@ -20,7 +20,7 @@ from tests.integration.plugin_support import FIXTURE, cli, manage, result
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="仅验 Freedesktop 后端")
 
 
-def _install(tmp: Path, root: Path, *, grant: bool = True) -> str:
+def _install(tmp: Path, root: Path, *, grant: bool = True, discover: bool = False) -> str:
     manifest = tmp / "trash.json"
     manifest.write_text(
         json.dumps(
@@ -32,15 +32,18 @@ def _install(tmp: Path, root: Path, *, grant: bool = True) -> str:
                     {
                         "name": "send",
                         "summary": "Hand off one item",
-                        "arguments": [{"name": "trash", "type": "string", "required": True}],
+                        "arguments": []
+                        if discover
+                        else [{"name": "trash", "type": "string", "required": True}],
                         "effects": [],
                     }
                 ],
                 "runtime": {
                     "abi": "draft_experimental_1",
                     "required_capabilities": ["pages.read", "trash.handoff"],
-                    "subscriptions": [],
-                    "notification": None,
+                    "subscriptions": ["page.trashed"] if discover else [],
+                    "maintenance": discover,
+                    "notification": {"command": "send", "arguments": {}} if discover else None,
                 },
             }
         )
@@ -58,6 +61,21 @@ def _install(tmp: Path, root: Path, *, grant: bool = True) -> str:
    (local $length i32)
    (local.set $length (call $argument (i32.const 0) (i32.const 5) (i32.const 128) (i32.const 64)))
    (drop (call $handoff (i32.const 128) (local.get $length) (i32.const 512) (i32.const 2048)))
+   (i32.const 0)))
+""")
+    if discover:
+        source.write_text("""
+(module
+ (import "draft_experimental_1" "trash_candidates"
+   (func $candidates (param i32 i32 i32) (result i32)))
+ (import "draft_experimental_1" "trash_handoff"
+   (func $handoff (param i32 i32 i32 i32) (result i32)))
+ (memory (export "memory") 1)
+ (func (export "run") (result i32)
+   (local $length i32)
+   (local.set $length (call $candidates (i32.const 8) (i32.const 128) (i32.const 2048)))
+   (if (i32.lt_u (local.get $length) (i32.const 46)) (then (return (i32.const 4))))
+   (drop (call $handoff (i32.const 142) (i32.const 32) (i32.const 4096) (i32.const 2048)))
    (i32.const 0)))
 """)
     package = tmp / "plugin"
@@ -275,6 +293,21 @@ handoff.subprocess.run = launch
     observed = result(tmp_path, "plugin", "handoff-receipt", *locator, no_wasm=True)
     assert observed["status"] == "unconfirmed"
     assert result(tmp_path, "plugin", "recover-handoff", *locator, no_wasm=True) == observed
+    [effect] = json.loads(response.stdout)["effects"]
+    assert effect["trash_id"] == expired and effect["status"] == "unconfirmed"
+    assert effect["kind"] == "trash_handoff" and effect["attempt"] == observed["attempt"]
+    original_call = result(
+        tmp_path,
+        "plugin",
+        "receipt",
+        "1" * 32,
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+    assert original_call["effects"] == [effect]
+
     retry = cli(tmp_path, *_invoke(root, plugin, expired, "2"))
     assert retry.returncode != 0
     assert set((tmp_path / "data/Trash/info").iterdir()) == before_info
@@ -303,3 +336,50 @@ send2trash.send2trash = unsupported_backend
         assert json.loads(rejected.stdout)["error"] == code
     assert read_handoff_claim(read_journal(operation_journal_path(root, expired)).metadata) is None
     assert len(list((tmp_path / "data/Trash/info").iterdir())) == 1
+
+
+@pytest.mark.parametrize("trigger", ["trash", "query"])
+@pytest.mark.parametrize("pending", ["yaml"], indirect=True)
+def test_new_trash_finds_only_authorized_older_due_item(
+    tmp_path: Path,
+    pending: tuple[Path, str, str, dict[str, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+    trigger: str,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from draft.trash import trash_page
+
+    root, expired, young, expected = pending
+    _isolated_home(tmp_path, monkeypatch)
+    options = ("--root", str(root))
+    private = trash_page(root, Path("pages/private.md"), now=datetime.now(UTC) - timedelta(days=9))
+    plugin = _install(tmp_path, root, grant=False, discover=True)
+    manage(tmp_path, root, "grant", plugin, "--read", "pages", "--handoff", "pages/expired.md")
+    if trigger == "trash":
+        response = result(tmp_path, "trash", "pages/a.md", *options)
+        removed = response["operation_id"]
+    else:
+        response = result(tmp_path, "query", "page", "index.md", *options)
+        removed = None
+    [run] = response["plugin_runs"]
+    assert run["plugin_id"] == plugin and run["status"] == "completed", json.dumps(run)
+    [effect] = run["effects"]
+    assert effect["kind"] == "trash_handoff" and effect["status"] == "confirmed"
+    assert effect["trash_id"] == expired != removed
+    if trigger == "query":
+        assert run["notices"] == []
+    read_received(tmp_path, root, expired, expected)
+    for untouched in (young, private.operation_id, removed):
+        if untouched is not None:
+            assert (root / ".draft/trash/outgoing" / untouched).is_dir()
+    receipt = result(
+        tmp_path,
+        "plugin",
+        "receipt",
+        run["invocation_id"],
+        *options,
+        "--experimental",
+        no_wasm=True,
+    )
+    assert receipt["effects"] == [effect]

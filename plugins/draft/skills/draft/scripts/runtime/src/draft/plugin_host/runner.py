@@ -210,6 +210,19 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
                     json.dumps({"trash_id": trash_id, "path": path.as_posix()}).encode(),
                 )
 
+            def trash_candidates(
+                caller: wasmtime.Caller, maximum: int, out: int, limit: int
+            ) -> int:
+                from draft.plugin_host.handoff import list_handoff_candidates
+
+                body = json.dumps(
+                    list_handoff_candidates(host, maximum),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode()
+                return write(caller, out, limit, body)
+
+            bind("trash_candidates", 3, trash_candidates)
             bind("trash_handoff", 4, handoff)
             bind("trash_inspect", 4, inspect_trash)
             bind("argument", 4, argument)

@@ -28,7 +28,7 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
     if not isinstance(raw, dict):
         raise DraftError("plugin.package_invalid")
     data = cast(dict[str, object], raw)
-    if set(data) - {"wiki_settings", "uses", "provides", "publishes_notices"} != {
+    if set(data) - {"wiki_settings", "uses", "provides", "publishes_notices", "maintenance"} != {
         "abi",
         "required_capabilities",
         "subscriptions",
@@ -70,6 +70,9 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         command = notice["command"]
         arguments = parse_arguments(notice["arguments"])
         validate_arguments(manifest, command, arguments)
+    maintenance = data.get("maintenance", False)
+    if type(maintenance) is not bool or (maintenance and command is None):
+        raise DraftError("plugin.package_invalid")
     if subscriptions and command is None:
         raise DraftError("plugin.package_invalid")
     for entry in manifest.commands:
@@ -95,6 +98,7 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         uses,
         provides,
         events,
+        maintenance,
     )
 
 

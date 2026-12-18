@@ -130,8 +130,14 @@ def pending(
     tmp_path: Path, request: pytest.FixtureRequest
 ) -> tuple[Path, str, str, dict[str, bytes]]:
     root = tmp_path / "wiki 空格%"
-    result(tmp_path, "init", str(root))
-    for name in ("expired.md", "young.md"):
+    profile = getattr(request, "param", 8)
+    result(tmp_path, "init", str(root), *(("--experimental-yaml",) if profile == "yaml" else ()))
+    names = (
+        ("expired.md", "young.md", "a.md", "private.md")
+        if profile == "yaml"
+        else ("expired.md", "young.md")
+    )
+    for name in names:
         result(
             tmp_path,
             "create",
@@ -144,7 +150,7 @@ def pending(
             str(root),
         )
     now = datetime.now(UTC)
-    age = getattr(request, "param", 8)
+    age = 8 if profile == "yaml" else profile
     expired = trash_page(root, Path("pages/expired.md"), now=now - timedelta(days=age))
     young = trash_page(root, Path("pages/young.md"), now=now)
     expected = snapshot_tree(expired.package)
