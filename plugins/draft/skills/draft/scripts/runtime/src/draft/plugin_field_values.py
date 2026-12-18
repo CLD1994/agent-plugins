@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import cast
 
-_PAGE_KEY = "$page"
+PLUGIN_PAGE_KEY = "$page"
 
 
 @dataclass(frozen=True)
@@ -38,8 +38,8 @@ def parse_plugin_field_value(value: object) -> PluginFieldValue:
         return tuple(parse_plugin_field_value(item) for item in cast(list[object], value))
     if isinstance(value, dict):
         record = cast(dict[object, object], value)
-        if _PAGE_KEY in record:
-            target = record[_PAGE_KEY]
+        if PLUGIN_PAGE_KEY in record:
+            target = record[PLUGIN_PAGE_KEY]
             if len(record) != 1 or not isinstance(target, str):
                 raise ValueError("invalid marked page reference")
             if (
@@ -71,7 +71,7 @@ def parse_plugin_field_value(value: object) -> PluginFieldValue:
 def serialize_plugin_field_value(value: PluginFieldValue) -> object:
     """投影到 JSON 兼容的数据；保留页面引用和普通文本的区别。"""
     if isinstance(value, PluginPageReference):
-        return {_PAGE_KEY: value.path.as_posix()}
+        return {PLUGIN_PAGE_KEY: value.path.as_posix()}
     if isinstance(value, tuple):
         return [serialize_plugin_field_value(item) for item in value]
     if isinstance(value, dict):

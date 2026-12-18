@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -37,6 +37,12 @@ from draft.diagnostic_codes import (
     RelationDeclarationReason,
 )
 from draft.models import CheckIssue, IssueSeverity, SourceSpan, StatusValue
+from draft.plugin_field_values import (
+    PLUGIN_PAGE_KEY,
+    PluginFieldValue,
+    PluginPageReference,
+    parse_plugin_field_value,
+)
 from draft.vocabulary import RelationCode, StatusCode
 
 FRONTMATTER_INVALID = CheckCode.PAGE_FRONTMATTER_INVALID.value
@@ -103,6 +109,19 @@ class FrontmatterRelation(FrontmatterRelationValue):
 
 
 @dataclass(frozen=True)
+class FrontmatterPluginReference:
+    target: Path
+    span: SourceSpan
+
+
+@dataclass(frozen=True)
+class FrontmatterPluginFields:
+    owners: Mapping[str, Mapping[str, PluginFieldValue]]
+    source_span: SourceSpan
+    references: tuple[FrontmatterPluginReference, ...]
+
+
+@dataclass(frozen=True)
 class FrontmatterMetadata:
     status: StatusValue
     parent: Path | None
@@ -110,6 +129,7 @@ class FrontmatterMetadata:
     status_span: SourceSpan | None = None
     parent_span: SourceSpan | None = None
     parent_line: int | None = None
+    plugin_fields: FrontmatterPluginFields | None = None
 
     @property
     def note(self) -> str | None:
@@ -1045,7 +1065,7 @@ def _apparent_known_name(occurrence: _SourceOccurrence) -> str | None:
     if not isinstance(node, ScalarNode):
         return None
     value = _scalar_value(node)
-    if value in {"status", "note", RelationCode.PARENT.value, "relations"}:
+    if value in {"status", "note", RelationCode.PARENT.value, "relations", "plugins"}:
         return value
     return None
 
@@ -1054,7 +1074,7 @@ def _authenticated_known_name(occurrence: _SourceOccurrence) -> str | None:
     """返回已认证为字符串的顶层字段名，而非仅原文看似字段名。"""
 
     value = _simple_scalar_name(occurrence)
-    if value in {"status", "note", RelationCode.PARENT.value, "relations"}:
+    if value in {"status", "note", RelationCode.PARENT.value, "relations", "plugins"}:
         return value
     return None
 
@@ -1153,6 +1173,93 @@ def _frontmatter_result(
     return FrontmatterParseResult(metadata, tuple(diagnostics), body_start, header_span)
 
 
+_PLUGIN_OWNER = re.compile(r"ed25519:[0-9a-f]{64}/[a-z][a-z0-9-]{0,63}")
+
+
+def _decode_plugin_yaml_value(
+    occurrence: _SourceOccurrence,
+    text: str,
+    header_start: int,
+    references: list[FrontmatterPluginReference],
+) -> object:
+    """从已关联的 YAML 节点解码；每个标记引用都保留原文标量位置。"""
+    node = occurrence.node
+    if isinstance(node, ScalarNode):
+        raw = _scalar_value(node)
+        tag = _node_tag(node)
+        if tag == _TAG_STR:
+            return raw
+        if tag == _TAG_NULL:
+            return None
+        if tag == _TAG_BOOL:
+            return raw.casefold() == "true"
+        if tag == _TAG_INT:
+            return int(_canonical_int(raw))
+        if tag == _TAG_FLOAT:
+            return float(raw.replace("_", ""))
+        raise ValueError("plugin field uses a non-JSON YAML scalar")
+    if isinstance(node, SequenceNode):
+        return [
+            _decode_plugin_yaml_value(child, text, header_start, references)
+            for child in occurrence.values
+        ]
+    if isinstance(node, MappingNode):
+        members: dict[str, object] = {}
+        for key, value in occurrence.pairs:
+            name = _simple_scalar_name(key)
+            if name is None or name in members:
+                raise ValueError("invalid plugin object member")
+            members[name] = _decode_plugin_yaml_value(value, text, header_start, references)
+        if PLUGIN_PAGE_KEY in members:
+            reference = parse_plugin_field_value(members)
+            if not isinstance(reference, PluginPageReference):
+                raise ValueError("invalid marked page reference")
+            span = _absolute_span(occurrence.pairs[0][1].span, header_start)
+            if text[span.start : span.end] != _yaml_string(reference.path.as_posix()):
+                raise ValueError("marked page paths use one canonical double-quoted scalar")
+            references.append(FrontmatterPluginReference(Path(reference.path), span))
+        return members
+    raise ValueError("cannot authenticate YAML plugin field value")
+
+
+def _parse_plugin_fields(
+    key: _SourceOccurrence,
+    value: _SourceOccurrence,
+    text: str,
+    opening: _Line,
+    closing: _Line,
+    lines: tuple[_Line, ...],
+) -> FrontmatterPluginFields:
+    start = opening.end + key.span.start
+    value_end = opening.end + value.span.end
+    if not isinstance(value.node, MappingNode) or not any(line.start == start for line in lines):
+        raise ValueError("plugin field namespace must be a top-level block")
+    end = next((line.end for line in lines if line.start < value_end <= line.end), None)
+    if end is None or not start < end <= closing.start:
+        raise ValueError("cannot locate the plugin namespace")
+    owners: dict[str, Mapping[str, PluginFieldValue]] = {}
+    references: list[FrontmatterPluginReference] = []
+    for owner, record in value.pairs:
+        identity = _simple_scalar_name(owner)
+        if (
+            identity is None
+            or _PLUGIN_OWNER.fullmatch(identity) is None
+            or identity in owners
+            or not isinstance(record.node, MappingNode)
+        ):
+            raise ValueError("invalid full plugin identity or namespace")
+        fields: dict[str, PluginFieldValue] = {}
+        for field_key, field_value in record.pairs:
+            name = _simple_scalar_name(field_key)
+            if not name or name in fields:
+                raise ValueError("invalid plugin field name")
+            fields[name] = parse_plugin_field_value(
+                _decode_plugin_yaml_value(field_value, text, opening.end, references)
+            )
+        owners[identity] = fields
+    return FrontmatterPluginFields(owners, SourceSpan(start, end), tuple(references))
+
+
 def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResult:
     """读取并认证规范分隔线包围的 YAML 页面头部。"""
 
@@ -1162,7 +1269,7 @@ def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResul
     if isinstance(boundary, FrontmatterDiagnostic):
         return FrontmatterParseResult(None, (boundary,), None)
 
-    opening, closing, _lines_value = boundary
+    opening, closing, source_lines = boundary
     header = text[opening.end : closing.start]
     header_span = SourceSpan(opening.end, closing.start)
     starts = _line_starts(header)
@@ -1238,6 +1345,7 @@ def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResul
         "note": _FieldCandidate(),
         RelationCode.PARENT.value: _FieldCandidate(),
         "relations": _FieldCandidate(),
+        "plugins": _FieldCandidate(),
     }
     for key, value in source_root.pairs:
         pair = pair_analyses[id(key)]
@@ -1576,6 +1684,25 @@ def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResul
                         )
                     )
 
+    plugin_fields: FrontmatterPluginFields | None = None
+    extension = fields["plugins"]
+    if extension.state == "usable" and not diagnostics:
+        assert extension.key is not None and extension.value is not None
+        try:
+            plugin_fields = _parse_plugin_fields(
+                extension.key, extension.value, text, opening, closing, source_lines
+            )
+        except (ValueError, RecursionError):
+            _append_diagnostic(
+                diagnostics,
+                seen_diagnostics,
+                FRONTMATTER_INVALID,
+                _FRONTMATTER_INVALID_VALUE_TYPE,
+                path,
+                text,
+                _absolute_span(extension.value.span, opening.end),
+            )
+
     diagnostics.sort(
         key=lambda diagnostic: (
             diagnostic.span is None,
@@ -1594,6 +1721,7 @@ def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResul
         status_span=status_span,
         parent_span=parent_span,
         parent_line=parent_line,
+        plugin_fields=plugin_fields,
     )
     return _frontmatter_result(metadata, diagnostics, closing.end, header_span)
 
@@ -1638,6 +1766,7 @@ def _serialize_frontmatter(
     *,
     line_ending: str,
     relations: tuple[FrontmatterRelationValue, ...],
+    plugin_source: str = "",
 ) -> str:
     """按稳定字段顺序生成 YAML frontmatter，并原样追加正文。"""
 
@@ -1655,8 +1784,7 @@ def _serialize_frontmatter(
         for relation in relations:
             lines.append(f"  - type: {relation.code.value}")
             lines.append(f"    target: {_yaml_string(relation.target.as_posix())}")
-    lines.append("---")
-    return line_ending.join(lines) + line_ending + body
+    return line_ending.join(lines) + line_ending + plugin_source + "---" + line_ending + body
 
 
 def serialize_frontmatter(
@@ -1687,10 +1815,31 @@ def rewrite_frontmatter(
     if not lines:
         raise ValueError("cannot rewrite missing frontmatter")
     body = text[parsed.body_start :]
+    assert parsed.metadata is not None
+    plugins = parsed.metadata.plugin_fields
+    plugin_source = text[plugins.source_span.start : plugins.source_span.end] if plugins else ""
     return _serialize_frontmatter(
         metadata,
         page_path,
         body,
         line_ending=lines[0].line_ending or "\n",
         relations=metadata.relations if relations is None else relations,
+        plugin_source=plugin_source,
     )
+
+
+def remap_frontmatter_plugin_references(
+    text: str, metadata: FrontmatterMetadata, mappings: Mapping[Path, Path]
+) -> str:
+    """用同一结构映射更新已认证的引用标量，页头其他字节不动。"""
+    namespace = metadata.plugin_fields
+    if namespace is None or not mappings:
+        return text
+    edits = [
+        (reference.span, mappings[reference.target])
+        for reference in namespace.references
+        if reference.target in mappings and mappings[reference.target] != reference.target
+    ]
+    for span, path in sorted(edits, key=lambda edit: edit[0].start, reverse=True):
+        text = text[: span.start] + _yaml_string(path.as_posix()) + text[span.end :]
+    return text
