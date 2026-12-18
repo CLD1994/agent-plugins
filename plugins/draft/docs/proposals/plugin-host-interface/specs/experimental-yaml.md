@@ -25,7 +25,7 @@
 - `metadata_update(ptr, len)`：提交 UTF-8 JSON 数组。每项恰含 `page` 和非空 `fields` 对象；页面不能重复，请求里没有所有者字段。每次调用最多提交一批。缺省上限为 16 页；维护者可用 `draft plugin metadata-limit --pages N --experimental --root <Wiki>` 将本机对此 Wiki 的限额设为 1–128 页。省略 `--pages` 时仅查当前上限。新命令读取新配置，超限整批不写，诊断返回请求页数与有效上限。Draft 根据已核验的调用身份确定所有者，并在同一次核心写入中重验各页写权和读取依据。代码返回的效果位置不是整次插件调用的结果；Agent 通过命令结果和回执查证。
 - 普通页面命令与字段批量写入只在核心确认后产生对应通知；一次操作合并交给同一个订阅者。Draft 按获准路径过滤通知，不把页头的引用当作正文改链。插件发起的字段写入不回送给该插件，其他获准订阅者照常收到。错过即时通知时，下次成功查询按现状补办，不重放原通知，也不回送给写入方。
 
-普通读取的 Wasm 函数、参数和受限链接投影见[任务 08](../../../../../../.scratch/draft-plugin-host/issues/08-yaml-read-surface.md#接口)。`draft plugin read-derived PLUGIN ENTRY PAGE --arguments JSON --invocation-id ID --root WIKI --experimental` 用于主动读取已核实的派生正文。来源没有变化就直接读；需要更新时仅在指定目标已确认写回后返回正文，核实失败不返回旧正文。自动回收和单条效果证据见[任务 10](../../../../../../.scratch/draft-plugin-host/issues/10-trash-discovery-and-effects.md#维护启用与入口)。
+普通读取的 Wasm 函数、参数和受限链接投影见[任务 08](../../../../../../.scratch/draft-plugin-host/issues/08-yaml-read-surface.md#接口)。Agent 用 shell 读取派生页；需要刷新时，用 `draft plugin invoke` 调用插件命令并通过独立回执查证发布结果。自动回收和单条效果证据见[任务 10](../../../../../../.scratch/draft-plugin-host/issues/10-trash-discovery-and-effects.md#维护启用与入口)。三种签名包来源与安装查证见[安装接口](package-sources-review.md)。
 
 ## 怎样查证一次批量写入
 
