@@ -35,5 +35,9 @@ Agent 发起调用前保存调用 ID。用 `draft plugin receipt <调用 ID>` �
 | 宿主确定本次批量写入被拒绝 | 已登记的效果为 `rejected`；如果请求在登记批量效果之前就被拒绝，回执里不出现该批次。 |
 | 已登记批次，但没有可核验的完成或回滚证据 | 效果保持 `unconfirmed`。看见其中一页已改不是成功证据，也不是安全重试的依据。 |
 | 原调用未收到完整结果，但核心日志已能核实此批次 | `metadata_evidence` 单独报告 `batch_confirmed`、`batch_unchanged` 或 `batch_rolled_back`；不把未确认的调用改报成功。 |
+| Agent 已显式结案，且 Draft 证实原批次未进入写入 | 效果为 `not_written`，调用状态仍按原记录报告。Agent 若仍要修改，重新读取页面后用新的调用 ID 发起一批。 |
 
-只读回执不会接着写文件。需要补齐已存在的核心事务时，另行执行 `draft recover`，再用原调用 ID 查证。若批次意图已保存但尚无核心日志，当前只读入口不会据此判定未执行；该窗口的判定和处置仍待[任务 03](../../../../../../.scratch/draft-plugin-host/issues/03-metadata-batch.md#接口冻结前需要补齐的合同)验收。
+只读回执不继续写文件，也不结案。对于没有进入核心写入的原批次，使用 `draft plugin recover-metadata <调用 ID> <操作 ID> --experimental --root <Wiki>`。Draft 只有在拿到原插件的运行锁、核实批次的耐久记录仍表明尚未进入写入，并确认核心没有登记这笔操作时，才保存 `not_written`。若插件仍在运行，命令报告 `plugin.busy`；仅找不到日志不构成未写入的证据。
+
+对于已留下核心写入日志的批次，使用 `draft recover --root <Wiki>` 恢复原事务，再用 `draft plugin receipt <调用 ID> --experimental --root <Wiki>` 查证。两条恢复路径都不重新运行插件。
+
