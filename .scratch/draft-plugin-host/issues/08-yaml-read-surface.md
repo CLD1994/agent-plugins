@@ -8,6 +8,12 @@
 
 **参考：** [首版接口](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#首版插件可调用的接口) · [实施计划](../map.md)
 
+## 接口
+
+- `pages(prefix_ptr, prefix_len, exclude_ptr, exclude_len)` 返回当次调用的句柄；`page_count(handle)` 返回排序后的条目数。用 `page_path(handle, index, out_ptr, capacity)` 读取相对路径，用 `page_read(handle, index, out_ptr, capacity)` 读取页面。输出函数返回已写入缓冲区的字节数。
+- `page_links(path_ptr, path_len, out_ptr, capacity)` 返回 UTF-8 JSON 数组，成员为 `{path, anchor, label}`；只包含源页正文中绑定到本库、且目标位于调用方读取范围内的 Markdown 路径。没有锚点时为 `null`。该投影不读取目标页；它不隐藏授权源页正文中的原始链接文字。
+- `setting(name_ptr, name_len, out_ptr, capacity)` 仍通过 Wiki 内的 JSON 配置与本机读取授权分离。查询处理器继续遵守调用方投影，不借配置扩大查询范围。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。同一作用范围检查页面、链接以及输出目标；仅核验白名单页面链接，不读取范围外页面内容。
