@@ -244,6 +244,56 @@ def test_core_save_survives_plugin_failure(tmp_path: Path, counter: tuple[Path, 
     assert (root / "pages/count.md").read_bytes() == before
 
 
+def test_new_page_at_old_derived_path_is_not_owned_by_plugin(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    manage(tmp_path, root, "disable", plugin_id)
+    result(tmp_path, "move", "pages/count.md", "pages/archived-count.md", "--root", str(root))
+    result(
+        tmp_path,
+        "create",
+        "pages/count.md",
+        "--title",
+        "Manual",
+        "--status",
+        "pending",
+        "--root",
+        str(root),
+    )
+    manual = root / "pages/count.md"
+    before = manual.read_bytes()
+    moved = root / "pages/archived-count.md"
+    archive = moved.read_bytes()
+
+    manage(tmp_path, root, "enable", plugin_id)
+    saved = result(tmp_path, "status", "set", "pages/a.md", "proposed", "--root", str(root))
+
+    assert saved["plugin_runs"][0]["error"] == "plugin.target_unowned"
+    assert manual.read_bytes() == before
+    assert moved.read_bytes() == archive
+
+
+def test_derived_page_can_be_rebuilt_after_a_body_edit(
+    tmp_path: Path, counter: tuple[Path, Path, str]
+) -> None:
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    derived = root / "pages/count.md"
+    replacement = tmp_path / "edited.md"
+    replacement.write_bytes(derived.read_bytes() + b"\nManual body note.\n")
+    replacement.replace(derived)
+
+    refreshed = invoke(tmp_path, root, plugin_id)
+
+    assert refreshed["effects"][0]["status"] == "published"
+    assert b"Manual body note." not in derived.read_bytes()
+    assert derived.read_bytes().endswith(b"2\n")
+
+
 def test_repeat_call_disable_revoke_and_uninstall(
     tmp_path: Path, counter: tuple[Path, Path, str]
 ) -> None:
@@ -448,9 +498,14 @@ def test_unrelated_attachment_does_not_invalidate_page_count(
     assert code == 0, outcome
     assert outcome["status"] == "completed"
     assert outcome["effects"][0]["status"] == ("published" if refresh_needed else "unchanged")
-    assert (root / "pages/count.md").read_bytes() == (
-        before[:-2] + b"3\n" if refresh_needed else before
-    )
+    after = (root / "pages/count.md").read_bytes()
+    if refresh_needed:
+        import re
+
+        marker = rb"(?m)^<!-- draft:publication:[0-9a-f]{32} -->$"
+        assert re.sub(marker, b"", after) == re.sub(marker, b"", before[:-2] + b"3\n")
+    else:
+        assert after == before
     assert attachment.read_bytes() == body
 
 
@@ -652,6 +707,63 @@ def test_unconfirmed_effect_receipt_never_repeats_the_write(
     )
     assert later["publication_evidence"][0]["state"] == "file_write_confirmed"
     assert page.read_bytes() == edited
+
+
+@pytest.mark.parametrize("replace_page, prior", [(False, False), (True, False), (False, True)])
+def test_explicit_publication_recovery_requires_the_original_page(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    replace_page: bool,
+    prior: bool,
+) -> None:
+    from draft.models import OperationPlan, OperationResult
+    from draft.plugin_host import host
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    if prior:
+        invoke(tmp_path, root, plugin_id)
+        derived = root / "pages/count.md"
+        derived.write_bytes(derived.read_bytes() + b"\nEdited before the update.\n")
+    execute = host.execute_plan
+
+    def lose_reply(plan: OperationPlan) -> OperationResult:
+        execute(plan)
+        raise OSError("lost publication reply")
+
+    monkeypatch.setattr(host, "execute_plan", lose_reply)
+    code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
+    assert code == 3
+    page = root / "pages/count.md"
+    if replace_page:
+        page.write_bytes((root / "pages/a.md").read_bytes())
+    before = page.read_bytes()
+    timestamp = page.stat().st_mtime_ns
+    call_id = outcome["invocation_id"]
+    operation_id = outcome["effects"][0]["operation_id"]
+    scope = ("--root", str(root), "--experimental")
+    command = ("plugin", "recover-publication", call_id, operation_id, *scope)
+
+    if replace_page:
+        refused = cli(tmp_path, *command, no_wasm=True)
+        assert refused.returncode != 0
+        assert json.loads(refused.stdout)["error"]["code"] == "plugin.target_unowned"
+        receipt = result(tmp_path, "plugin", "receipt", call_id, *scope, no_wasm=True)
+        assert receipt["effects"][0]["status"] == "unconfirmed"
+    else:
+        recovered = result(tmp_path, *command, no_wasm=True)
+        assert recovered["status"] == outcome["status"]
+        assert recovered["effects"][0]["status"] == "published"
+        assert result(tmp_path, *command, no_wasm=True) == recovered
+        assert result(tmp_path, "plugin", "receipt", call_id, *scope, no_wasm=True) == recovered
+        refreshed = invoke(tmp_path, root, plugin_id)
+        assert refreshed["effects"][0]["status"] == "unchanged"
+        assert refreshed["effects"][0]["operation_id"] == operation_id
+
+    assert page.read_bytes() == before
+    assert page.stat().st_mtime_ns == timestamp
 
 
 def test_receipt_does_not_confirm_visible_file_before_core_commit(

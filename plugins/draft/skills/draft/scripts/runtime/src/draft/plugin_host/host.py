@@ -33,6 +33,7 @@ from draft.plugin_host.contracts import (
     InstalledPlugin,
     InvocationRequest,
 )
+from draft.plugin_host.ownership import publication_bytes, require_publication_page
 from draft.plugin_host.paths import checked_path, permits_read
 from draft.wiki_move_fs import open_wiki_directory
 
@@ -255,11 +256,15 @@ class HostSession:
                 before = probe.observe(path)
                 if before.kind not in (EntryKind.MISSING, EntryKind.FILE):
                     raise DraftError("plugin.target_unowned")
-                if before.kind is EntryKind.FILE and (
-                    owner is None or owner["plugin"] != self.plugin.plugin_id
-                ):
-                    raise DraftError("plugin.target_unowned")
-                if owner is not None and owner["plugin"] != self.plugin.plugin_id:
+                previous_id: str | None = None
+                if before.kind is EntryKind.FILE:
+                    if owner is None or owner["plugin"] != self.plugin.plugin_id:
+                        raise DraftError("plugin.target_unowned")
+                    previous_id = str(owner["operation"])
+                    assert before.sha256 is not None
+                    require_publication_page(self.wiki, path, before.sha256, previous_id)
+                elif owner is not None:
+                    # A previously registered path is not a claim on a replacement page.
                     raise DraftError("plugin.target_unowned")
                 marker = read_marker_snapshot(self.wiki)
                 observations = dict(self.observations)
@@ -267,13 +272,16 @@ class HostSession:
                     raise DraftError("plugin.target_is_source")
                 observations[path] = before
                 observations[marker_observation(marker).path] = marker_observation(marker)
-                if owner is not None and before.sha256 == sha256_bytes(content):
+                if previous_id is not None and before.sha256 == sha256_bytes(
+                    publication_bytes(content, previous_id)
+                ):
+                    assert before.sha256 is not None
                     previous = self.reuse_publication(
                         db,
                         path,
-                        str(owner["operation"]),
+                        previous_id,
                         ObservationManifest(tuple(observations.values())),
-                        sha256_bytes(content),
+                        before.sha256,
                     )
                     if previous is not None:
                         outcome = previous
@@ -289,6 +297,7 @@ class HostSession:
                             ),
                         )
                         return position
+                content = publication_bytes(content, operation_id)
                 mutations = (
                     FileMutation(
                         path, MutationKind.WRITE, before.sha256, sha256_bytes(content), content
@@ -329,6 +338,11 @@ class HostSession:
                             "operation_id": operation_id,
                             "plugin_id": self.plugin.plugin_id,
                             "invocation_id": self.request.invocation_id,
+                            **(
+                                {"previous_publication": previous_id}
+                                if previous_id is not None
+                                else {}
+                            ),
                         },
                     )
                 )
