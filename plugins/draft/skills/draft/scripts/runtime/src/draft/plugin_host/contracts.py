@@ -95,6 +95,7 @@ class RuntimeDeclaration:
     wiki_settings: dict[str, SettingKind] = field(default_factory=dict[str, SettingKind])
     uses: tuple[CapabilityInterface, ...] = ()
     provides: tuple[ProvidedCapability, ...] = ()
+    publishes_notices: tuple[CapabilityInterface, ...] = ()
 
 
 @dataclass(frozen=True)

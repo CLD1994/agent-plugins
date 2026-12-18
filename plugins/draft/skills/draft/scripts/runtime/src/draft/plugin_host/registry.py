@@ -380,6 +380,15 @@ def queue_confirmed_write(
     return queued
 
 
+def dismiss_maintenance(wiki: Path, plugin: str, generation: str) -> None:
+    with database(write=True) as db:
+        assert db is not None
+        db.execute(
+            "DELETE FROM maintenance WHERE wiki=? AND plugin=? AND generation=?",
+            (wiki_identity(wiki), plugin, generation),
+        )
+
+
 def pending_maintenance(wiki: Path) -> dict[str, str]:
     identity = wiki_identity(wiki)
     with database() as db:
