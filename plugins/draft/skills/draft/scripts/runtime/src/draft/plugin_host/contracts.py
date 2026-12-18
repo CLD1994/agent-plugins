@@ -19,6 +19,7 @@ TIMEOUT_SECONDS = 5.0
 class Capability(StrEnum):
     READ = "pages.read"
     PUBLISH = "derived.publish"
+    WRITE_METADATA = "pages.metadata.write"
     SETTINGS = "settings.read"
 
 
@@ -106,6 +107,7 @@ class InstalledPlugin:
     settings_file: str | None = None
     uses: tuple[CapabilityInterface, ...] = ()
     provides: tuple[CapabilityInterface, ...] = ()
+    metadata_writes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
