@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from markdown_it.tree import SyntaxTreeNode
+
 from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
 from draft.frontmatter import (
@@ -29,6 +31,7 @@ class YamlPageContent:
     diagnostics: tuple[FrontmatterDiagnostic, ...]
     body: str | None
     links: tuple[MarkdownLink, ...]
+    navigation: tuple[MarkdownLink, ...] = ()
 
 
 def read_yaml_page(path: Path, text: str) -> YamlPageContent:
@@ -63,7 +66,72 @@ def read_yaml_page(path: Path, text: str) -> YamlPageContent:
         )
         for link in extract_body_links(normalized)
     )
-    return YamlPageContent(title, header.metadata, header.diagnostics, body, links)
+    navigation = _read_navigation(SyntaxTreeNode(tokens), normalized, links, start, preceding_lines)
+    return YamlPageContent(title, header.metadata, header.diagnostics, body, links, navigation)
+
+
+def _read_navigation(
+    document: SyntaxTreeNode,
+    body: str,
+    links: tuple[MarkdownLink, ...],
+    offset: int,
+    preceding_lines: int,
+) -> tuple[MarkdownLink, ...]:
+    """只把「子主题」栏目内各占一行的顶层单链接列表项识别为导航。"""
+    headings = [
+        index
+        for index, node in enumerate(document.children)
+        if node.type == "heading" and node.tag == "h2" and node.children[0].content == "子主题"
+    ]
+    if len(headings) != 1:
+        return ()
+    lines_ends = tuple(_LINE_BREAK.finditer(body))
+    starts = (offset, *(offset + end.end() for end in lines_ends))
+    ends = (*(offset + end.start() for end in lines_ends), offset + len(body))
+    by_line: dict[int, list[MarkdownLink]] = {}
+    for link in links:
+        by_line.setdefault(link.line - preceding_lines - 1, []).append(link)
+    found: list[MarkdownLink] = []
+    for node in document.children[headings[0] + 1 :]:
+        if node.type == "heading" and node.tag in ("h1", "h2"):
+            break
+        if node.type != "bullet_list":
+            continue
+        for item in node.children:
+            if len(item.children) != 1:
+                continue
+            paragraph = item.children[0]
+            if paragraph.type != "paragraph" or paragraph.map is None:
+                continue
+            start, end = paragraph.map
+            if end != start + 1 or len(paragraph.children) != 1:
+                continue
+            inline = paragraph.children[0].token
+            parts = inline.children if inline is not None else None
+            if (
+                not parts
+                or parts[0].type != "link_open"
+                or parts[-1].type != "link_close"
+                or parts[0].attrGet("title") is not None
+            ):
+                continue
+            candidates = by_line.get(start, ())
+            if len(candidates) != 1:
+                continue
+            (link,) = candidates
+            if (
+                link.is_image
+                or link.reference_label is not None
+                or "#" in link.destination
+                or link.whole_span.start != starts[start] + 2
+                or body[starts[start] - offset : link.whole_span.start - offset] != "- "
+                or link.whole_span.end != ends[start]
+            ):
+                continue
+            label = decode_visible_text(parts[1:-1])
+            if not isinstance(label, VisibleTextError) and label.strip():
+                found.append(replace(link, label=label))
+    return tuple(found)
 
 
 def make_yaml_page(path: Path, metadata: FrontmatterMetadata, title: str, body: str) -> str:

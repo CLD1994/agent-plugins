@@ -182,7 +182,7 @@ def _render_pages(
         parent_page = graph.pages[original_parent]
         relation_spans = {relation.link.whole_span for relation in parent_page.relations}
         still_linked = False
-        for link in parent_page.links:
+        for link in graph.parent_navigation_links(original_parent):
             if link.is_image or link.whole_span in relation_spans:
                 continue
             try:
