@@ -97,6 +97,7 @@ class RuntimeDeclaration:
     uses: tuple[CapabilityInterface, ...] = ()
     provides: tuple[ProvidedCapability, ...] = ()
     publishes_notices: tuple[CapabilityInterface, ...] = ()
+    maintenance: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,11 +151,19 @@ class MetadataEffectOutcome:
 
 
 @dataclass(frozen=True)
+class HandoffEffectOutcome:
+    trash_id: str
+    attempt: str
+    status: str
+    kind: str = "trash_handoff"
+
+
+@dataclass(frozen=True)
 class InvocationOutcome:
     plugin_id: str
     invocation_id: str
     status: RunStatus
-    effects: tuple[EffectOutcome | MetadataEffectOutcome, ...] = ()
+    effects: tuple[EffectOutcome | MetadataEffectOutcome | HandoffEffectOutcome, ...] = ()
     error: str | None = None
     notices: tuple[dict[str, str], ...] = field(default_factory=tuple)
     details: tuple[str, ...] = ()

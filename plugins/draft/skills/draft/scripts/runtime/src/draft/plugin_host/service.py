@@ -273,13 +273,11 @@ def dispatch_maintenance(
     attempted: frozenset[str] = frozenset(),
 ) -> tuple[InvocationOutcome, ...]:
     pending = registry.pending_maintenance(wiki)
-    if not pending:
-        return ()
     outcomes: list[InvocationOutcome] = []
     candidates = {
         plugin.plugin_id: plugin
         for plugin in snapshot.plugins
-        if plugin.plugin_id in pending
+        if (plugin.plugin_id in pending or plugin.runtime.maintenance)
         and plugin.plugin_id not in attempted
         and plugin.enabled
         and plugin.runtime.notification_command is not None
@@ -321,7 +319,7 @@ def dispatch_maintenance(
                 request,
                 snapshot=snapshot,
                 deadline=deadline,
-                maintenance_generation=pending[identifier],
+                maintenance_generation=pending.get(identifier),
             )
         except (DraftError, OSError, sqlite3.Error) as error:
             outcome = InvocationOutcome(

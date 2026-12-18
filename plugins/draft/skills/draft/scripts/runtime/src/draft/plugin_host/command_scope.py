@@ -18,6 +18,17 @@ class CommandSnapshot:
     def has_enabled_plugins(self) -> bool:
         return any(plugin.enabled for plugin in self.plugins)
 
+    @property
+    def delegates_automatic_handoff(self) -> bool:
+        return any(
+            plugin.enabled
+            and plugin.runtime.maintenance
+            and Capability.HANDOFF in plugin.runtime.capabilities
+            and plugin.reads
+            and plugin.handoffs
+            for plugin in self.plugins
+        )
+
 
 def capture_command_snapshot(wiki: Path) -> CommandSnapshot:
     plugins = registry.installed_plugins(wiki)

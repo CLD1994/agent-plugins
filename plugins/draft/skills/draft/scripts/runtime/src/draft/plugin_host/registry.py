@@ -463,7 +463,15 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
         if by_position:
             raise DraftError("plugin.state_invalid")
         by_position[0] = metadata
-    effects = tuple(by_position[position] for position in sorted(by_position))
+    from draft.plugin_host.handoff import read_invocation_handoff
+
+    handoff = read_invocation_handoff(
+        wiki, admission.plugin, invocation_id, terminal=outcome is not None
+    )
+    effects = (
+        *tuple(by_position[position] for position in sorted(by_position)),
+        *((handoff,) if handoff is not None else ()),
+    )
     if outcome is None:
         return InvocationOutcome(admission.plugin, invocation_id, RunStatus.UNCONFIRMED, effects)
     return InvocationOutcome(
