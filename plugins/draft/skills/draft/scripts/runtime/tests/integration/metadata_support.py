@@ -18,26 +18,39 @@ _FIELDS = [
 METADATA_INVOCATION_ID = "a" * 32
 
 
-def build_module(tmp_path: Path, *, read_b: bool = True, mode: int = 0, exit_code: int = 0) -> Path:
+def build_module(
+    tmp_path: Path,
+    *,
+    read_b: bool = True,
+    mode: int = 0,
+    exit_code: int = 0,
+    edits: list[dict[str, Any]] | None = None,
+    subscriptions: tuple[str, ...] = (),
+    repeat: bool = False,
+) -> Path:
     manifest = json.loads((FIXTURE / "manifest.json").read_text())
     manifest["name"] = "metadata-fixture"
     manifest["commands"][0]["arguments"] = []
     manifest["runtime"].update(
         required_capabilities=["pages.read", "pages.metadata.write"],
-        subscriptions=[],
-        notification=None,
+        subscriptions=list(subscriptions),
+        notification={"command": "refresh", "arguments": {}} if subscriptions else None,
     )
     settings = tmp_path / "manifest.json"
     settings.write_text(json.dumps(manifest))
-    body = json.dumps(_FIELDS, separators=(",", ":")).encode()
+    fields = _FIELDS if edits is None else edits
+    body = json.dumps(fields, separators=(",", ":")).encode()
     literal = "".join(f"\\{byte:02x}" for byte in body)
     wat = tmp_path / "metadata.wat"
-    extra = (
-        f"(drop (call $read (i32.const 16) (i32.const 10) (i32.const {mode})"
-        " (i32.const 2048) (i32.const 4096)))"
-        if read_b
-        else ""
+    addresses = [(i * 128, edit["page"]) for i, edit in enumerate(fields)]
+    data = "\n".join(f'(data (i32.const {offset}) "{page}")' for offset, page in addresses)
+    reads = "\n".join(
+        f"(drop (call $read (i32.const {offset}) (i32.const {len(page)}) "
+        f"(i32.const {mode}) (i32.const 28672) (i32.const 4096)))"
+        for i, (offset, page) in enumerate(addresses)
+        if i != 1 or read_b
     )
+    submit = f"(drop (call $update (i32.const 8192) (i32.const {len(body)})))"
     wat.write_text(f"""
 (module
   (import "draft_experimental_1" "metadata_read"
@@ -45,14 +58,12 @@ def build_module(tmp_path: Path, *, read_b: bool = True, mode: int = 0, exit_cod
   (import "draft_experimental_1" "metadata_update"
     (func $update (param i32 i32) (result i32)))
   (memory (export "memory") 1)
-  (data (i32.const 0) "pages/a.md")
-  (data (i32.const 16) "pages/b.md")
-  (data (i32.const 32) "{literal}")
+  {data}
+  (data (i32.const 8192) "{literal}")
   (func (export "run") (result i32)
-    (drop (call $read (i32.const 0) (i32.const 10) (i32.const {mode})
-      (i32.const 2048) (i32.const 4096)))
-    {extra}
-    (drop (call $update (i32.const 32) (i32.const {len(body)})))
+    {reads}
+    {submit}
+    {submit if repeat else ""}
     (i32.const {exit_code})
   )
 )
@@ -75,7 +86,14 @@ def build_module(tmp_path: Path, *, read_b: bool = True, mode: int = 0, exit_cod
 
 
 def install_metadata_writer(
-    tmp_path: Path, *, read_b: bool = True, allow_b: bool = True, mode: int = 0, exit_code: int = 0
+    tmp_path: Path,
+    *,
+    read_b: bool = True,
+    allow_b: bool = True,
+    mode: int = 0,
+    exit_code: int = 0,
+    subscriptions: tuple[str, ...] = (),
+    repeat: bool = False,
 ) -> tuple[Path, str]:
     root = tmp_path / "wiki"
     result(tmp_path, "init", str(root), "--experimental-yaml")
@@ -83,7 +101,14 @@ def install_metadata_writer(
         result(
             tmp_path, "create", name, "--title", name, "--status", "proposed", "--root", str(root)
         )
-    package = build_module(tmp_path, read_b=read_b, mode=mode, exit_code=exit_code)
+    package = build_module(
+        tmp_path,
+        read_b=read_b,
+        mode=mode,
+        exit_code=exit_code,
+        subscriptions=subscriptions,
+        repeat=repeat,
+    )
     plugin = manage(
         tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
     )["plugin_id"]

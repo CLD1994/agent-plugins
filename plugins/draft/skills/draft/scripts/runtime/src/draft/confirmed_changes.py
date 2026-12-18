@@ -38,6 +38,18 @@ class ConfirmedWrite:
     originals: Mapping[Path, bytes]
     marker: MarkerState | None = None
 
+    @property
+    def origin_plugin(self) -> str | None:
+        if self.plan.kind is OperationKind.PLUGIN_METADATA:
+            return self.plan.metadata.get("plugin_id")
+        return None
+
+
+@dataclass(frozen=True)
+class RecoveredNotices:
+    changes: tuple[ConfirmedChange, ...]
+    origin_plugin: str | None
+
 
 @dataclass
 class _Collection:
@@ -208,13 +220,13 @@ def changes_for_write(write: ConfirmedWrite) -> tuple[ConfirmedChange, ...]:
 
 def recoverable_maintenance_changes(
     root: Path, noticed: frozenset[str]
-) -> tuple[tuple[ConfirmedChange, ...], ...]:
+) -> tuple[RecoveredNotices, ...]:
     """只读找出已确认却未交给宿主的写入；不重放通知或恢复文件。"""
     from typing import cast
 
     from draft.operations import read_unnoticed_journals
 
-    outstanding: list[tuple[ConfirmedChange, ...]] = []
+    outstanding: list[RecoveredNotices] = []
     for journal in read_unnoticed_journals(root, noticed):
         if journal.kind not in _KINDS:
             continue
@@ -252,5 +264,10 @@ def recoverable_maintenance_changes(
         except (ValueError, RecursionError) as error:
             raise DraftError("operation.journal_corrupt", journal.directory) from error
         if entries_with_scopes:
-            outstanding.append(tuple(entries_with_scopes))
+            origin = (
+                journal.metadata.get("plugin_id")
+                if journal.kind is OperationKind.PLUGIN_METADATA
+                else None
+            )
+            outstanding.append(RecoveredNotices(tuple(entries_with_scopes), origin))
     return tuple(outstanding)

@@ -23,6 +23,7 @@ from draft.observations import (
 )
 from draft.operations import execute_plan, sha256_bytes
 from draft.plugin_host import metadata_records, registry
+from draft.plugin_host.batch_config import DEFAULT_PAGES
 from draft.plugin_host.contracts import (
     MAX_BYTES,
     MAX_PAGES,
@@ -51,12 +52,19 @@ from draft.wiki_move_fs import open_wiki_directory
 
 class HostSession:
     def __init__(
-        self, wiki: Path, plugin: InstalledPlugin, request: InvocationRequest, deadline: float
+        self,
+        wiki: Path,
+        plugin: InstalledPlugin,
+        request: InvocationRequest,
+        deadline: float,
+        *,
+        metadata_page_limit: int = DEFAULT_PAGES,
     ):
         self.wiki = wiki.resolve()
         self.plugin = plugin
         self.request = request
         self.deadline = deadline
+        self.metadata_page_limit = metadata_page_limit
         self.observations: dict[Path, Observation] = {}
         self.queries: list[tuple[Path, ...]] = []
         self.effects: list[EffectOutcome | MetadataEffectOutcome] = []
@@ -212,7 +220,7 @@ class HostSession:
         # 一次调用只送一笔批量写入，避免后写依赖于自己的旧读集。
         if self.effects:
             raise DraftError("plugin.metadata_batch_already_requested")
-        edits = parse_metadata_edits(body)
+        edits = parse_metadata_edits(body, self.metadata_page_limit)
         targets = tuple(edit.page.as_posix() for edit in edits)
         identity = registry.wiki_identity(self.wiki)
         operation_id = uuid.uuid4().hex

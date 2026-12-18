@@ -82,6 +82,7 @@ class EffectStatus(StrEnum):
     UNCHANGED = "unchanged"
     REJECTED = "rejected"
     NOT_WRITTEN = "not_written"
+    ROLLED_BACK = "rolled_back"
     UNCONFIRMED = "unconfirmed"
 
 
@@ -153,3 +154,4 @@ class InvocationOutcome:
     effects: tuple[EffectOutcome | MetadataEffectOutcome, ...] = ()
     error: str | None = None
     notices: tuple[dict[str, str], ...] = field(default_factory=tuple)
+    details: tuple[str, ...] = ()

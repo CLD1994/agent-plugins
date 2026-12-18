@@ -21,7 +21,13 @@ from draft.plugin_host.contracts import EffectStatus, MetadataEffectOutcome
 from draft.plugin_host.paths import validate_relative
 
 _TERMINAL = frozenset(
-    {EffectStatus.UPDATED, EffectStatus.UNCHANGED, EffectStatus.REJECTED, EffectStatus.NOT_WRITTEN}
+    {
+        EffectStatus.UPDATED,
+        EffectStatus.UNCHANGED,
+        EffectStatus.REJECTED,
+        EffectStatus.NOT_WRITTEN,
+        EffectStatus.ROLLED_BACK,
+    }
 )
 
 

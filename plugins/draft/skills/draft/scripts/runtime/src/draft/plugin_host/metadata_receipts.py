@@ -1,4 +1,4 @@
-"""只读查证整批插件字段，不运行插件、不修改 Wiki 或授权记录。"""
+"""按原操作查证或恢复整批插件字段，不重新运行插件。"""
 
 from __future__ import annotations
 
@@ -7,65 +7,111 @@ from pathlib import Path
 
 from draft.errors import DraftError
 from draft.models import MutationKind, OperationKind, OperationPhase, RootState
-from draft.operations import PUBLIC_CHANGED_PATHS_KEY, read_settled_journal
-from draft.plugin_host.contracts import (
-    EffectStatus,
-    InvocationOutcome,
-    MetadataEffectOutcome,
-    RunStatus,
+from draft.operations import (
+    PUBLIC_CHANGED_PATHS_KEY,
+    Journal,
+    operation_journal_path,
+    read_lock,
+    read_locked_recovery_snapshot,
+    read_settled_journal,
+    recover_locked_operation,
+    validate_operation_id,
+    verify_operation_page_format,
 )
+from draft.plugin_host import metadata_records, registry
+from draft.plugin_host.contracts import EffectStatus, InvocationOutcome, MetadataEffectOutcome
+from draft.plugin_host.running import claim_plugin
+
+
+def _matches(
+    wiki: Path, receipt: InvocationOutcome, effect: MetadataEffectOutcome, journal: Journal
+) -> bool:
+    verify_operation_page_format(wiki, journal.metadata)
+    return (
+        journal.operation_id == effect.operation_id
+        and journal.kind is OperationKind.PLUGIN_METADATA
+        and journal.root_state is RootState.REGISTERED
+        and journal.metadata.get("plugin_id") == receipt.plugin_id
+        and journal.metadata.get("invocation_id") == receipt.invocation_id
+        and journal.metadata.get("metadata_targets") == json.dumps(effect.targets)
+        and all(
+            mutation.path.as_posix() in effect.targets and mutation.kind is MutationKind.WRITE
+            for mutation in journal.mutations
+        )
+    )
+
+
+def _settled_status(
+    wiki: Path, receipt: InvocationOutcome, effect: MetadataEffectOutcome
+) -> EffectStatus:
+    journal = read_settled_journal(wiki, effect.operation_id)
+    if journal is None or not _matches(wiki, receipt, effect, journal):
+        return EffectStatus.UNCONFIRMED
+    if journal.phase is OperationPhase.ROLLED_BACK:
+        return EffectStatus.ROLLED_BACK
+    if not journal.mutations:
+        return EffectStatus.UNCHANGED
+    if journal.metadata.get(PUBLIC_CHANGED_PATHS_KEY) == json.dumps(
+        [mutation.path.as_posix() for mutation in journal.mutations]
+    ):
+        return EffectStatus.UPDATED
+    return EffectStatus.UNCONFIRMED
 
 
 def inspect_metadata_batches(wiki: Path, receipt: InvocationOutcome) -> list[dict[str, object]]:
     evidence: list[dict[str, object]] = []
+    labels = {
+        EffectStatus.ROLLED_BACK: "batch_rolled_back",
+        EffectStatus.UNCHANGED: "batch_unchanged",
+        EffectStatus.UPDATED: "batch_confirmed",
+    }
     for effect in receipt.effects:
         if (
             not isinstance(effect, MetadataEffectOutcome)
             or effect.status is not EffectStatus.UNCONFIRMED
         ):
             continue
-        state = "unconfirmed"
         try:
-            journal = read_settled_journal(wiki, effect.operation_id)
+            status = _settled_status(wiki, receipt, effect)
         except (DraftError, OSError):
-            journal = None
-        if (
-            journal is not None
-            and journal.kind is OperationKind.PLUGIN_METADATA
-            and journal.root_state is RootState.REGISTERED
-            and journal.metadata.get("plugin_id") == receipt.plugin_id
-            and journal.metadata.get("invocation_id") == receipt.invocation_id
-            and journal.metadata.get("metadata_targets") == json.dumps(effect.targets)
-            and all(
-                mutation.path.as_posix() in effect.targets and mutation.kind is MutationKind.WRITE
-                for mutation in journal.mutations
-            )
-        ):
-            if journal.phase is OperationPhase.ROLLED_BACK:
-                state = "batch_rolled_back"
-            elif not journal.mutations:
-                state = "batch_unchanged"
-            elif journal.metadata.get(PUBLIC_CHANGED_PATHS_KEY) == json.dumps(
-                [mutation.path.as_posix() for mutation in journal.mutations]
-            ):
-                # 已完成的恢复已用当前字节核对全部变更；applied 是中途记录，不是完成凭证。
-                state = "batch_confirmed"
+            status = EffectStatus.UNCONFIRMED
         evidence.append(
-            {"operation_id": effect.operation_id, "targets": effect.targets, "state": state}
+            {
+                "operation_id": effect.operation_id,
+                "targets": effect.targets,
+                "state": labels.get(status, "unconfirmed"),
+            }
         )
     return evidence
 
 
-def recover_metadata_before_write(wiki: Path, invocation: str, operation: str) -> InvocationOutcome:
-    """只结案有证据证明未进入写入的批次，不重新执行插件。"""
-    from draft.operations import (
-        operation_journal_path,
-        read_lock,
-        validate_operation_id,
-    )
-    from draft.plugin_host import metadata_records, registry
-    from draft.plugin_host.running import claim_plugin
+def _prove_write_outcome(
+    wiki: Path, identity: str, receipt: InvocationOutcome, effect: MetadataEffectOutcome
+) -> EffectStatus:
+    operation = effect.operation_id
+    holder = read_lock(wiki)
+    if holder == operation:
+        journals = read_locked_recovery_snapshot(wiki, operation)
+        if not all(
+            _matches(wiki, receipt, effect, journal) for journal in journals if journal is not None
+        ):
+            raise DraftError("plugin.metadata_unconfirmed")
+        recover_locked_operation(wiki, operation)
+        return _settled_status(wiki, receipt, effect)
 
+    try:
+        operation_journal_path(wiki, operation).parent.lstat()
+    except FileNotFoundError:
+        # 没有日志不构成证据：还须核对写入许可未发出的耐久记录。
+        if metadata_records.was_before_metadata_write(
+            registry.state_directory(), identity, receipt.plugin_id, receipt.invocation_id, effect
+        ):
+            return EffectStatus.NOT_WRITTEN
+        return EffectStatus.UNCONFIRMED
+    return _settled_status(wiki, receipt, effect)
+
+
+def recover_metadata(wiki: Path, invocation: str, operation: str) -> InvocationOutcome:
     validate_operation_id(operation, code="plugin.metadata_effect_missing")
     identity = registry.wiki_identity(wiki)
     original = registry.read_receipt(wiki, invocation)
@@ -87,28 +133,14 @@ def recover_metadata_before_write(wiki: Path, invocation: str, operation: str) -
             raise DraftError("plugin.metadata_effect_missing")
         if effect.status is not EffectStatus.UNCONFIRMED:
             return receipt
-        directory = registry.state_directory()
-        if (
-            receipt.status is not RunStatus.UNCONFIRMED
-            or not metadata_records.was_before_metadata_write(
-                directory, identity, receipt.plugin_id, invocation, effect
-            )
-        ):
-            raise DraftError("plugin.metadata_unconfirmed")
-        # 持有原调用使用的运行锁；旧编号也不能再次启动插件。只处理核心尚未登记的批次。
-        operation_directory = operation_journal_path(wiki, operation).parent
-        try:
-            operation_directory.lstat()
-        except FileNotFoundError:
-            if read_lock(wiki) == operation:
-                raise DraftError("plugin.metadata_unconfirmed") from None
-        else:
+        status = _prove_write_outcome(wiki, identity, receipt, effect)
+        if status is EffectStatus.UNCONFIRMED:
             raise DraftError("plugin.metadata_unconfirmed")
         metadata_records.settle_metadata_effect(
-            directory,
+            registry.state_directory(),
             identity,
             receipt.plugin_id,
             invocation,
-            MetadataEffectOutcome(effect.targets, operation, EffectStatus.NOT_WRITTEN),
+            MetadataEffectOutcome(effect.targets, operation, status),
         )
     return registry.read_receipt(wiki, invocation)

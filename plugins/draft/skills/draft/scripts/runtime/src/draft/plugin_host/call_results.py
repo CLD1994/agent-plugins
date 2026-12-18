@@ -18,19 +18,21 @@ class CallResult:
     status: RunStatus
     error: str | None
     notices: tuple[dict[str, str], ...]
+    details: tuple[str, ...]
 
 
 def _read_result(path: Path, wiki: str, plugin: str, generation: str | None) -> CallResult | None:
     record = read_record(path)
     if record is None:
         return None
+    details = record.get("details", [])
     invocation, error, value = record.get("invocation"), record.get("error"), record.get("notices")
     try:
         status = RunStatus(record.get("status"))
     except (TypeError, ValueError) as exc:
         raise DraftError("plugin.state_invalid") from exc
     if (
-        set(record)
+        set(record) - {"details"}
         != {"version", "wiki", "plugin", "invocation", "generation", "status", "error", "notices"}
         or type(record["version"]) is not int
         or record["version"] != 1
@@ -52,7 +54,11 @@ def _read_result(path: Path, wiki: str, plugin: str, generation: str | None) -> 
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in fields.items()):
             raise DraftError("plugin.state_invalid")
         notices.append(cast(dict[str, str], fields))
-    return CallResult(invocation, status, error, tuple(notices))
+    if not isinstance(details, list) or not all(
+        isinstance(item, str) for item in cast(list[object], details)
+    ):
+        raise DraftError("plugin.state_invalid")
+    return CallResult(invocation, status, error, tuple(notices), tuple(cast(list[str], details)))
 
 
 def completed_maintenance(
@@ -112,6 +118,7 @@ def save_result(
         "status": outcome.status,
         "error": outcome.error,
         "notices": outcome.notices,
+        "details": outcome.details,
     }
     if not create_record(directory, path, value):
         raise DraftError("plugin.state_invalid")
