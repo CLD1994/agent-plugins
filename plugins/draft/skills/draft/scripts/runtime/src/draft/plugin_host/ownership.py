@@ -56,6 +56,18 @@ def require_publication_page(root: Path, path: Path, digest: str, operation_id: 
     return body
 
 
+def require_takeover_page(root: Path, target: Path, expected: str) -> bytes:
+    with anchored_leaf(root, target, code="plugin.target_unowned", code_path=root / target) as leaf:
+        if leaf.classify() is not EntryKind.FILE:
+            raise DraftError("plugin.target_unowned", target)
+        body = leaf.read()
+    if sha256_bytes(body) != expected:
+        raise DraftError("plugin.takeover_changed", target)
+    if _PREFIX in body:
+        raise DraftError("plugin.target_unowned", target)
+    return body
+
+
 @contextmanager
 def publication_lock(identity: str) -> Generator[None, None, None]:
     """在一个 Wiki 内串行化派生页发布与归属恢复。"""
@@ -89,11 +101,24 @@ def render_yaml_publication(path: Path, body: bytes, base: bytes, operation_id: 
     parsed = parse_frontmatter(previous, path)
     if not parsed.is_valid or parsed.body_start is None:
         raise DraftError("plugin.page_format_invalid", path)
-    title, after_title = yaml_publication_heading(path, body)
-    assert title
-    lines = body.splitlines(keepends=True)
-    front = b"".join(lines[:after_title]).rstrip(b"\r\n")
-    rest = b"".join(lines[after_title:])
+    _, after_title = yaml_publication_heading(path, body)
+    # 标题既是正文首行，也是父页面导航的引用事实。发布不负责重命名页面。
+    existing_body = previous[parsed.body_start :]
+    tokens = COMMONMARK.parse(existing_body, {})
+    if (
+        not tokens
+        or tokens[0].type != "heading_open"
+        or tokens[0].tag != "h1"
+        or tokens[0].map is None
+    ):
+        raise DraftError("plugin.page_format_invalid", path)
+    head_start, head_stop = tokens[0].map
+    front = (
+        "".join(existing_body.splitlines(keepends=True)[head_start:head_stop])
+        .encode()
+        .rstrip(b"\r\n")
+    )
+    rest = b"".join(body.splitlines(keepends=True)[after_title:])
     return (
         previous[: parsed.body_start].encode()
         + front
