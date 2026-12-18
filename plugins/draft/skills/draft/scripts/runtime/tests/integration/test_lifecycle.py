@@ -1089,3 +1089,115 @@ def test_yaml_move_rewrites_parent_relations_and_body_links_together(tmp_path: P
     new = load_graph(root, marker_state=marker.state)
     assert target in new.children[Path("pages/section/index.md")]
     assert source not in new.children[Path("index.md")]
+
+
+@pytest.mark.parametrize("collapsed, interrupted", [(False, False), (True, False), (True, True)])
+def test_yaml_trash_restore_keeps_document_and_reverses_hub_remap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, collapsed: bool, interrupted: bool
+) -> None:
+    from draft import operation_facts
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.observations import graph_observations
+    from draft.operation_facts import OperationFacts
+    from draft.operations import DurabilityStep, durability_observer_scope
+    from draft.trash import restore_retained_trash, trash_page
+    from draft.vocabulary import RelationCode
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    hub = Path("pages/group/index.md")
+    leaf = Path("pages/group.md")
+    page = Path("pages/group/a.md") if collapsed else Path("pages/a.md")
+    parent = hub if collapsed else Path("index.md")
+    ref = Path("pages/reference.md")
+    item = "- [分区](pages/group/index.md)" if collapsed else "- [甲](pages/a.md)"
+    documents = {
+        Path("index.md"): (
+            "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n## 子主题\n"
+            f"{item}\n- [引用](pages/reference.md)\n"
+        ),
+        page: (
+            f"---\r\nstatus: confirmed\r\nparent: {parent.as_posix()}\r\n---\r\n# 甲\r\n正文  \r\n"
+        ),
+        ref: (
+            "---\nstatus: confirmed\nparent: index.md\n"
+            + (
+                "relations:\n  - type: depends_on\n    target: pages/group/index.md\n"
+                if collapsed
+                else ""
+            )
+            + "---\n# 引用\n"
+            + ("[分区](group/index.md)\n" if collapsed else "正文\n")
+        ),
+    }
+    if collapsed:
+        documents[hub] = (
+            "---\nstatus: confirmed\nparent: index.md\n---\n# 分区\n\n## 子主题\n- [甲](a.md)\n"
+        )
+    for path, text in documents.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode())
+
+    def read_facts(path: Path, **options: object) -> OperationFacts:
+        assert path == root
+        state = read_marker_snapshot(root, allow_yaml=True)
+        view = load_graph(root, marker_state=state.state)
+        return OperationFacts(view, state, (), graph_observations(view, marker=state))
+
+    monkeypatch.setattr(operation_facts, "load_operation_facts", read_facts)
+    gone = trash_page(root, page)
+    assert gone.phase is OperationPhase.TRASH_RETAINED and not (root / page).exists()
+    if collapsed:
+        assert not (root / hub).exists() and (root / leaf).exists()
+        assert read_facts(root).graph.relations[RelationCode.DEPENDS_ON][0][1] == leaf
+    marker = read_facts(root).marker
+    if interrupted:
+        import subprocess
+        import sys
+
+        class PageRestored:
+            def checkpoint(self, step: DurabilityStep) -> None:
+                if step is DurabilityStep.JOURNAL_WRITE and (root / page).is_file():
+                    raise SimulatedCrash()
+
+        with pytest.raises(SimulatedCrash), durability_observer_scope(PageRestored()):
+            restore_retained_trash(root, gone.operation_id, marker=marker)
+        recover_command = [
+            sys.executable,
+            "-c",
+            "from pathlib import Path; import sys; "
+            "from draft.trash_lifecycle import recover_interrupted_operations as recover; "
+            "print(len(recover(Path(sys.argv[1]))))",
+            str(root),
+        ]
+        before = snapshot_tree(root)
+        registration = root / ".draft/draft.json"
+        registration.write_bytes(marker_bytes(RootState.REGISTERED))
+        rejected = subprocess.run(
+            recover_command, cwd=tmp_path, capture_output=True, text=True, timeout=20
+        )
+        assert rejected.returncode != 0 and "operation.external_change" in rejected.stderr
+        registration.write_bytes(marker.raw_bytes)
+        assert snapshot_tree(root) == before
+        assert (
+            subprocess.check_output(recover_command, cwd=tmp_path, text=True, timeout=20).strip()
+            == "1"
+        )
+        assert (
+            subprocess.check_output(recover_command, cwd=tmp_path, text=True, timeout=20).strip()
+            == "0"
+        )
+    else:
+        restored = restore_retained_trash(root, gone.operation_id, marker=marker)
+        assert restored.phase is OperationPhase.COMPLETED
+    assert (root / page).read_bytes() == documents[page].encode()
+    graph = read_facts(root).graph
+    assert graph.parents[page] == parent
+    if collapsed:
+        assert not (root / leaf).exists() and (root / hub).exists()
+        assert graph.relations[RelationCode.DEPENDS_ON][0][1] == hub
+        assert graph.body_resources[ref][0].link.destination == "group/index.md"
