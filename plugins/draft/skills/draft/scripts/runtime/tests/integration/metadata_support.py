@@ -144,3 +144,67 @@ class Stop:
 scope = ExitStack()
 scope.enter_context(durability_observer_scope(Stop()))
 """
+
+
+def install_subscriber(
+    tmp_path: Path,
+    root: Path,
+    name: str,
+    scope: str,
+    *,
+    exit_code: int = 0,
+    subscriptions: tuple[str, ...] = ("page.updated", "links.changed"),
+    read_page: bool = True,
+) -> str:
+    manifest = json.loads((FIXTURE / "manifest.json").read_text())
+    manifest["name"] = name
+    manifest["commands"][0]["arguments"] = []
+    manifest["runtime"].update(
+        required_capabilities=["pages.read"],
+        subscriptions=subscriptions,
+        notification={"command": "refresh", "arguments": {}},
+    )
+    declaration = tmp_path / f"{name}.json"
+    declaration.write_text(json.dumps(manifest))
+    watched = scope if scope.endswith(".md") else "pages/b.md"
+    watch_source = (
+        f"(drop (call $read (i32.const 0) (i32.const {len(watched)}) (i32.const 1)"
+        " (i32.const 8192) (i32.const 4096)))"
+        if read_page
+        else ""
+    )
+    wat = tmp_path / f"{name}.wat"
+    wat.write_text(f"""
+(module
+  (import "draft_experimental_1" "context"
+    (func $context (param i32 i32) (result i32)))
+  (import "draft_experimental_1" "metadata_read"
+    (func $read (param i32 i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "{watched}")
+  (func (export "run") (result i32)
+    (drop (call $context (i32.const 512) (i32.const 4096)))
+    {watch_source}
+    (i32.const {exit_code}))
+)
+""")
+    package = tmp_path / name
+    subprocess.run(
+        [
+            sys.executable,
+            str(FIXTURE / "build.py"),
+            str(package),
+            "--manifest",
+            str(declaration),
+            "--wat",
+            str(wat),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    uid = manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )["plugin_id"]
+    manage(tmp_path, root, "grant", uid, "--read", scope)
+    manage(tmp_path, root, "enable", uid)
+    return uid

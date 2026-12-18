@@ -1675,10 +1675,9 @@ def main(
         return code
     from draft.confirmed_changes import collect_confirmed_changes
 
-    # YAML 插件字段写入自行产生通知；普通查询可补办已确认而未送达的写入。
-    plugins_supported = managed is not None and (
-        managed.marker.page_protocol is WikiPageProtocol.BLOCKQUOTE
-        or (managed.marker.yaml_cli_enabled and command == "query")
+    marker = managed.marker if managed is not None else None
+    plugins_supported = marker is not None and (
+        marker.page_protocol is WikiPageProtocol.BLOCKQUOTE or marker.yaml_cli_enabled
     )
     persist_for_maintenance = False
     if (
@@ -1693,7 +1692,9 @@ def main(
         persist_for_maintenance = needs_durable_maintenance(root)
     with (
         observe_page_write(report_page_outcome),
-        collect_confirmed_changes(persist_for_maintenance=persist_for_maintenance) as changes,
+        collect_confirmed_changes(
+            persist_for_maintenance=persist_for_maintenance, marker=marker
+        ) as changes,
     ):
         try:
             payload, human, code = _dispatch(args, root=root, now=captured_now)
