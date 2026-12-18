@@ -19,6 +19,7 @@ from draft.graph import (
     ROOT_PAGE,
     DraftGraph,
     MarkerSnapshot,
+    WikiPageProtocol,
     resolve_local_destination,
 )
 from draft.link_index import LinkIndex
@@ -26,6 +27,7 @@ from draft.link_index_maintenance import load_link_index_baseline, scan_link_ind
 from draft.markdown import (
     append_parent_navigation,
     canonical_parent_navigation,
+    escape_link_label,
     extract_body_links,
     insert_navigation_before_conclusions,
     navigation_removal_edits,
@@ -62,7 +64,7 @@ from draft.observations import (
     plan_empty_directories,
 )
 from draft.operation_facts import OperationFacts, load_operation_facts
-from draft.operations import execute_plan, read_lock, sha256_bytes
+from draft.operations import execute_plan, operation_protocol_metadata, read_lock, sha256_bytes
 from draft.paths import physical_parent, resolve_draft_root
 from draft.plan_effects import PlanAction, PlanEffect
 from draft.resources import (
@@ -272,18 +274,63 @@ def _render_pages(
         for link in nav_removals.get(path, []):
             edits.update(navigation_removal_edits(page.text, link))
         text = rewrite_link_destinations(page.text, edits)
-        for title, destination in nav_appends.get(path, []):
+        header_prefix = ""
+        encode_label = escape_link_label
+        pending_navigation = nav_appends.get(path, [])
+        if graph.page_protocol is WikiPageProtocol.YAML:
+            text = _remap_yaml_header(graph, path, final_path, text, expanded, parent)
+            if pending_navigation:
+                from draft.frontmatter import parse_frontmatter
+                from draft.visible_text import escape_visible_text
+
+                authenticated = parse_frontmatter(text, final_path)
+                assert authenticated.is_valid and authenticated.body_start is not None
+                header_prefix, text = (
+                    text[: authenticated.body_start],
+                    text[authenticated.body_start :],
+                )
+                encode_label = escape_visible_text
+        for title, destination in pending_navigation:
             if path == ROOT_PAGE:
                 # 根导航结论链接由生成器管理，必须保持最后（规格 §12.4）。
                 inserted = insert_navigation_before_conclusions(
-                    text, title, destination, conclusions_target=CONCLUSIONS_PAGE
+                    text,
+                    title,
+                    destination,
+                    conclusions_target=CONCLUSIONS_PAGE,
+                    encode_label=encode_label,
                 )
                 if inserted != text:
                     text = inserted
                     continue
-            text = append_parent_navigation(text, title, destination)
-        rendered[path] = text
+            text = append_parent_navigation(text, title, destination, encode_label=encode_label)
+        rendered[path] = header_prefix + text
     return rendered
+
+
+def _remap_yaml_header(
+    graph: DraftGraph,
+    path: Path,
+    final_path: Path,
+    text: str,
+    expanded: Mapping[Path, Path],
+    parent: Path | None,
+) -> str:
+    from draft.frontmatter import FrontmatterRelationValue, rewrite_frontmatter
+
+    header = graph.yaml_metadata[path]
+    final_parent = expanded.get(parent, parent) if parent is not None else None
+    relations = tuple(
+        FrontmatterRelationValue(relation.code, expanded.get(relation.target, relation.target))
+        for relation in header.relations
+    )
+    if final_parent == header.parent and all(
+        new.target == old.target for new, old in zip(relations, header.relations, strict=True)
+    ):
+        return text
+    return rewrite_frontmatter(
+        text, final_path, replace(header, parent=final_parent), relations=relations
+    )
 
 
 def _assemble_managed_changes(
@@ -403,6 +450,7 @@ def plan_path_remap(
         observations=observations,
         remove_empty_directories=removable,
         effects=tuple(effects),
+        metadata=operation_protocol_metadata(graph.page_protocol),
     )
 
 
@@ -593,6 +641,7 @@ def plan_move_request(
         observations=merge_observations(observations, closure_observations),
         remove_empty_directories=removable,
         effects=tuple([*base_effects, *unmanaged_effects]),
+        metadata=operation_protocol_metadata(graph.page_protocol),
     )
 
 

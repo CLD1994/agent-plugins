@@ -89,9 +89,13 @@ _BASE_DIGITS = "0123456789abcdef"
 
 
 @dataclass(frozen=True)
-class FrontmatterRelation:
+class FrontmatterRelationValue:
     code: RelationCode
     target: Path
+
+
+@dataclass(frozen=True)
+class FrontmatterRelation(FrontmatterRelationValue):
     span: SourceSpan
     type_span: SourceSpan
     target_span: SourceSpan
@@ -1594,7 +1598,11 @@ def parse_frontmatter(text: str, page_path: Path | str) -> FrontmatterParseResul
     return _frontmatter_result(metadata, diagnostics, closing.end, header_span)
 
 
-def _validate_metadata(metadata: FrontmatterMetadata, page_path: Path | str) -> str:
+def _validate_metadata(
+    metadata: FrontmatterMetadata,
+    page_path: Path | str,
+    relations: tuple[FrontmatterRelationValue, ...],
+) -> str:
     if not isinstance(cast(object, metadata.status.code), StatusCode):
         raise ValueError("status must be a StatusCode")
     if metadata.note is not None:
@@ -1609,7 +1617,7 @@ def _validate_metadata(metadata: FrontmatterMetadata, page_path: Path | str) -> 
         metadata.parent is None or not _valid_page_path(metadata.parent.as_posix())
     ):
         raise ValueError("non-root metadata requires a valid parent")
-    for relation in metadata.relations:
+    for relation in relations:
         if not isinstance(cast(object, relation.code), RelationCode) or (
             relation.code is RelationCode.PARENT
         ):
@@ -1629,10 +1637,11 @@ def _serialize_frontmatter(
     body: str = "",
     *,
     line_ending: str,
+    relations: tuple[FrontmatterRelationValue, ...],
 ) -> str:
     """按稳定字段顺序生成 YAML frontmatter，并原样追加正文。"""
 
-    path_text = _validate_metadata(metadata, page_path)
+    path_text = _validate_metadata(metadata, page_path, relations)
     if line_ending not in {"\n", "\r\n", "\r"}:
         raise ValueError("line_ending must be a supported line ending")
     lines = ["---", f"status: {metadata.status.code.value}"]
@@ -1641,9 +1650,9 @@ def _serialize_frontmatter(
     if path_text != "index.md":
         assert metadata.parent is not None
         lines.append(f"parent: {_yaml_string(metadata.parent.as_posix())}")
-    if metadata.relations:
+    if relations:
         lines.append("relations:")
-        for relation in metadata.relations:
+        for relation in relations:
             lines.append(f"  - type: {relation.code.value}")
             lines.append(f"    target: {_yaml_string(relation.target.as_posix())}")
     lines.append("---")
@@ -1657,13 +1666,17 @@ def serialize_frontmatter(
 ) -> str:
     """用 LF 按稳定字段顺序生成 YAML frontmatter，并原样追加正文。"""
 
-    return _serialize_frontmatter(metadata, page_path, body, line_ending="\n")
+    return _serialize_frontmatter(
+        metadata, page_path, body, line_ending="\n", relations=metadata.relations
+    )
 
 
 def rewrite_frontmatter(
     text: str,
     page_path: Path | str,
     metadata: FrontmatterMetadata,
+    *,
+    relations: tuple[FrontmatterRelationValue, ...] | None = None,
 ) -> str:
     """只替换已有头部，结束分隔线之后的正文保持逐字不变。"""
 
@@ -1679,4 +1692,5 @@ def rewrite_frontmatter(
         page_path,
         body,
         line_ending=lines[0].line_ending or "\n",
+        relations=metadata.relations if relations is None else relations,
     )

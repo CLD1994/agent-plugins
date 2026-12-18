@@ -27,7 +27,7 @@ from draft.observations import (
     file_digest_observation,
     marker_observation,
 )
-from draft.operations import sha256_bytes
+from draft.operations import operation_protocol_metadata, sha256_bytes
 from draft.plan_effects import PlanAction, PlanEffect
 from draft.vocabulary import (
     EditableRelationCode,
@@ -117,6 +117,66 @@ def append_machine_relation(text: str, code: RelationCode, target: Path, *, sour
     entry = f"> {label}：[{label}]({relative})"
     lines.insert(anchor_line + 1, entry)
     return "\n".join(lines)
+
+
+def _set_relation_presence(
+    graph: DraftGraph,
+    text: str,
+    code: RelationCode,
+    target: Path,
+    *,
+    source: Path,
+    present: bool,
+) -> str:
+    if graph.page_protocol is WikiPageProtocol.BLOCKQUOTE:
+        edit = append_machine_relation if present else remove_machine_relation
+        return edit(text, code, target, source=source)
+
+    from draft.frontmatter import FrontmatterRelationValue, parse_frontmatter, rewrite_frontmatter
+
+    current = parse_frontmatter(text, source)
+    if current.metadata is None:
+        first = current.diagnostics[0]
+        raise DraftError(first.code, source, details=first.details, line=first.line)
+    relations: tuple[FrontmatterRelationValue, ...] = current.metadata.relations
+    matches = tuple(
+        relation for relation in relations if (relation.code, relation.target) == (code, target)
+    )
+    if bool(matches) == present:
+        return text
+    updated = (
+        (*relations, FrontmatterRelationValue(code, target))
+        if present
+        else tuple(relation for relation in relations if relation not in matches)
+    )
+    return rewrite_frontmatter(text, source, current.metadata, relations=updated)
+
+
+def _has_declared_relation(
+    graph: DraftGraph, source: Path, code: RelationCode, target: Path
+) -> bool:
+    if graph.page_protocol is WikiPageProtocol.YAML:
+        return any(
+            relation.target == target and relation.code is code
+            for relation in graph.yaml_metadata[source].relations
+        )
+    return any(
+        relation.code is code and _resolves_to_page(graph, source, relation, target)
+        for relation in graph.pages[source].relations
+    )
+
+
+def _has_other_replacement(graph: DraftGraph, target: Path, excluded: Path) -> bool:
+    if graph.page_protocol is WikiPageProtocol.YAML:
+        return any(
+            relation.target != excluded and relation.code is RelationCode.SUPERSEDED_BY
+            for relation in graph.yaml_metadata[target].relations
+        )
+    return any(
+        relation.code is RelationCode.SUPERSEDED_BY
+        and not _resolves_to_page(graph, target, relation, excluded)
+        for relation in graph.pages[target].relations
+    )
 
 
 def _machine_line_spans(text: str, document: PageDocument) -> list[tuple[int, int]]:
@@ -231,6 +291,7 @@ def plan_set_status(
         root_state=facts.root_state,
         observations=_target_marker_observations(page, graph.page_digest(page), facts.marker),
         effects=(PlanEffect(action=PlanAction.MODIFY, path=page),),
+        metadata=operation_protocol_metadata(graph.page_protocol),
     )
     return plan
 
@@ -362,10 +423,7 @@ def _single_relation_plan(
 ) -> OperationPlan:
     """单向关系添加：若已存在则幂等无变化。"""
     document = graph.pages[source]
-    existing = any(
-        rel.code.value == code.value and _resolves_to_page(graph, source, rel, target)
-        for rel in document.relations
-    )
+    existing = _has_declared_relation(graph, source, RelationCode(code.value), target)
     if existing:
         return OperationPlan(
             kind=OperationKind.RELATION_ADD,
@@ -377,8 +435,8 @@ def _single_relation_plan(
         )
     if code is EditableRelationCode.DEPENDS_ON:
         _reject_dependency_cycle(graph, source, target)
-    new_text = append_machine_relation(
-        document.text, RelationCode(code.value), target, source=source
+    new_text = _set_relation_presence(
+        graph, document.text, RelationCode(code.value), target, source=source, present=True
     )
     return _write_plan(
         root,
@@ -406,24 +464,22 @@ def _pair_relation_plan(
     """双向关系添加：补齐缺失的一边；双方都存在则幂等。"""
     src_doc = graph.pages[source]
     tgt_doc = graph.pages[target]
-    forward = any(
-        rel.code.value == code.value and _resolves_to_page(graph, source, rel, target)
-        for rel in src_doc.relations
-    )
-    backward = any(
-        rel.code.value == reverse.value and _resolves_to_page(graph, target, rel, source)
-        for rel in tgt_doc.relations
-    )
+    forward = _has_declared_relation(graph, source, RelationCode(code.value), target)
+    backward = _has_declared_relation(graph, target, RelationCode(reverse.value), source)
     edits: dict[Path, tuple[str, str]] = {}
     if not forward:
         edits[source] = (
             src_doc.text,
-            append_machine_relation(src_doc.text, RelationCode(code.value), target, source=source),
+            _set_relation_presence(
+                graph, src_doc.text, RelationCode(code.value), target, source=source, present=True
+            ),
         )
     if not backward:
         edits[target] = (
             tgt_doc.text,
-            append_machine_relation(tgt_doc.text, reverse, source, source=target),
+            _set_relation_presence(
+                graph, tgt_doc.text, reverse, source, source=target, present=True
+            ),
         )
     if not edits:
         return OperationPlan(
@@ -456,15 +512,11 @@ def _supersedes_plan(
     """取代：双向 supersedes/superseded_by + 目标状态 superseded。"""
     src_doc = graph.pages[source]
     tgt_doc = graph.pages[target]
-    forward = any(
-        rel.code.value == RelationCode.SUPERSEDES.value
-        and _resolves_to_page(graph, source, rel, target)
-        for rel in src_doc.relations
+    forward = _has_declared_relation(
+        graph, source, RelationCode(RelationCode.SUPERSEDES.value), target
     )
-    backward = any(
-        rel.code.value == RelationCode.SUPERSEDED_BY.value
-        and _resolves_to_page(graph, target, rel, source)
-        for rel in tgt_doc.relations
+    backward = _has_declared_relation(
+        graph, target, RelationCode(RelationCode.SUPERSEDED_BY.value), source
     )
     target_retired = tgt_doc.status.code is StatusCode.SUPERSEDED
     # 完整关系的重试不重新判定历史；实际修改才需要来源已确认。
@@ -478,20 +530,30 @@ def _supersedes_plan(
         _reject_replacement_cycle(graph, source, target)
         edits[source] = (
             src_doc.text,
-            append_machine_relation(src_doc.text, RelationCode.SUPERSEDES, target, source=source),
+            _set_relation_presence(
+                graph, src_doc.text, RelationCode.SUPERSEDES, target, source=source, present=True
+            ),
         )
     if not backward:
-        tgt_new = append_machine_relation(
+        tgt_new = _set_relation_presence(
+            graph,
             tgt_doc.text,
             RelationCode.SUPERSEDED_BY,
             source,
             source=target,
+            present=True,
         )
         edits[target] = (tgt_doc.text, tgt_new)
     # 目标状态改为 superseded（保留说明）。
     target_text = edits[target][1] if target in edits else tgt_doc.text
     if not target_retired:
-        target_text = replace_status(target_text, StatusCode.SUPERSEDED, tgt_doc.status.explanation)
+        target_text = replace_page_status(
+            graph.page_protocol,
+            target,
+            target_text,
+            StatusCode.SUPERSEDED,
+            tgt_doc.status.explanation,
+        )
         edits[target] = (tgt_doc.text, target_text)
     if not edits:
         return OperationPlan(
@@ -580,6 +642,7 @@ def _multi_write_plan(
         root_state=marker.state.root_state,
         observations=observations,
         effects=effects,
+        metadata=operation_protocol_metadata(graph.page_protocol),
     )
 
 
@@ -668,10 +731,7 @@ def _single_relation_remove(
     observations: ObservationManifest,
 ) -> OperationPlan:
     document = graph.pages[source]
-    existing = any(
-        rel.code.value == code.value and _resolves_to_page(graph, source, rel, target)
-        for rel in document.relations
-    )
+    existing = _has_declared_relation(graph, source, RelationCode(code.value), target)
     if not existing:
         return OperationPlan(
             kind=OperationKind.RELATION_REMOVE,
@@ -681,7 +741,9 @@ def _single_relation_remove(
             observations=EMPTY_OBSERVATIONS,
             effects=(),
         )
-    new_text = remove_machine_relation(document.text, code, target, source=source)
+    new_text = _set_relation_presence(
+        graph, document.text, code, target, source=source, present=False
+    )
     return _write_plan(
         root,
         OperationKind.RELATION_REMOVE,
@@ -708,23 +770,19 @@ def _pair_relation_remove(
     src_doc = graph.pages[source]
     tgt_doc = graph.pages[target]
     edits: dict[Path, tuple[str, str]] = {}
-    forward = any(
-        rel.code.value == code.value and _resolves_to_page(graph, source, rel, target)
-        for rel in src_doc.relations
-    )
-    backward = any(
-        rel.code.value == reverse.value and _resolves_to_page(graph, target, rel, source)
-        for rel in tgt_doc.relations
-    )
+    forward = _has_declared_relation(graph, source, RelationCode(code.value), target)
+    backward = _has_declared_relation(graph, target, RelationCode(reverse.value), source)
     if forward:
         edits[source] = (
             src_doc.text,
-            remove_machine_relation(src_doc.text, code, target, source=source),
+            _set_relation_presence(graph, src_doc.text, code, target, source=source, present=False),
         )
     if backward:
         edits[target] = (
             tgt_doc.text,
-            remove_machine_relation(tgt_doc.text, reverse, source, source=target),
+            _set_relation_presence(
+                graph, tgt_doc.text, reverse, source, source=target, present=False
+            ),
         )
     if not edits:
         return OperationPlan(
@@ -758,42 +816,44 @@ def _supersedes_remove(
     src_doc = graph.pages[source]
     tgt_doc = graph.pages[target]
     edits: dict[Path, tuple[str, str]] = {}
-    forward = any(
-        rel.code.value == RelationCode.SUPERSEDES.value
-        and _resolves_to_page(graph, source, rel, target)
-        for rel in src_doc.relations
+    forward = _has_declared_relation(
+        graph, source, RelationCode(RelationCode.SUPERSEDES.value), target
     )
-    backward = any(
-        rel.code.value == RelationCode.SUPERSEDED_BY.value
-        and _resolves_to_page(graph, target, rel, source)
-        for rel in tgt_doc.relations
+    backward = _has_declared_relation(
+        graph, target, RelationCode(RelationCode.SUPERSEDED_BY.value), source
     )
     if forward:
         edits[source] = (
             src_doc.text,
-            remove_machine_relation(src_doc.text, RelationCode.SUPERSEDES, target, source=source),
+            _set_relation_presence(
+                graph, src_doc.text, RelationCode.SUPERSEDES, target, source=source, present=False
+            ),
         )
     if backward:
         edits[target] = (
             tgt_doc.text,
-            remove_machine_relation(
-                tgt_doc.text, RelationCode.SUPERSEDED_BY, source, source=target
+            _set_relation_presence(
+                graph,
+                tgt_doc.text,
+                RelationCode.SUPERSEDED_BY,
+                source,
+                source=target,
+                present=False,
             ),
         )
     # 目标是否还有其他 superseded_by：无则恢复状态。
-    remaining = [
-        rel
-        for rel in tgt_doc.relations
-        if rel.code.value == RelationCode.SUPERSEDED_BY.value
-        and not _resolves_to_page(graph, target, rel, source)
-    ]
-    if not remaining and tgt_doc.status.code is StatusCode.SUPERSEDED:
+    if (
+        not _has_other_replacement(graph, target, source)
+        and tgt_doc.status.code is StatusCode.SUPERSEDED
+    ):
         if restored_status is None:
             raise DraftError("relation.restored_status_required", target)
         if restored_status is StatusCode.SUPERSEDED:
             raise DraftError("relation.invalid_restored_status", target)
         target_text = edits[target][1] if target in edits else tgt_doc.text
-        target_text = replace_status(target_text, restored_status, tgt_doc.status.explanation)
+        target_text = replace_page_status(
+            graph.page_protocol, target, target_text, restored_status, tgt_doc.status.explanation
+        )
         edits[target] = (tgt_doc.text, target_text)
     if not edits:
         return OperationPlan(

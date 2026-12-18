@@ -851,7 +851,8 @@ def test_yaml_create_plan_writes_yaml_and_preserves_the_existing_parent_header(
     tmp_path: Path,
 ) -> None:
     from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
-    from draft.observations import ObservationManifest
+    from draft.observations import graph_observations
+    from draft.operations import execute_plan
     from draft.page_create import plan_create_page
     from draft.vocabulary import StatusCode
     from draft.yaml_page_io import read_yaml_page
@@ -874,7 +875,7 @@ def test_yaml_create_plan_writes_yaml_and_preserves_the_existing_parent_header(
         title=title,
         status=StatusCode.PROPOSED,
         root_state=state.root_state,
-        observations=ObservationManifest(()),
+        observations=graph_observations(graph, marker=read_marker_snapshot(root, allow_yaml=True)),
     )
 
     contents = {
@@ -889,3 +890,202 @@ def test_yaml_create_plan_writes_yaml_and_preserves_the_existing_parent_header(
     parent = read_yaml_page(Path("index.md"), contents[Path("index.md")])
     assert [link.destination for link in parent.links] == ["pages/new.md"]
     assert not (root / path).exists()
+    assert execute_plan(plan).phase is OperationPhase.COMPLETED
+    assert (root / path).read_text() == contents[path]
+
+
+@pytest.mark.parametrize(
+    "kind, interrupted",
+    [("challenges", False), ("supersedes", False), ("depends_on", False), ("challenges", True)],
+)
+def test_yaml_relation_plan_writes_and_removes_the_expected_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, interrupted: bool
+) -> None:
+    from draft import operation_facts
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.observations import graph_observations
+    from draft.operation_facts import OperationFacts
+    from draft.operations import DurabilityStep, durability_observer_scope, execute_plan
+    from draft.page_metadata import plan_add_relation, plan_remove_relation
+    from draft.vocabulary import EditableRelationCode, RelationCode, StatusCode
+    from draft.yaml_page_io import read_yaml_page
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    (root / "index.md").write_text(
+        "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n## 子主题\n"
+        "- [甲](pages/a.md)\n- [乙](pages/b.md)\n",
+        encoding="utf-8",
+    )
+    source, target = Path("pages/a.md"), Path("pages/b.md")
+    bodies = {source: "# 甲\n\n原始正文  \r\n", target: "# 乙\n\n另一个正文\n"}
+    for path, body in bodies.items():
+        (root / path).write_bytes(
+            ("---\nstatus: confirmed\nparent: index.md\n---\n" + body).encode()
+        )
+
+    def facts(path: Path, **options: object) -> OperationFacts:
+        assert path == root
+        marker = read_marker_snapshot(root, allow_yaml=True)
+        graph = load_graph(root, marker_state=marker.state)
+        return OperationFacts(graph, marker, (), graph_observations(graph, marker=marker))
+
+    monkeypatch.setattr(operation_facts, "load_operation_facts", facts)
+    code = EditableRelationCode(kind)
+    plan = plan_add_relation(root, source, code, target)
+    assert {mutation.path for mutation in plan.mutations} == (
+        {source} if kind == "depends_on" else {source, target}
+    )
+    for mutation in plan.mutations:
+        assert mutation.content is not None
+        proposed = read_yaml_page(mutation.path, mutation.content.decode())
+        assert proposed.body == bodies[mutation.path]
+        assert proposed.metadata is not None
+        expected_id = (
+            RelationCode(kind)
+            if mutation.path == source
+            else (
+                RelationCode.CHALLENGED_BY if kind == "challenges" else RelationCode.SUPERSEDED_BY
+            )
+        )
+        assert [(rel.code, rel.target) for rel in proposed.metadata.relations] == [
+            (expected_id, target if mutation.path == source else source)
+        ]
+    if not interrupted:
+        assert execute_plan(plan).phase is OperationPhase.COMPLETED
+    else:
+        import subprocess
+        import sys
+
+        expected_source = next(m.content for m in plan.mutations if m.path == source)
+        target_before = (root / target).read_bytes()
+
+        class AfterFirstPage:
+            def checkpoint(self, step: DurabilityStep) -> None:
+                if (
+                    step is DurabilityStep.JOURNAL_WRITE
+                    and (root / source).read_bytes() == expected_source
+                ):
+                    raise SimulatedCrash()
+
+        with pytest.raises(SimulatedCrash), durability_observer_scope(AfterFirstPage()):
+            execute_plan(plan)
+        assert (root / source).read_bytes() == expected_source
+        assert (root / target).read_bytes() == target_before
+        recover_command = [
+            sys.executable,
+            "-c",
+            "from pathlib import Path; import sys; "
+            "from draft.trash_lifecycle import recover_interrupted_operations as recover; "
+            "print(len(recover(Path(sys.argv[1]))))",
+            str(root),
+        ]
+        registration = root / ".draft/draft.json"
+        yaml_registration = registration.read_bytes()
+        registration.write_bytes(marker_bytes(RootState.REGISTERED))
+        denied = subprocess.run(
+            recover_command, cwd=tmp_path, capture_output=True, text=True, timeout=20
+        )
+        assert denied.returncode != 0 and "operation.external_change" in denied.stderr
+        assert (root / source).read_bytes() == expected_source
+        assert (root / target).read_bytes() == target_before
+        registration.write_bytes(yaml_registration)
+        assert (
+            subprocess.check_output(recover_command, cwd=tmp_path, text=True, timeout=20).strip()
+            == "1"
+        )
+        assert (
+            subprocess.check_output(recover_command, cwd=tmp_path, text=True, timeout=20).strip()
+            == "0"
+        )
+    for mutation in plan.mutations:
+        assert (root / mutation.path).read_bytes() == mutation.content
+    assert not plan_add_relation(root, source, code, target).mutations
+    if kind == "supersedes":
+        assert facts(root).graph.pages[target].status.code is StatusCode.SUPERSEDED
+    undo = plan_remove_relation(
+        root,
+        source,
+        code,
+        target,
+        **({"restored_status": StatusCode.CONFIRMED} if kind == "supersedes" else {}),
+    )
+    assert {m.path for m in undo.mutations} == {m.path for m in plan.mutations}
+    for mutation in undo.mutations:
+        assert mutation.content is not None
+        proposed = read_yaml_page(mutation.path, mutation.content.decode())
+        assert proposed.body == bodies[mutation.path]
+        assert proposed.metadata is not None and not proposed.metadata.relations
+        assert proposed.metadata.status.code is StatusCode.CONFIRMED
+    assert execute_plan(undo).phase is OperationPhase.COMPLETED
+    for mutation in undo.mutations:
+        assert (root / mutation.path).read_bytes() == mutation.content
+
+
+def test_yaml_move_rewrites_parent_relations_and_body_links_together(tmp_path: Path) -> None:
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.observations import graph_observations
+    from draft.operations import execute_plan
+    from draft.structure import plan_move
+    from draft.vocabulary import RelationCode
+    from draft.yaml_page_io import read_yaml_page
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    documents = {
+        "index.md": (
+            "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n## 子主题\n"
+            "- [甲](pages/a.md)\n- [乙](pages/b.md)\n- [分区](pages/section/index.md)\n"
+        ),
+        "pages/a.md": "---\nstatus: confirmed\nparent: index.md\n---\n# 甲\n\n正文\n",
+        "pages/b.md": (
+            "---\nstatus: confirmed\nparent: index.md\nrelations:\n"
+            "  - type: depends_on\n    target: pages/a.md\n"
+            'note: "这里的 a.md 是原话"\n---\n# 乙\n\n[甲](a.md)\n'
+        ),
+        "pages/section/index.md": (
+            "---\nstatus: closed\nparent: index.md\nnote: 导航\n---\n"
+            "# 分区\n\n## 子主题\n- [原子页](child.md)\n"
+        ),
+        "pages/section/child.md": (
+            "---\nstatus: confirmed\nparent: pages/section/index.md\n---\n# 原子页\n"
+        ),
+    }
+    for path, text in documents.items():
+        destination = root / path
+        destination.parent.mkdir(exist_ok=True, parents=True)
+        destination.write_bytes(text.encode())
+    marker = read_marker_snapshot(root, allow_yaml=True)
+    graph = load_graph(root, marker_state=marker.state)
+    source, target = Path("pages/a.md"), Path("pages/section/a.md")
+    b = Path("pages/b.md")
+    plan = plan_move(
+        graph,
+        source,
+        target,
+        marker=marker,
+        observations=graph_observations(graph, marker=marker),
+    )
+    assert {m.path for m in plan.mutations}.issuperset(
+        {source, target, b, Path("index.md"), Path("pages/section/index.md")}
+    )
+    assert execute_plan(plan).phase is OperationPhase.COMPLETED
+    assert not (root / source).exists()
+    moved = read_yaml_page(target, (root / target).read_text())
+    assert moved.metadata is not None and moved.metadata.parent == Path("pages/section/index.md")
+    assert moved.body == "# 甲\n\n正文\n"
+    related = read_yaml_page(b, (root / b).read_text())
+    assert related.metadata is not None and related.metadata.note == "这里的 a.md 是原话"
+    assert [(rel.code, rel.target) for rel in related.metadata.relations] == [
+        (RelationCode.DEPENDS_ON, target)
+    ]
+    assert [link.destination for link in related.links] == ["section/a.md"]
+    new = load_graph(root, marker_state=marker.state)
+    assert target in new.children[Path("pages/section/index.md")]
+    assert source not in new.children[Path("index.md")]

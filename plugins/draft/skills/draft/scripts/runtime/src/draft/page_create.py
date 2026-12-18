@@ -29,7 +29,7 @@ from draft.models import (
     StatusValue,
 )
 from draft.observations import ObservationManifest, missing_observation
-from draft.operations import sha256_bytes
+from draft.operations import operation_protocol_metadata, sha256_bytes
 from draft.paths import physical_parent, relative_markdown_destination
 from draft.plan_effects import PlanAction, PlanEffect
 from draft.vocabulary import RelationCode, relation_label, status_label
@@ -153,6 +153,7 @@ def plan_create_page(
         root_state=root_state,
         observations=observations,
         effects=effects,
+        metadata=operation_protocol_metadata(graph.page_protocol),
     )
 
 

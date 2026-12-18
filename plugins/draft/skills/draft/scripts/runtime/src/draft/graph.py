@@ -72,6 +72,9 @@ class DraftGraph:
         default_factory=dict[ResourceIdentity, tuple[Path, ...]]
     )
     page_protocol: WikiPageProtocol = WikiPageProtocol.BLOCKQUOTE
+    yaml_metadata: Mapping[Path, FrontmatterMetadata] = field(
+        default_factory=lambda: dict[Path, "FrontmatterMetadata"]()
+    )
 
     def page_digest(self, path: Path) -> str:
         """页面内容摘要：加载文本保留原始字节（含 \\r\\n），编码后即磁盘字节。"""
@@ -602,6 +605,7 @@ def _load(
     graph = DraftGraph(
         root=root,
         page_protocol=protocol,
+        yaml_metadata=yaml_metadata,
         pages={path: pages[path] for path in sorted(pages)},
         parents={path: parents[path] for path in sorted(parents)},
         # children 已按父导航声明顺序排序；外层保持父键排序，条目顺序不变。

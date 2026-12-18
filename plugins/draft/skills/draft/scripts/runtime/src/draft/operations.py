@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, cast
 
 if TYPE_CHECKING:
+    from draft.graph import MarkerState
     from draft.link_index_maintenance import PreparedLinkIndexUpdate
 
 from draft.diagnostic_codes import (
@@ -28,7 +29,7 @@ from draft.diagnostic_codes import (
     CheckCode,
 )
 from draft.errors import DraftError
-from draft.graph import INTERNAL_DIR, MARKER_PATH
+from draft.graph import INTERNAL_DIR, MARKER_PATH, WikiPageProtocol
 from draft.models import (
     LinkIndexResult,
     MutationKind,
@@ -57,6 +58,7 @@ class _MutationLike(Protocol):
 
 
 JOURNAL_VERSION = 4
+WIKI_PAGE_PROTOCOL = "wiki_page_protocol"
 LOCK_RELATIVE = Path(INTERNAL_DIR) / "operation.lock"
 OPERATIONS_RELATIVE = Path(INTERNAL_DIR) / "operations"
 
@@ -3471,10 +3473,35 @@ def _validate_plan_paths(plan: OperationPlan) -> None:
                 raise DraftError(CheckCode.PATH_SYMLINK_ESCAPE.value, cursor)
 
 
-def _check(root: Path) -> None:
+def operation_protocol_metadata(protocol: WikiPageProtocol) -> dict[str, str]:
+    """实验页面协议进入操作日志；既有 Wiki 保持原日志形状。"""
+    return {WIKI_PAGE_PROTOCOL: str(protocol.value)} if protocol is WikiPageProtocol.YAML else {}
+
+
+def _operation_page_format(root: Path, metadata: Mapping[str, str]) -> MarkerState | None:
+    """核对事务登记的页面协议；暂不把其他旧操作接入实验格式。"""
+    declared = metadata.get(WIKI_PAGE_PROTOCOL)
+    if declared is None:
+        return None
+
+    from draft.graph import read_marker_snapshot
+
+    if declared != str(WikiPageProtocol.YAML.value):
+        raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, root / MARKER_PATH)
+    state = read_marker_snapshot(root, allow_yaml=True).state
+    if state.page_protocol is not WikiPageProtocol.YAML:
+        raise DraftError(OPERATION_EXTERNAL_CHANGE, root / MARKER_PATH)
+    return state
+
+
+def _check(root: Path, *, marker_state: MarkerState | None = None) -> None:
     from draft.checker import check_draft
 
-    report = check_draft(root, include_operation_state=False)
+    report = (
+        check_draft(root, include_operation_state=False)
+        if marker_state is None
+        else check_draft(root, include_operation_state=False, marker_state=marker_state)
+    )
     if report.errors:
         codes = ", ".join(issue.code for issue in report.errors)
         raise DraftError("operation.validation_failed", root, details=(codes,))
@@ -4313,7 +4340,11 @@ def _validate_and_complete(
             ):
                 check_repair_result(root, journal.metadata[RELATION_REPAIR_RESULT])
             else:
-                _check(root)
+                marker_state = _operation_page_format(root, journal.metadata)
+                if marker_state is None:
+                    _check(root)
+                else:
+                    _check(root, marker_state=marker_state)
         except DraftError as error:
             if error.code == "operation.validation_failed":
                 _rollback(
@@ -4492,6 +4523,7 @@ def execute_plan(plan: OperationPlan) -> OperationResult:
 def _execute_plan(plan: OperationPlan) -> OperationResult:
     root = resolve_draft_root(plan.root)
     _validate_plan_paths(plan)
+    _operation_page_format(root, plan.metadata)
     if plan.kind is not OperationKind.PLUGIN_PUBLISH and any(
         entry.markdown_tree for entry in plan.observations.entries
     ):
@@ -6665,6 +6697,7 @@ def _recover_locked(
     journal = current_snapshot if current_snapshot is not None else pending_journal
     if journal is None:
         raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
+    _operation_page_format(root, journal.metadata)
     relation = read_restore_trash_relation(root, operation_id)
     if relation.owner_id is not None and relation.owner_id != operation_id:
         raise DraftError(
