@@ -16,6 +16,8 @@ def build_capability_package(
     *,
     uses: tuple[int, ...] = (),
     provides: tuple[int, ...] = (),
+    wat: Path | None = None,
+    publish: bool = False,
 ) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / f"{name}.json"
@@ -30,7 +32,8 @@ def build_capability_package(
                 ],
                 "runtime": {
                     "abi": "draft_experimental_1",
-                    "required_capabilities": ["pages.read"],
+                    "required_capabilities": ["pages.read"]
+                    + (["derived.publish"] if publish else []),
                     "subscriptions": [],
                     "notification": None,
                     "uses": [{"name": "example.lookup", "major": major} for major in uses],
@@ -52,7 +55,7 @@ def build_capability_package(
             "--manifest",
             str(manifest),
             "--wat",
-            str(FIXTURE.parent / "capabilities/probe.wat"),
+            str(wat or FIXTURE.parent / "capabilities/probe.wat"),
         ],
         check=True,
         capture_output=True,

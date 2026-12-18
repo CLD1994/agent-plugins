@@ -1,0 +1,164 @@
+"""连通 YAML 字段批次、授权查询和派生发布的安装包样本。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.integration.capability_support import build_capability_package
+from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
+from tests.integration.plugin_support import cli, manage, result
+from tests.integration.test_plugin_scoped_query import _literal
+
+
+def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path) -> None:
+    root, writer = install_metadata_writer(tmp_path)
+    scope = ("--root", str(root), "--experimental")
+    a, b = root / "pages/a.md", root / "pages/b.md"
+    request = json.dumps(
+        {"name": "example.lookup", "major": 1, "scope": "pages/a.md", "arguments": {}},
+        separators=(",", ":"),
+    )
+    base, enhanced = "# Summary\n\nBase only.\n", "# Summary\n\nA challenges B.\n"
+    empty = "# Summary\n\nNo objections.\n"
+    caller_src = tmp_path / "summary.wat"
+    caller_src.write_text(f"""
+(module
+ (import "draft_experimental_1" "capability_query"
+   (func $query (param i32 i32 i32 i32) (result i32)))
+ (import "draft_experimental_1" "publish" (func $publish (param i32 i32 i32 i32) (result i32)))
+ (memory (export "memory") 1)
+ (data (i32.const 0) "{_literal(request)}")
+ (data (i32.const 512) "{_literal(base)}")
+ (data (i32.const 768) "{_literal(enhanced)}")
+ (data (i32.const 1024) "pages/summary.md")
+ (data (i32.const 1280) "{_literal(empty)}")
+ (func (export "run") (result i32)
+   (drop (call $query (i32.const 0) (i32.const {len(request)}) (i32.const 4096) (i32.const 512)))
+   (if (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 97))
+       (then (drop (call $publish (i32.const 1024) (i32.const 16) (i32.const 512)
+         (i32.const {len(base)}))) (return (i32.const 0))))
+   (if (i32.eq (i32.load8_u (i32.const 4107)) (i32.const 111))
+       (then
+         (if (i32.eq (i32.load8_u (i32.const 4121)) (i32.const 116))
+           (then (drop (call $publish (i32.const 1024) (i32.const 16) (i32.const 768)
+             (i32.const {len(enhanced)}))))
+           (else (drop (call $publish (i32.const 1024) (i32.const 16) (i32.const 1280)
+             (i32.const {len(empty)})))))
+         (return (i32.const 0))))
+   (i32.const 1)))
+""")
+    provider_src = tmp_path / "relation.wat"
+    provider_src.write_text("""
+(module
+ (import "draft_experimental_1" "metadata_read"
+   (func $read (param i32 i32 i32 i32 i32) (result i32)))
+ (import "draft_experimental_1" "capability_result" (func $result (param i32 i32) (result i32)))
+ (memory (export "memory") 1)
+ (data (i32.const 0) "pages/a.md")
+ (data (i32.const 64) "[true]")
+ (data (i32.const 96) "[]")
+ (func (export "run") (result i32)
+   (local $length i32) (local $p i32)
+   (local.set $length (call $read (i32.const 0) (i32.const 10) (i32.const 1)
+     (i32.const 4096) (i32.const 4096)))
+   (local.set $p (i32.const 4096))
+   (loop $find
+     (if (i64.eq (i64.load (local.get $p)) (i64.const 0x676e656c6c616863))
+       (then (return (call $result (i32.const 64) (i32.const 6)))))
+     (local.set $p (i32.add (local.get $p) (i32.const 1)))
+     (br_if $find (i32.lt_u (local.get $p) (i32.add (i32.const 4096) (local.get $length)))))
+   (call $result (i32.const 96) (i32.const 2))))
+""")
+
+    def install(name: str, wat: Path, *, publisher: bool) -> str:
+        package = build_capability_package(
+            tmp_path / "parts",
+            name,
+            wat=wat,
+            uses=(1,) if publisher else (),
+            provides=() if publisher else (1,),
+            publish=publisher,
+        )
+        plugin = manage(
+            tmp_path,
+            root,
+            "install",
+            str(package),
+            "--publisher-key",
+            str(package / "publisher.pub"),
+        )["plugin_id"]
+        manage(tmp_path, root, "enable", plugin)
+        if publisher:
+            manage(
+                tmp_path,
+                root,
+                "grant",
+                plugin,
+                "--read",
+                "pages",
+                "--use",
+                "example.lookup@1",
+                "--publish",
+                "pages/summary.md",
+            )
+        else:
+            manage(
+                tmp_path, root, "grant", plugin, "--read", "pages", "--provide", "example.lookup@1"
+            )
+        return plugin
+
+    caller = install("summary", caller_src, publisher=True)
+
+    def run(identifier: str, *, guard: str = ""):
+        return cli(
+            tmp_path,
+            "plugin",
+            "invoke",
+            caller,
+            "query",
+            "--arguments",
+            "{}",
+            "--invocation-id",
+            identifier * 32,
+            *scope,
+            guard=guard,
+        )
+
+    baseline = run("b")
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    summary = root / "pages/summary.md"
+    assert "Base only." in summary.read_text()
+    provider = install("relation", provider_src, publisher=False)
+    no_relation = run("a")
+    assert no_relation.returncode == 0, no_relation.stdout + no_relation.stderr
+    assert "No objections." in summary.read_text()
+    written = result(tmp_path, *metadata_invocation(root, writer, "1" * 32))
+    assert written["effects"][0]["status"] == "updated"
+    assert b'"challenges"' in a.read_bytes() and b'"challenged-by"' in b.read_bytes()
+    generated = run("c")
+    assert generated.returncode == 0, generated.stdout + generated.stderr
+    assert "A challenges B." in summary.read_text()
+    original = summary.read_bytes()
+    stale = run(
+        "d",
+        guard="""
+import subprocess, sys
+from draft.plugin_host.host import HostSession
+publish = HostSession.publish
+def changed_source(host, target, body):
+    subprocess.run(
+        [sys.executable, "-c", "from draft.cli import main; raise SystemExit(main())",
+         "status", "set", "pages/a.md", "confirmed", "--root", str(host.wiki), "--json"],
+        capture_output=True, check=True,
+    )
+    return publish(host, target, body)
+HostSession.publish = changed_source
+""",
+    )
+    assert stale.returncode != 0
+    assert json.loads(stale.stdout)["error"] == "plugin.sources_changed"
+    assert summary.read_bytes() == original
+    manage(tmp_path, root, "disable", provider)
+    failed = run("e")
+    assert failed.returncode != 0 and summary.read_bytes() == original

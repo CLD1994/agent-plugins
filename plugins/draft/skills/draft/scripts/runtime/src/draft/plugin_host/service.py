@@ -39,6 +39,7 @@ def _invoke(
     validate_arguments(plugin.manifest, request.command, request.arguments)
     request = replace(request, plugin_id=plugin.plugin_id)
     identity = registry.wiki_identity(wiki)
+    available = registry.installed_plugins(wiki) if plugin.runtime.uses else ()
     page_limit = (
         batch_config.read_limit(registry.state_directory(), identity)
         if Capability.WRITE_METADATA in plugin.runtime.capabilities
@@ -67,6 +68,7 @@ def _invoke(
             request,
             time.monotonic() + TIMEOUT_SECONDS,
             metadata_page_limit=page_limit,
+            available_plugins=available,
         )
         error_code: str | None = None
         details: tuple[str, ...] = ()

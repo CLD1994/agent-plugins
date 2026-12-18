@@ -23,6 +23,7 @@ def adapter_cli(
     script = """
 import os
 import sys
+import time
 from pathlib import Path
 import send2trash
 from send2trash import plat_other
@@ -38,6 +39,13 @@ from draft.operations import DurabilityStep, durability_observer_scope
 fault = sys.argv[3]
 original_handoff = lifecycle._default_handoff
 def interrupted_handoff(path):
+    if fault == 'pause-before-adapter':
+        Path("adapter-waiting").touch()
+        until = time.monotonic() + 10
+        while not Path("allow-adapter").exists():
+            if time.monotonic() >= until:
+                raise TimeoutError("system adapter barrier")
+            time.sleep(0.01)
     if fault == 'before-adapter':
         os._exit(86)
     if fault == 'error-before':
@@ -86,6 +94,8 @@ if sys.argv[2] == 'lost':
 from draft.cli import main
 raise SystemExit(main(sys.argv[4:]))
 """
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
     completed = subprocess.run(
         [
             sys.executable,
@@ -101,6 +111,7 @@ raise SystemExit(main(sys.argv[4:]))
         ],
         env={
             **os.environ,
+            "HOME": str(home),
             "XDG_DATA_HOME": str(tmp_path / "data"),
             "XDG_STATE_HOME": str(tmp_path / "state"),
         },

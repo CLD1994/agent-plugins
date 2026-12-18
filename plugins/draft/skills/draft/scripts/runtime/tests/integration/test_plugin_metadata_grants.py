@@ -139,3 +139,36 @@ def test_malformed_local_grant_file_cannot_start_wasm(tmp_path: Path) -> None:
     assert denied.returncode != 0
     assert json.loads(denied.stdout)["error"]["code"] == "plugin.state_invalid"
     assert configuration.read_text() == '{"version": 1, "version": 1}'
+
+
+def test_crash_before_replacing_grants_keeps_previous_file_isolated(tmp_path: Path) -> None:
+    from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
+
+    root, plugin = install_metadata_writer(tmp_path)
+    paused = cli(
+        tmp_path,
+        "plugin",
+        "revoke",
+        plugin,
+        "--root",
+        str(root),
+        "--experimental",
+        guard="""
+import os
+from pathlib import Path
+from draft.plugin_host import grant_files
+replace = grant_files.os.replace
+def stop_before_publish(source, target):
+    if "grants" in Path(target).parts:
+        os._exit(87)
+    return replace(source, target)
+grant_files.os.replace = stop_before_publish
+""",
+    )
+    assert paused.returncode == 87
+    preserved = result(tmp_path, *metadata_invocation(root, plugin))
+    assert preserved["effects"][0]["status"] == "updated"
+    manage(tmp_path, root, "revoke", plugin)
+    blocked = cli(tmp_path, *metadata_invocation(root, plugin, "b" * 32), no_wasm=True)
+    assert blocked.returncode != 0
+    assert json.loads(blocked.stdout)["error"]["code"] == "plugin.permission_denied"

@@ -6,6 +6,7 @@ import os
 import stat
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from draft.errors import DraftError
@@ -21,18 +22,21 @@ from draft.observations import (
     marker_observation,
     verify_observations,
 )
-from draft.operations import execute_plan, sha256_bytes
+from draft.operations import execute_plan, operation_protocol_metadata, sha256_bytes
 from draft.plugin_host import metadata_records, registry
 from draft.plugin_host.batch_config import DEFAULT_PAGES
 from draft.plugin_host.contracts import (
     MAX_BYTES,
     MAX_PAGES,
     Capability,
+    CapabilityInterface,
+    CapabilityProvider,
     EffectOutcome,
     EffectStatus,
     InstalledPlugin,
     InvocationRequest,
     MetadataEffectOutcome,
+    ResolutionStatus,
 )
 from draft.plugin_host.metadata import (
     MetadataAuthority,
@@ -44,7 +48,9 @@ from draft.plugin_host.metadata import (
 from draft.plugin_host.ownership import (
     publication_bytes,
     publication_lock,
+    render_yaml_publication,
     require_publication_page,
+    yaml_publication_heading,
 )
 from draft.plugin_host.paths import checked_path, permits_read
 from draft.wiki_move_fs import open_wiki_directory
@@ -59,12 +65,26 @@ class HostSession:
         deadline: float,
         *,
         metadata_page_limit: int = DEFAULT_PAGES,
+        available_plugins: tuple[InstalledPlugin, ...] = (),
+        query_scope: str | None = None,
     ):
         self.wiki = wiki.resolve()
         self.plugin = plugin
         self.request = request
         self.deadline = deadline
         self.metadata_page_limit = metadata_page_limit
+        self.available_plugins = available_plugins
+        self.query_scope = query_scope
+        self.query_output: bytes | None = None
+        self.capability_evidence: list[
+            tuple[
+                CapabilityInterface,
+                str,
+                ResolutionStatus,
+                CapabilityProvider | None,
+                tuple[MetadataRead, ...],
+            ]
+        ] = []
         self.observations: dict[Path, Observation] = {}
         self.queries: list[tuple[Path, ...]] = []
         self.effects: list[EffectOutcome | MetadataEffectOutcome] = []
@@ -83,7 +103,27 @@ class HostSession:
         self.check_budget()
         if capability not in self.plugin.runtime.capabilities:
             raise DraftError("plugin.permission_denied")
+        if self.query_scope is not None:
+            if capability is not Capability.READ:
+                raise DraftError("plugin.permission_denied")
+            return replace(self.plugin, reads=(self.query_scope,))
         return self.plugin
+
+    def query_capability(self, request: bytes) -> bytes:
+        from draft.plugin_host.capability_execution import run_capability_query
+
+        return run_capability_query(self, request)
+
+    def save_query_output(self, body: bytes) -> int:
+        if self.query_scope is None or self.query_output is not None:
+            raise DraftError("plugin.capability_result_invalid")
+        self.query_output = body
+        return 0
+
+    def verify_capability_sources(self) -> dict[Path, Observation]:
+        from draft.plugin_host.capability_execution import verify_query_sources
+
+        return verify_query_sources(self)
 
     def remember(self, entry: Observation) -> None:
         previous = self.observations.get(entry.path)
@@ -251,6 +291,7 @@ class HostSession:
                 operation_id=operation_id,
                 invocation_id=self.request.invocation_id,
                 before_write=record_core_write,
+                source_observations=lambda: tuple(self.verify_capability_sources().values()),
             )
             if result.phase is not OperationPhase.COMPLETED:
                 raise DraftError("plugin.metadata_unconfirmed")
@@ -371,24 +412,63 @@ class HostSession:
                 if before.kind not in (EntryKind.MISSING, EntryKind.FILE):
                     raise DraftError("plugin.target_unowned")
                 previous_id: str | None = None
+                previous_content: bytes | None = None
                 if before.kind is EntryKind.FILE:
                     if owner is None or owner["plugin"] != self.plugin.plugin_id:
                         raise DraftError("plugin.target_unowned")
                     previous_id = str(owner["operation"])
                     assert before.sha256 is not None
-                    require_publication_page(self.wiki, path, before.sha256, previous_id)
+                    previous_content = require_publication_page(
+                        self.wiki, path, before.sha256, previous_id
+                    )
                 elif owner is not None:
                     # A previously registered path is not a claim on a replacement page.
                     raise DraftError("plugin.target_unowned")
+                from draft.markdown import parse_page
+                from draft.models import StatusCode
+                from draft.observations import merge_observations
+                from draft.operation_facts import load_operation_facts
+                from draft.page_create import plan_create_page, resolve_new_leaf_operand
+
                 marker = read_marker_snapshot(self.wiki)
                 observations = dict(self.observations)
+                for source, witnessed in self.verify_capability_sources().items():
+                    if source in observations and observations[source] != witnessed:
+                        raise DraftError("plugin.sources_changed", source)
+                    observations[source] = witnessed
                 if path in observations:
                     raise DraftError("plugin.target_is_source")
                 observations[path] = before
                 observations[marker_observation(marker).path] = marker_observation(marker)
-                if previous_id is not None and before.sha256 == sha256_bytes(
-                    publication_bytes(content, previous_id)
-                ):
+                yaml = marker.state.page_protocol is WikiPageProtocol.YAML
+                if yaml:
+                    title, _ = yaml_publication_heading(path, content)
+                else:
+                    title = parse_page(path, content.decode("utf-8")).title or path.stem
+                creation: OperationPlan | None = None
+                existing: bytes | None = None
+                if before.kind is EntryKind.MISSING:
+                    resolve_new_leaf_operand(self.wiki, target)
+                    facts = load_operation_facts(self.wiki)
+                    creation = plan_create_page(
+                        facts.graph,
+                        path,
+                        title=title,
+                        status=StatusCode.PENDING,
+                        root_state=marker.state.root_state,
+                        observations=facts.observations,
+                    )
+                    existing = next(m.content for m in creation.mutations if m.path == path)
+                elif previous_id is not None and before.sha256 is not None:
+                    existing = previous_content
+
+                def render(operation: str) -> bytes:
+                    if not yaml:
+                        return publication_bytes(content, operation)
+                    assert existing is not None
+                    return render_yaml_publication(path, content, existing, operation)
+
+                if previous_id is not None and before.sha256 == sha256_bytes(render(previous_id)):
                     assert before.sha256 is not None
                     previous = self.reuse_publication(
                         path,
@@ -412,30 +492,13 @@ class HostSession:
                                 ),
                             )
                         return position
-                content = publication_bytes(content, operation_id)
+                rendered = render(operation_id)
                 mutations = (
                     FileMutation(
-                        path, MutationKind.WRITE, before.sha256, sha256_bytes(content), content
+                        path, MutationKind.WRITE, before.sha256, sha256_bytes(rendered), rendered
                     ),
                 )
-                if before.kind is EntryKind.MISSING:
-                    from draft.markdown import parse_page
-                    from draft.models import StatusCode
-                    from draft.observations import merge_observations
-                    from draft.operation_facts import load_operation_facts
-                    from draft.page_create import plan_create_page, resolve_new_leaf_operand
-
-                    resolve_new_leaf_operand(self.wiki, target)
-                    document = parse_page(path, content.decode("utf-8"))
-                    facts = load_operation_facts(self.wiki)
-                    creation = plan_create_page(
-                        facts.graph,
-                        path,
-                        title=document.title or path.stem,
-                        status=StatusCode.PENDING,
-                        root_state=marker.state.root_state,
-                        observations=facts.observations,
-                    )
+                if creation is not None:
                     mutations = tuple(m for m in creation.mutations if m.path != path) + mutations
                     combined = merge_observations(
                         creation.observations, ObservationManifest(tuple(observations.values()))
@@ -453,6 +516,7 @@ class HostSession:
                             "operation_id": operation_id,
                             "plugin_id": self.plugin.plugin_id,
                             "invocation_id": self.request.invocation_id,
+                            **operation_protocol_metadata(marker.state.page_protocol),
                             **(
                                 {"previous_publication": previous_id}
                                 if previous_id is not None

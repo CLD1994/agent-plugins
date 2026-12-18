@@ -91,6 +91,11 @@ def _run_module(host: HostSession) -> None:
                         "command": host.request.command,
                         "invocation_id": host.request.invocation_id,
                         "notices": host.request.notices,
+                        **(
+                            {"query_scope": host.query_scope}
+                            if host.query_scope is not None
+                            else {}
+                        ),
                     },
                     ensure_ascii=False,
                 ).encode("utf-8")
@@ -157,11 +162,22 @@ def _run_module(host: HostSession) -> None:
                     access_caller=True,
                 )
 
+            def capability_query(
+                caller: wasmtime.Caller, ptr: int, size: int, dest: int, capacity: int
+            ) -> int:
+                return write(caller, dest, capacity, host.query_capability(read(caller, ptr, size)))
+
+            def capability_result(caller: wasmtime.Caller, ptr: int, size: int) -> int:
+                return host.save_query_output(read(caller, ptr, size))
+
             bind("argument", 4, argument)
             bind("context", 2, context)
+            bind("capability_query", 4, capability_query)
+            bind("capability_result", 2, capability_result)
             if host.metadata_mode:
                 bind("metadata_read", 5, metadata_read)
                 bind("metadata_update", 2, metadata_update)
+                bind("publish", 4, publish)
             else:
                 for name, arity, action in (
                     ("setting", 4, setting),
