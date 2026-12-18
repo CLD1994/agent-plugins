@@ -1135,7 +1135,9 @@ def test_yaml_trash_restore_keeps_document_and_reverses_hub_remap(
     }
     if collapsed:
         documents[hub] = (
-            "---\nstatus: confirmed\nparent: index.md\n---\n# 分区\n\n## 子主题\n- [甲](a.md)\n"
+            "---\r\nstatus: confirmed\r\nparent: index.md\r\n---\r\n# 分区\r\n\r\n"
+            "```markdown\r\n## 子主题\r\n```\r\n\r\n## 子主题\r\n- [甲](a.md)\r\n"
+            "\r\n## 附录\r\n原正文。\r\n"
         )
     for path, text in documents.items():
         target = root / path
@@ -1154,6 +1156,10 @@ def test_yaml_trash_restore_keeps_document_and_reverses_hub_remap(
     if collapsed:
         assert not (root / hub).exists() and (root / leaf).exists()
         assert read_facts(root).graph.relations[RelationCode.DEPENDS_ON][0][1] == leaf
+        collapsed_bytes = (root / leaf).read_bytes()
+        assert (
+            collapsed_bytes == documents[hub].replace("## 子主题\r\n- [甲](a.md)\r\n", "").encode()
+        )
     marker = read_facts(root).marker
     if interrupted:
         import subprocess
@@ -1201,6 +1207,10 @@ def test_yaml_trash_restore_keeps_document_and_reverses_hub_remap(
         assert not (root / leaf).exists() and (root / hub).exists()
         assert graph.relations[RelationCode.DEPENDS_ON][0][1] == hub
         assert graph.body_resources[ref][0].link.destination == "group/index.md"
+        recovered_hub = (root / hub).read_bytes()
+        assert "```markdown\r\n## 子主题\r\n```".encode() in recovered_hub
+        assert "## 附录\r\n原正文。\r\n".encode() in recovered_hub
+        assert graph.children[hub] == (page,)
 
 
 def test_yaml_conclusions_publish_repair_and_move_in_one_protocol(
