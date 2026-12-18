@@ -27,7 +27,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ## 依赖
 
-使用[任务 01](01-installed-counter.md)的签名包、授权和真实 CLI，先按[前置 A](../prerequisites.md#a-统一隔离-wiki-的页头读写)把隔离 YAML 的核心读写与恢复验收完整。开发进度和已通过的用例见[开发分支的实施进度与验收](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host/.scratch/draft-plugin-host/progress.md)。
+使用[任务 01](01-installed-counter.md)的签名包、授权和真实 CLI，先按[前置 A](../prerequisites.md#a-统一隔离-wiki-的页头读写)把隔离 YAML 的核心读写与恢复验收完整。开发进度和已通过的用例见[开发分支的实施进度与验收](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host-dev/.scratch/draft-plugin-host/progress.md)。
 
 ## 实施顺序
 
