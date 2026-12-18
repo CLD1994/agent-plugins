@@ -406,6 +406,54 @@ def test_unrelated_page_edit_does_not_invalidate_candidate(
     assert (root / "pages/count.md").read_text().endswith("2\n")
 
 
+@pytest.mark.parametrize("refresh_needed", [False, True])
+def test_unrelated_attachment_does_not_invalidate_page_count(
+    tmp_path: Path,
+    counter: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    refresh_needed: bool,
+) -> None:
+    from draft.plugin_host.host import HostSession
+
+    root, _, plugin_id = counter
+    enable(tmp_path, root, plugin_id)
+    invoke(tmp_path, root, plugin_id)
+    before = (root / "pages/count.md").read_bytes()
+    if refresh_needed:
+        manage(tmp_path, root, "disable", plugin_id)
+        result(
+            tmp_path,
+            "create",
+            "pages/c.md",
+            "--title",
+            "C",
+            "--status",
+            "pending",
+            "--root",
+            str(root),
+        )
+        manage(tmp_path, root, "enable", plugin_id)
+    attachment = root / "pages/diagram.svg"
+    body = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'
+    publish = HostSession.publish
+
+    def save_attachment_before_publish(self: HostSession, target: str, content: bytes) -> int:
+        attachment.write_bytes(body)
+        return publish(self, target, content)
+
+    monkeypatch.setattr(HostSession, "publish", save_attachment_before_publish)
+    code, outcome = run_in_process(tmp_path, root, plugin_id, "pages", capsys, monkeypatch)
+
+    assert code == 0, outcome
+    assert outcome["status"] == "completed"
+    assert outcome["effects"][0]["status"] == ("published" if refresh_needed else "unchanged")
+    assert (root / "pages/count.md").read_bytes() == (
+        before[:-2] + b"3\n" if refresh_needed else before
+    )
+    assert attachment.read_bytes() == body
+
+
 def test_revocation_during_run_prevents_publish(
     tmp_path: Path,
     counter: tuple[Path, Path, str],

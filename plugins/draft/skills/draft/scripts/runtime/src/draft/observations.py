@@ -77,6 +77,7 @@ class Observation:
     sha256: str | None = None
     members: tuple[str, ...] = ()
     member_types: tuple[tuple[str, str], ...] = ()
+    markdown_tree: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,10 +126,22 @@ def merge_observations(*manifests: ObservationManifest) -> ObservationManifest:
             previous = by_path.get(entry.path)
             if previous is not None and previous != entry:
                 if (
+                    previous.kind is EntryKind.DIRECTORY
+                    and entry.kind is EntryKind.DIRECTORY
+                    and previous.markdown_tree != entry.markdown_tree
+                ):
+                    projected, full = (
+                        (previous, entry) if previous.markdown_tree else (entry, previous)
+                    )
+                    if _as_markdown_tree(full) == projected:
+                        by_path[entry.path] = full
+                        continue
+                if (
                     previous.path == entry.path
                     and previous.kind is entry.kind
                     and previous.sha256 == entry.sha256
                     and previous.members == entry.members
+                    and previous.markdown_tree == entry.markdown_tree
                     and (not previous.member_types or not entry.member_types)
                 ):
                     by_path[entry.path] = entry if entry.member_types else previous
@@ -163,13 +176,44 @@ def marker_observation(snapshot: MarkerSnapshot) -> Observation:
 
 
 def directory_observation(
-    path: Path, members: tuple[str, ...], member_types: tuple[tuple[str, str], ...] = ()
+    path: Path,
+    members: tuple[str, ...],
+    member_types: tuple[tuple[str, str], ...] = (),
+    *,
+    markdown_tree: bool = False,
 ) -> Observation:
     return Observation(
         path=path,
         kind=EntryKind.DIRECTORY,
         members=tuple(sorted(members)),
         member_types=tuple(sorted(member_types)),
+        markdown_tree=markdown_tree,
+    )
+
+
+def _as_markdown_tree(entry: Observation) -> Observation:
+    # 目录决定递归范围；特殊节点及隐藏成员仍需纳入检查。
+    ignored = {
+        name
+        for name, kind in entry.member_types
+        if kind == "file" and not name.startswith(".") and Path(name).suffix != ".md"
+    }
+    return directory_observation(
+        entry.path,
+        tuple(name for name in entry.members if name not in ignored),
+        tuple(item for item in entry.member_types if item[0] not in ignored),
+        markdown_tree=True,
+    )
+
+
+def markdown_tree_observation(path: Path, member_types: tuple[tuple[str, str], ...]) -> Observation:
+    """记录 Markdown 搜索实际关心的目录成员，而非普通附件。"""
+    return _as_markdown_tree(
+        directory_observation(
+            path,
+            tuple(name for name, _ in member_types),
+            member_types,
+        )
     )
 
 
@@ -184,6 +228,8 @@ def observation_shape_error(entry: Observation) -> str | None:
     不得携带摘要或成员。这是日志观察清单的闭合校验（规格 §5.4、实施计划 Task 7
     Step 2），由日志读取边界拒绝非法形状。
     """
+    if entry.markdown_tree and entry.kind is not EntryKind.DIRECTORY:
+        return "markdown tree view requires a directory"
     if entry.kind is EntryKind.FILE:
         if entry.sha256 is None or entry.members:
             return "file must carry sha256 and no members"
@@ -261,12 +307,15 @@ def verify_observations(
         if entry.path in explained:
             continue
         current = probe.observe(entry.path)
+        if entry.markdown_tree and current.kind is EntryKind.DIRECTORY:
+            current = _as_markdown_tree(current)
         if entry.kind is EntryKind.DIRECTORY and not entry.member_types:
             current = Observation(
                 path=current.path,
                 kind=current.kind,
                 sha256=current.sha256,
                 members=current.members,
+                markdown_tree=current.markdown_tree,
             )
         if current != entry:
             changed.append(entry.path)
