@@ -32,11 +32,8 @@ def invoke(
     *,
     snapshot: CommandSnapshot,
     deadline: float,
-    force_publication: bool = False,
 ) -> InvocationOutcome:
-    outcome = _invoke(
-        wiki, request, snapshot=snapshot, deadline=deadline, force_publication=force_publication
-    )
+    outcome = _invoke(wiki, request, snapshot=snapshot, deadline=deadline)
     assert outcome is not None
     return outcome
 
@@ -48,7 +45,6 @@ def _invoke(
     snapshot: CommandSnapshot,
     deadline: float,
     maintenance_generation: str | None = None,
-    force_publication: bool = False,
 ) -> InvocationOutcome | None:
     if re.fullmatch("[0-9a-f]{32}", request.invocation_id) is None:
         raise DraftError("plugin.invocation_invalid")
@@ -89,7 +85,6 @@ def _invoke(
             min(deadline, time.monotonic() + TIMEOUT_SECONDS),
             metadata_page_limit=snapshot.metadata_page_limit,
             available_plugins=snapshot.plugins if plugin.runtime.uses else (),
-            force_publication=force_publication,
         )
         error_code: str | None = None
         details: tuple[str, ...] = ()

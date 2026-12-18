@@ -34,6 +34,7 @@ def add_commands(
 ) -> None:
     for name in (
         "install",
+        "install-receipt",
         "commands",
         "enable",
         "disable",
@@ -41,7 +42,6 @@ def add_commands(
         "revoke",
         "uninstall",
         "invoke",
-        "read-derived",
         "receipt",
         "recover-publication",
         "recover-metadata",
@@ -55,9 +55,19 @@ def add_commands(
         parser.add_argument("--root", help="隔离的已登记 Wiki")
         parser.add_argument("--experimental", action="store_true", help="选择尚未冻结的插件接口")
         if name == "install":
-            parser.add_argument("package", type=Path)
+            source = parser.add_mutually_exclusive_group(required=True)
+            source.add_argument("package", type=Path, nargs="?")
+            source.add_argument("--git")
+            source.add_argument("--npm")
+            parser.add_argument("--ref")
+            parser.add_argument("--subdir")
+            parser.add_argument("--registry")
             parser.add_argument("--publisher-key", type=Path, required=True)
             parser.add_argument("--upgrade", action="store_true")
+            parser.add_argument("--install-id")
+            parser.add_argument("--expect-installed")
+        elif name == "install-receipt":
+            parser.add_argument("install_id")
         elif name in ("receipt", "recover-publication", "recover-metadata"):
             parser.add_argument("invocation_id")
             if name != "receipt":
@@ -100,13 +110,10 @@ def add_commands(
             selection = parser.add_mutually_exclusive_group(required=True)
             selection.add_argument("--provider", help="已获准提供方的完整身份")
             selection.add_argument("--clear", action="store_true", help="清除本机选择")
-        if name in ("invoke", "read-derived"):
+        if name == "invoke":
             parser.add_argument("entry")
-            if name == "read-derived":
-                parser.add_argument("page")
-            else:
-                parser.add_argument("--take-over")
-                parser.add_argument("--expect-sha256")
+            parser.add_argument("--take-over")
+            parser.add_argument("--expect-sha256")
             parser.add_argument("--arguments", required=True)
             parser.add_argument("--invocation-id", required=True)
 
@@ -126,10 +133,34 @@ def run(
     identity = registry.wiki_identity(root)
     action = cast(str, args.plugin_command)
     if action == "install":
-        plugin_id = registry.install(
-            root, cwd / args.package, cwd / args.publisher_key, allow_upgrade=args.upgrade
-        )
-        return {"result_type": "plugin_install", "plugin_id": plugin_id}, 0
+        from draft.plugin_host.install_sources import DEFAULT_REGISTRY, RemoteSource
+        from draft.plugin_host.installation import install
+
+        package: Path | RemoteSource
+        if args.git is not None:
+            if args.ref is None or args.registry is not None:
+                raise DraftError("plugin.source_invalid")
+            package = RemoteSource.git(args.git, args.ref, args.subdir or "", cwd)
+        elif args.npm is not None:
+            if args.ref is not None or args.subdir is not None:
+                raise DraftError("plugin.source_invalid")
+            package = RemoteSource.npm(args.registry or DEFAULT_REGISTRY, args.npm)
+        else:
+            if any(value is not None for value in (args.ref, args.subdir, args.registry)):
+                raise DraftError("plugin.source_invalid")
+            package = cwd / args.package
+        return install(
+            root,
+            package,
+            cwd / args.publisher_key,
+            upgrade=args.upgrade,
+            request_id=args.install_id,
+            expected=args.expect_installed,
+        ), 0
+    if action == "install-receipt":
+        from draft.plugin_host.installation import inspect_install
+
+        return inspect_install(root, args.install_id), 0
     if action == "commands":
         return {
             "result_type": "plugin_commands",
@@ -204,8 +235,6 @@ def run(
             ),
         )
         return {"result_type": "plugin_capabilities", **payload}, 0
-    if action == "read-derived":
-        return read_derived(args, root), 0
     if action == "invoke":
         from draft.graph import WikiPageProtocol, read_marker
         from draft.plugin_host.service import invoke
@@ -269,61 +298,6 @@ def run(
 
         registration["cache_cleanup"] = cleanup(root, args.plugin_id)
     return registration, 0
-
-
-def read_derived(args: argparse.Namespace, root: Path) -> dict[str, object]:
-    """只返回有当前来源证据的派生正文，且不沿用未确认的刷新。"""
-    from draft.plugin_host.contracts import EffectOutcome, EffectStatus
-    from draft.plugin_host.current_publication import read_current_publication
-    from draft.plugin_host.package import validate_arguments
-    from draft.plugin_host.paths import checked_path
-    from draft.plugin_host.service import invoke
-
-    snapshot = capture_command_snapshot(root)
-    plugin = registry.select_plugin(root, args.plugin_id, installed=snapshot.plugins)
-    registry.require_authorized(plugin)
-    target = checked_path(root, args.page)
-    if target.suffix != ".md" or target.as_posix() not in plugin.publishes:
-        raise DraftError("plugin.permission_denied")
-    try:
-        arguments = parse_arguments(json.loads(args.arguments))
-    except (ValueError, RecursionError) as error:
-        raise DraftError("plugin.arguments_invalid") from error
-    validate_arguments(plugin.manifest, args.entry, arguments)
-    if re.fullmatch("[0-9a-f]{32}", args.invocation_id) is None:
-        raise DraftError("plugin.invocation_invalid")
-    request = InvocationRequest(plugin.plugin_id, args.entry, arguments, args.invocation_id)
-    deadline = time.monotonic() + TIMEOUT_SECONDS
-    found = read_current_publication(root, target, snapshot, request)
-    refreshed = found is None
-    if found is None:
-        outcome = invoke(
-            root, request, snapshot=snapshot, deadline=deadline, force_publication=True
-        )
-        if outcome.status is not RunStatus.COMPLETED:
-            raise DraftError(
-                outcome.error or "plugin.derived_unconfirmed",
-                target,
-                details=(outcome.invocation_id,),
-            )
-        effects = tuple(
-            effect
-            for effect in outcome.effects
-            if isinstance(effect, EffectOutcome)
-            and effect.path == target.as_posix()
-            and effect.status is EffectStatus.PUBLISHED
-        )
-        found = read_current_publication(root, target, snapshot, request)
-        if found is None or not any(effect.operation_id == found[0] for effect in effects):
-            raise DraftError("plugin.derived_unconfirmed", target, details=(outcome.invocation_id,))
-    operation, body = found
-    return {
-        "result_type": "plugin_derived_current",
-        "path": target.as_posix(),
-        "operation_id": operation,
-        "refreshed": refreshed,
-        "content": body,
-    }
 
 
 def capture_maintenance_snapshot(root: Path) -> tuple[CommandSnapshot | None, str | None]:
