@@ -8,13 +8,14 @@
 
 **参考：** [提案](../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [参考插件验收](../../plugins/draft/docs/proposals/plugin-host-interface/specs/relations-and-summary.md)
 
-Status: needs-triage  
+Status: ready-for-agent
 Tracker-State: open
 
 ## 全局约束
 
-- 计划基线：`d21dae2cd73b753bcc5131dc610da0b4c2ccb1fc`。先评审计划，再认领任务。当前没有获准改代码，不更新现行规格。
+- 分支分工：在 `dot/draft-wiki-cli` 维护提案、设计、规格和执行计划，先提交文档，再将该分支合入 `dot/draft-plugin-host`。实际开发只在 `dot/draft-plugin-host` 进行，合入文档后在该分支维护完成项、验证证据、阻碍和下一步。不要为回填进度把实验代码反向合入文档维护分支。主线和日用版只作兼容对照，不随上述操作更新。
 - 首版用 Wasmtime 按需运行 WebAssembly。Linux、WSL2 和 Dev Container 在验证范围内；不声明原生 Windows ARM64 已支持。沿用现有项目 Python 约束 `>=3.12,<3.15`，新版本依赖须经兼容核对和锁定。
+- 每项开发告一段落时，检查是否改变使用资格、文件格式、可观察结果、失败恢复或验收范围。共同约束改在文档维护分支，按上一条合入后再继续相关开发；实测结果和阶段状态只写入开发分支。若变化需要先决定行为，暂停依赖它的实现。评审时一起核对代码、文档和证据，不把实验通过当成正式支持。
 - 第三方参考插件只走公开清单、命令、通知和接口，不导入 Draft 私有模块。无匹配时不加载引擎，查命令和回执不启动维护。
 - 插件按当前 Wiki 的有效授权运行；不开放通用 WASI、任意本机路径、网络或启动任意命令。插件间查询只允许一层。
 - 写锁只覆盖需要串行核对和写入的阶段；不跨插件计算或外部等待。已有正文保存、插件运行及单项效果分开查证。
@@ -26,12 +27,14 @@ Tracker-State: open
 
 | 子任务 | 可以单独验证的结果 | 前置 |
 | --- | --- | --- |
-| [从安装包运行首个第三方计数器](issues/01-installed-counter.md) | 干净环境用安装包完结计数发布 | 无；需评审本计划 |
+| [从安装包运行首个第三方计数器](issues/01-installed-counter.md) | 干净环境用安装包完结计数发布 | 无 |
 | [验证六类变更通知与插件启停](issues/02-lifecycle-notices.md) | 触发、停用、重装、撤销的公开行为 | 01 |
-| [一次写入两页插件字段](issues/03-metadata-batch.md) | 成对更新、并发保留及中断恢复 | 01 |
+| [一次写入两页插件字段](issues/03-metadata-batch.md) | 成对更新、并发保留及中断恢复 | 01、[统一隔离 Wiki 页头读写 A](prerequisites.md#a-统一隔离-wiki-的页头读写) |
 | [按能力查询关系并生成汇总](issues/04-relation-query.md) | 可选关系增强与查证语义 | 02、03 |
 | [单条系统回收与丢失回执查证](issues/05-trash-handoff.md) | 真实适配器成功及故障回执 | 02；可与 03 并行分析，不并写公共调度或结果模块 |
 | [用发布包验收新 Wiki 和既有 Wiki](issues/06-release-gate.md) | 同一待发布包的兼容与发布门禁 | 01–05 |
+
+实际完成项、安装包验收证据和下一步由[开发分支的实施进度与验收](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host/.scratch/draft-plugin-host/progress.md)维护，本页只维护任务组织和完成条件。
 
 ## 如何验收到接缝
 
