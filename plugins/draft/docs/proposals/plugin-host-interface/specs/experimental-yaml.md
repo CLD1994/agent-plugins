@@ -19,7 +19,7 @@
 
 ## 安装、读取、写入和通知
 
-实验子命令挂在 `draft plugin` 下，调用时使用 `--experimental`。本实验接受声明 `pages.read` 的签名包，也接受同时声明 `pages.read` 和 `pages.metadata.write` 的签名包。维护者分别用 `grant --read` 和 `grant --write-metadata` 绑定页面范围；声明不等于授权。同时获得字段写入授权的插件，也可在获准的通知处理入口中提交字段批次。派生页发布与跨插件能力查询的接线见实施计划中的下一组验收；普通设置读取暂不开放给这个隔离 YAML 入口。
+实验子命令挂在 `draft plugin` 下，调用时使用 `--experimental`。本实验接受声明 `pages.read` 的签名包，也接受同时声明 `pages.read` 和 `pages.metadata.write` 的签名包。维护者分别用 `grant --read` 和 `grant --write-metadata` 绑定页面范围；声明不等于授权。同时获得字段写入授权的插件，也可在获准的通知处理入口中提交字段批次。这一入口允许经授权查询能力与发布派生页。普通设置读取暂不开放给这个隔离 YAML 入口。
 
 - `metadata_read(path_ptr, path_len, mode, out_ptr, capacity)`：`mode=0` 读取该插件在指定页面的自有字段，输出 UTF-8 JSON；`mode=1` 读取获准页面的完整字节。返回已写入输出缓冲区的字节数。读取事实由宿主记录，不能由插件填一份凭据替代；后来只读页头不会缩窄先前读过整页所形成的依据。
 - `metadata_update(ptr, len)`：提交 UTF-8 JSON 数组。每项恰含 `page` 和非空 `fields` 对象；页面不能重复，请求里没有所有者字段。每次调用最多提交一批。缺省上限为 16 页；维护者可用 `draft plugin metadata-limit --pages N --experimental --root <Wiki>` 将本机对此 Wiki 的限额设为 1–128 页。省略 `--pages` 时仅查当前上限。新命令读取新配置，超限整批不写，诊断返回请求页数与有效上限。Draft 根据已核验的调用身份确定所有者，并在同一次核心写入中重验各页写权和读取依据。代码返回的效果位置不是整次插件调用的结果；Agent 通过命令结果和回执查证。
@@ -41,3 +41,9 @@ Agent 发起调用前保存调用 ID。用 `draft plugin receipt <调用 ID>` �
 
 对于已由核心登记并持有原操作写锁的批次，同一条 `recover-metadata` 命令可恢复原事务。已由核心确认的批次只补记回执，不重写页面；效果分别为 `updated`、`unchanged` 或 `rolled_back`。不能核对本次调用、操作、目标或格式时不另起批次。只读查证和显式恢复都不重新运行插件。
 
+
+## 在同一 Wiki 查询能力并发布派生页
+
+签名包在清单声明使用或提供的能力，维护者再用 `grant --use NAME@MAJOR` 或 `grant --provide NAME@MAJOR` 授权。调用方经 `capability_query` 请求名称、主版本和相对页面范围。提供方只在双方许可的本次范围读取页面，不能写入或再查询别的插件；它经 `capability_result` 返回一份结果。`absent` 表示没有提供方；`unavailable`、`ambiguous` 和 `failed` 不代表数据为空；`ok` 的空值仍是一次成功的核验。这里尚未开放关系事件的发布与归并投递。
+
+获准发布的插件向 `publish` 提交以一级标题开头的 Markdown 正文。Draft 为新页生成合法页头及父导航；重建自有派生页时沿用该页的页头。插件不能通过候选正文替换页头或改归属。发布核对当前来源与能力提供方；查询之后页面依据变化时，不发布旧结果。
