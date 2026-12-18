@@ -8,6 +8,12 @@
 
 **参考：** [派生输出与冲突](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#派生输出与冲突) · [实施计划](../map.md)
 
+## 接口与失败语义
+
+- 主动入口：`draft plugin read-derived PLUGIN ENTRY PAGE --arguments JSON --invocation-id ID --root WIKI --experimental`。成功返回 `result_type: plugin_derived_current`、目标路径、已经确认的发布编号、`content` 与 `refreshed`。只有本次请求确实运行刷新时，`refreshed` 才为真。失败使用普通 CLI 诊断，不在错误或其详情中带旧正文。
+- 宿主在实际提交发布时，把插件身份、包摘要、入口、规范化参数、实际读集和能力依据一起关联到发布证据。读入口验证目标内容对应原确认、授权及来源仍有效。只有存在确定的命令、目标和一致的证据才直接返回；证据不足则走同一已授权的显式刷新。刷新时只接受本次请求得到的目标页确认，不能把另一笔发布或插件的成功退出当作目标写回。
+- 当前命令预算与授权通过任务 07 的接口传入；读取已核实内容不加载 Wasmtime，不触发维护。刷新过程中若来源、省略的目标或具体写回结果不能确认，报错并保留已有产物。
+
 ## 全局约束
 
 沿用[路线图](../map.md#全局约束)。已确认产物不因更新失败被清除。普通文件读取接口不冒充此接口；不将未查成关系解释成没有关系。
