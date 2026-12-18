@@ -1,5 +1,9 @@
 # Draft 插件宿主开发进度
 
+## 首版接口评审
+
+首版正式插件只支持已登记的 YAML Wiki；旧格式核心功能照常，不要求迁移。[接口评审清单](../../plugins/draft/docs/proposals/plugin-host-interface/specs/stable-interface-review.md)与[任务 12](issues/12-stable-interface-review.md)已从提案分支同步，等待接口评审。未冻结接口，未改运行时代码、发布包或现用安装。
+
 ## 关系查询和汇总的复验
 
 查询按照请求与双方授权的交集转交；提供方恢复后，之前未查成的汇总必须重新核对来源。提案分支补齐了验收，开发分支通过同包三环境复验，由计划作者按提案、规格和设计亲自核对。[当前修订的验收结果](acceptance-contract-2026-12-19.md#关系查询和汇总的复验)
