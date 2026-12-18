@@ -105,27 +105,36 @@ def test_recover_completes_existing_batch_and_readonly_receipt_never_runs_guest(
     assert second.read_bytes().endswith(b"Edited after recovery.\n")
 
 
-def test_yaml_cannot_install_legacy_publisher(tmp_path: Path) -> None:
+def test_legacy_publisher_cannot_modify_yaml_wiki(tmp_path: Path) -> None:
+    from tests.integration.plugin_support import enable
+
     root = tmp_path / "wiki"
     result(tmp_path, "init", str(root), "--experimental-yaml")
     package = tmp_path / "legacy"
     subprocess.run(
         [sys.executable, str(FIXTURE / "build.py"), str(package)], check=True, capture_output=True
     )
-    reply = cli(
+    installed = manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )["plugin_id"]
+    enable(tmp_path, root, installed)
+    response = cli(
         tmp_path,
         "plugin",
-        "install",
-        str(package),
-        "--publisher-key",
-        str(package / "publisher.pub"),
+        "invoke",
+        installed,
+        "refresh",
+        "--arguments",
+        '{"topic":"pages","target":"pages/count.md"}',
+        "--invocation-id",
+        "f" * 32,
         "--root",
         str(root),
         "--experimental",
-        no_wasm=True,
     )
-    assert reply.returncode != 0
-    assert json.loads(reply.stdout)["error"]["code"] == "plugin.page_protocol_unsupported"
+    assert response.returncode == 3
+    assert json.loads(response.stdout)["error"] == "plugin.abi_invalid"
+    assert not (root / "pages/count.md").exists()
 
 
 @pytest.mark.parametrize("mode", [0, 1])

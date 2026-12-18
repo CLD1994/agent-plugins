@@ -17,9 +17,11 @@ from draft.graph import WikiPageProtocol, is_managed_markdown_path, read_marker_
 from draft.models import FileMutation, MutationKind, OperationKind, OperationPlan, OperationResult
 from draft.observations import (
     EMPTY_OBSERVATIONS,
+    Observation,
     ObservationManifest,
     file_observation,
     marker_observation,
+    merge_observations,
 )
 from draft.operations import execute_plan, operation_protocol_metadata, sha256_bytes
 from draft.plan_effects import PlanAction, PlanEffect
@@ -122,6 +124,17 @@ def observe_owned_metadata(
     return witness, fields
 
 
+def observe_query_dependency(
+    root: Path, witness: MetadataRead, authority: MetadataAuthority
+) -> Observation:
+    raw, current, _ = _read_field_source(
+        root, witness.page, authority, whole_page=witness.whole_digest is not None
+    )
+    if current != witness:
+        raise DraftError("plugin.sources_changed", witness.page)
+    return file_observation(witness.page, raw)
+
+
 def read_metadata_view(
     root: Path, page: Path, authority: MetadataAuthority, *, whole_page: bool = False
 ) -> tuple[MetadataRead, bytes]:
@@ -183,6 +196,7 @@ def commit_metadata_batch(
     operation_id: str | None = None,
     invocation_id: str | None = None,
     before_write: Callable[[], None] | None = None,
+    source_observations: Callable[[], tuple[Observation, ...]] | None = None,
 ) -> OperationResult:
     """在同一把 Wiki 写锁内重验授权和观察，再形成一笔可恢复操作。
 
@@ -252,6 +266,16 @@ def commit_metadata_batch(
                 )
             )
             effects.append(PlanEffect(action=PlanAction.MODIFY, path=edit.page))
+        observed_sources = ObservationManifest(
+            (
+                marker_observation(marker),
+                *(file_observation(page, raw) for page, raw in recorded.items()),
+            )
+        )
+        if source_observations is not None:
+            observed_sources = merge_observations(
+                observed_sources, ObservationManifest(source_observations())
+            )
         if before_write is not None:
             before_write()
         return OperationPlan(
@@ -260,12 +284,7 @@ def commit_metadata_batch(
             root_state=admission.root_state,
             mutations=tuple(mutations),
             metadata=metadata,
-            observations=ObservationManifest(
-                (
-                    marker_observation(marker),
-                    *(file_observation(page, raw) for page, raw in recorded.items()),
-                )
-            ),
+            observations=observed_sources,
             effects=tuple(effects),
         )
 

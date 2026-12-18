@@ -43,7 +43,7 @@ def publication_bytes(content: bytes, operation_id: str) -> bytes:
     return head + b"\n\n" + _PREFIX + operation_id.encode("ascii") + b" -->\n\n" + tail
 
 
-def require_publication_page(root: Path, path: Path, digest: str, operation_id: str) -> None:
+def require_publication_page(root: Path, path: Path, digest: str, operation_id: str) -> bytes:
     """只接受与读集摘要、已登记发布同时匹配的页面。"""
     with anchored_leaf(root, path, code="plugin.target_unowned", code_path=root / path) as leaf:
         if leaf.classify() is not EntryKind.FILE:
@@ -53,6 +53,7 @@ def require_publication_page(root: Path, path: Path, digest: str, operation_id: 
         raise DraftError("operation.external_change", root / path)
     if _MARKER.findall(body) != [operation_id.encode("ascii")]:
         raise DraftError("plugin.target_unowned")
+    return body
 
 
 @contextmanager
@@ -78,3 +79,39 @@ def publication_lock(identity: str) -> Generator[None, None, None]:
         yield
     finally:
         os.close(fd)
+
+
+def render_yaml_publication(path: Path, body: bytes, base: bytes, operation_id: str) -> bytes:
+    """沿用核心生成或已有页面的页头，插件只提供派生正文。"""
+    from draft.frontmatter import parse_frontmatter
+
+    previous = base.decode("utf-8")
+    parsed = parse_frontmatter(previous, path)
+    if not parsed.is_valid or parsed.body_start is None:
+        raise DraftError("plugin.page_format_invalid", path)
+    title, after_title = yaml_publication_heading(path, body)
+    assert title
+    lines = body.splitlines(keepends=True)
+    front = b"".join(lines[:after_title]).rstrip(b"\r\n")
+    rest = b"".join(lines[after_title:])
+    return (
+        previous[: parsed.body_start].encode()
+        + front
+        + b"\n\n"
+        + _PREFIX
+        + operation_id.encode("ascii")
+        + b" -->\n\n"
+        + rest.lstrip(b"\r\n")
+    )
+
+
+def yaml_publication_heading(path: Path, body: bytes) -> tuple[str, int]:
+    if _PREFIX in body:
+        raise DraftError("plugin.publication_marker_reserved", path)
+    tokens = COMMONMARK.parse(body.decode("utf-8"), {})
+    if len(tokens) < 3 or tokens[0].type != "heading_open" or tokens[0].tag != "h1":
+        raise DraftError("plugin.page_format_invalid", path)
+    heading = tokens[1].content.strip()
+    if not heading or tokens[0].map is None:
+        raise DraftError("plugin.page_format_invalid", path)
+    return heading, tokens[0].map[1]

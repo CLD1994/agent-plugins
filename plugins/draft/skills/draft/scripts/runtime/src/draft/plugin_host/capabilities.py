@@ -35,6 +35,7 @@ def _resolve(
     interface: CapabilityInterface,
     scope: str,
     db: sqlite3.Connection,
+    installed: tuple[InstalledPlugin, ...] | None = None,
 ) -> CapabilityResolution:
     relative = validate_relative(scope)
     registry.require_authorized(caller)
@@ -55,7 +56,7 @@ def _resolve(
             choice = str(row["provider"])
     declared = False
     providers: list[CapabilityProvider] = []
-    for plugin in registry.installed_plugins(wiki, db=db):
+    for plugin in registry.installed_plugins(wiki, db=db) if installed is None else installed:
         offer = next(
             (item for item in plugin.runtime.provides if item.interface == interface), None
         )
@@ -94,6 +95,22 @@ def discover_capability(
         db.execute("BEGIN")
         plugin = registry.select_plugin(wiki, caller, db=db)
         return _resolve(wiki, plugin, interface, scope, db)
+
+
+def resolve_query(
+    wiki: Path,
+    caller: InstalledPlugin,
+    interface: CapabilityInterface,
+    scope: str,
+    *,
+    installed: tuple[InstalledPlugin, ...] | None = None,
+) -> CapabilityResolution:
+    parse_interface(interface.name, interface.major)
+    with registry.database() as db:
+        if db is None:
+            raise DraftError("plugin.not_installed")
+        db.execute("BEGIN")
+        return _resolve(wiki, caller, interface, scope, db, installed)
 
 
 def select_capability(

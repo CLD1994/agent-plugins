@@ -82,3 +82,58 @@ def test_corrupt_package_never_reaches_real_adapter(
     assert {name: after[name] for name in before} == before
     assert read_lock(root) == expired_id
     assert snapshot_tree(tmp_path / "data/Trash") == trash_before
+
+
+def test_builtin_adapter_currently_holds_wiki_write_lock(
+    tmp_path: Path, pending: tuple[Path, str, str, dict[str, bytes]]
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic, sleep
+
+    from tests.integration.plugin_support import cli
+
+    root, expired_id, _, accepted = pending
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(
+            adapter_cli,
+            tmp_path,
+            root,
+            "status",
+            "set",
+            "index.md",
+            "proposed",
+            fault="pause-before-adapter",
+        )
+        try:
+            until = monotonic() + 8
+            while not (tmp_path / "adapter-waiting").exists():
+                if first.done():
+                    exited = first.result()
+                    if exited.returncode == 77:
+                        pytest.skip(exited.stderr)
+                    raise AssertionError(exited.stdout + exited.stderr)
+                assert monotonic() < until
+                sleep(0.01)
+            assert read_lock(root) == expired_id
+            status = cli(
+                tmp_path,
+                "status",
+                "set",
+                "index.md",
+                "confirmed",
+                "--root",
+                str(root),
+                no_wasm=True,
+            )
+            assert status.returncode != 0
+            assert json.loads(status.stdout)["error"]["code"] in {
+                "operation.recovery_required",
+                "operation.inconsistent_state",
+                "draft.not_clean",
+            }
+            assert not first.done()
+        finally:
+            (tmp_path / "allow-adapter").touch()
+    finished = first.result(timeout=10)
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    read_received(tmp_path, root, expired_id, accepted)

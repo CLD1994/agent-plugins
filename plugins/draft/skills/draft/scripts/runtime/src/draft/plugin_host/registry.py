@@ -75,9 +75,11 @@ def wiki_identity(wiki: Path) -> str:
 def require_package_protocol(wiki: Path, runtime: RuntimeDeclaration) -> None:
     if read_marker(wiki).page_protocol is WikiPageProtocol.YAML and (
         set(runtime.capabilities)
-        not in ({Capability.READ}, {Capability.READ, Capability.WRITE_METADATA})
-        or runtime.uses
-        or runtime.provides
+        not in (
+            {Capability.READ},
+            {Capability.READ, Capability.WRITE_METADATA},
+            {Capability.READ, Capability.PUBLISH},
+        )
     ):
         raise DraftError("plugin.page_protocol_unsupported", wiki)
 
