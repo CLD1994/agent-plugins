@@ -173,6 +173,36 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(tmp_path: Path)
     )
     assert "plugin_runs" not in lookup
     assert summary.stat().st_mtime_ns == current
+
+    def latest(identifier: str, *, no_wasm: bool = False):
+        return cli(
+            tmp_path,
+            "plugin",
+            "read-derived",
+            caller,
+            "query",
+            "pages/summary.md",
+            "--arguments",
+            "{}",
+            "--invocation-id",
+            identifier * 32,
+            *scope,
+            no_wasm=no_wasm,
+        )
+
+    up_to_date = latest("4", no_wasm=True)
+    assert up_to_date.returncode == 0, up_to_date.stdout + up_to_date.stderr
+    body = json.loads(up_to_date.stdout)
+    assert body["refreshed"] is False and "A challenges B." in body["content"]
+    assert "draft:publication" not in body["content"]
+    assert summary.stat().st_mtime_ns == current
+    a.write_bytes(a.read_bytes() + b"\nSource changed under the existing relationship.\n")
+    refreshed = latest("5")
+    assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
+    body = json.loads(refreshed.stdout)
+    assert body["refreshed"] is True and "A challenges B." in body["content"]
+    assert summary.stat().st_mtime_ns != current
+    assert latest("6", no_wasm=True).returncode == 0
     original = summary.read_bytes()
     stale = run(
         "d",
@@ -196,6 +226,11 @@ HostSession.publish = changed_source
     manage(tmp_path, root, "disable", provider)
     failed = run("e")
     assert failed.returncode != 0 and summary.read_bytes() == original
+    rejected_latest = latest("7")
+    assert rejected_latest.returncode != 0
+    failure = json.loads(rejected_latest.stdout)
+    assert "content" not in failure
+    assert summary.read_bytes() == original
     manage(tmp_path, root, "disable", caller)
     before_move = a.read_bytes()
     assert b"status: confirmed" in before_move and b'"pages/b.md"}}' in before_move
