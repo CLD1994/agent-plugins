@@ -68,6 +68,20 @@ Agent 用回执决定能否继续依赖这批写入，或是否需要等待和�
 
 版本号留在 Draft 管理的磁盘记录里。Draft 选择对应的读取器，将核实的旧记录转换为上述查询格式，不改写原记录。没有记录、记录格式不支持和已有记录但证据不足须区分。在汇总多种效果的调用回执中，效果类型用于区分批量写入、派生页发布和回收站交接；专门查询批量写入时无需再次标注类型。其他命令的返回字段、其余错误码和改写文件的恢复条件仍单独评审。
 
+### 安装、卸载和插件交接的查证结果
+
+这些命令只按原编号查持久证据，不显示当前安装状态，不启动插件，也不补办操作。有记录但仍未确认时，查询本身成功；找不到记录时返回查询错误，不能断定操作没发生。错误和批量查证使用同样的 `error.code` 外壳。
+
+| 命令与已经核对的事实 | 返回字段和 Agent 下一步 |
+| --- | --- |
+| `install-receipt ID`：安装登记已确认 | `install_id`、`status: installed`、`plugin_id`、`digest`、`source`。核对实际安装的是哪份包，按需要继续显式启用和授权。旧回执不证明该包此刻仍然装着。 |
+| 同一安装请求已固定来源，未取得提交证据 | `install_id`、`status: unconfirmed`、`source`。保留原编号与固定来源，不换编号重装。 |
+| `uninstall-receipt ID`：已确认移除登记 | `uninstall_id`、`plugin_id`、`status: removed`、`grant_cleanup`、`cache_cleanup`。授权文件为 `pending`，或授权已清理但缓存仍为 `deferred` 时，可显式补办原卸载的清理；`superseded` 表示旧清理已被后续操作取代，不能触碰新安装。缓存标为 `preserved_unverified` 时保留文件，不建议重试或强制删除。 |
+| `handoff-receipt TRASH [--attempt ATTEMPT]`：查到一次插件交接 | `trash_id`、`attempt`、`status`。系统接收和 Draft 收尾均确认时为 `confirmed`；系统已接收但 Draft 尚待收尾时为 `accepted`，可另行恢复原尝试，不再次交接；缺少接收证明时为 `unconfirmed`，不自动重试。没有尝试编号时查该条目记录的尝试；指定编号时必须精确匹配。 |
+| 未找到对应记录或查询证据不能核对 | 不返回推测的效果。安装与卸载未找到分别为 `plugin.install_receipt_missing`、`plugin.uninstall_receipt_missing`；插件交接保留对应的缺失、编号不符、证据不一致错误。 |
+
+正式交接查证只读插件尝试，不能在没查到时改查旧内置条目，否则会把不同证据回答成同一操作。旧内置查证继续使用原实验兼容入口，支持 `--expect`；它不生成尝试编号。实验形式继续返回原字段。本节只收口查证，不改变安装、卸载、恢复或交接动作。
+
 ## 评审之后
 
 先关闭[对抗评审](adversarial-interface-review.md)的阻断项，确认三来源的安装契约、正式命令、导入模块与过渡规则。再按[任务 12](../../../../../../.scratch/draft-plugin-host/issues/12-stable-interface-review.md)把它们变成同包验收：已登记 YAML 正向；旧格式和未登记根反向；旧日用核心行为回归。贴上可重新核验的候选包与命令证据后，才可提出冻结和发布。
