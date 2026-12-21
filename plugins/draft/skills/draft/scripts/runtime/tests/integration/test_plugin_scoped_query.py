@@ -48,7 +48,9 @@ def _install(tmp: Path, root: Path, name: str, body: str, *, provide: bool, scop
     return plugin
 
 
-def _caller(expected: str, scope: str = PUBLIC) -> str:
+def _caller(
+    expected: str, scope: str = PUBLIC, *, destination: int = 2048, capacity: int = 1024
+) -> str:
     request = _query(scope)
     return f"""
 (module
@@ -60,12 +62,12 @@ def _caller(expected: str, scope: str = PUBLIC) -> str:
  (func (export "run") (result i32)
    (local $length i32) (local $i i32)
    (local.set $length (call $query (i32.const 0) (i32.const {len(request)})
-     (i32.const 2048) (i32.const 1024)))
+     (i32.const {destination}) (i32.const {capacity})))
    (if (i32.ne (local.get $length) (i32.const {len(expected)})) (then (return (i32.const 1))))
    (loop $next
      (if (i32.ne
        (i32.load8_u (i32.add (i32.const 1024) (local.get $i)))
-       (i32.load8_u (i32.add (i32.const 2048) (local.get $i))))
+       (i32.load8_u (i32.add (i32.const {destination}) (local.get $i))))
        (then (return (i32.const 2))))
      (local.set $i (i32.add (local.get $i) (i32.const 1)))
      (br_if $next (i32.lt_u (local.get $i) (local.get $length))))
@@ -152,6 +154,72 @@ def test_scoped_capability_query_preserves_private_data(
         assert invoked.returncode == 0, invoked.stdout + invoked.stderr
         assert json.loads(invoked.stdout)["effects"] == []
         assert [(root / page).read_bytes() for page in (PUBLIC, PRIVATE)] == before
+
+
+@pytest.mark.parametrize(
+    ("destination", "capacity", "error", "transferred"),
+    [
+        pytest.param(65536, 1, "plugin.memory_invalid", False, id="outside-memory"),
+        pytest.param(2048, 0, "plugin.buffer_too_small", False, id="zero-capacity"),
+        pytest.param(2048, 1, "plugin.buffer_too_small", True, id="result-too-large"),
+        pytest.param(2048, 1024, None, True, id="enough-capacity"),
+    ],
+)
+def test_capability_query_checks_known_output_constraints_before_transfer(
+    tmp_path: Path, destination: int, capacity: int, error: str | None, transferred: bool
+) -> None:
+    root = tmp_path / "wiki"
+    result(tmp_path, "init", str(root), "--experimental-yaml")
+    result(
+        tmp_path, "create", PUBLIC, "--title", "Public", "--status", "proposed", "--root", str(root)
+    )
+    caller = _install(
+        tmp_path,
+        root,
+        "client",
+        _caller('{"status":"ok","result":{}}', destination=destination, capacity=capacity),
+        provide=False,
+        scope=PUBLIC,
+    )
+    _install(
+        tmp_path, root, "provider", _provider(PUBLIC, nested=False), provide=True, scope=PUBLIC
+    )
+    page = root / PUBLIC
+    before = page.read_bytes()
+    guard = """
+from pathlib import Path
+from draft.plugin_host import capability_execution
+transfer = capability_execution.run_capability_query
+def observed_transfer(caller, body):
+    with Path("transfers").open("a") as counter:
+        print("transfer", file=counter)
+    return transfer(caller, body)
+capability_execution.run_capability_query = observed_transfer
+"""
+    observed = cli(
+        tmp_path,
+        "plugin",
+        "invoke",
+        caller,
+        "query",
+        "--arguments",
+        "{}",
+        "--invocation-id",
+        "a" * 32,
+        "--root",
+        str(root),
+        "--experimental",
+        guard=guard,
+    )
+    reply = json.loads(observed.stdout)
+    assert observed.returncode == (3 if error else 0), observed.stdout + observed.stderr
+    assert reply["error"] == error and reply["effects"] == []
+    ledger = tmp_path / "transfers"
+    if transferred:
+        assert ledger.read_text().splitlines() == ["transfer"]
+    else:
+        assert not ledger.exists()
+    assert page.read_bytes() == before
 
 
 def _list_provider() -> str:

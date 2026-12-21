@@ -182,6 +182,9 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
             def capability_query(
                 caller: wasmtime.Caller, ptr: int, size: int, dest: int, capacity: int
             ) -> int:
+                bounds(caller, dest, capacity)
+                if capacity == 0:
+                    raise DraftError("plugin.buffer_too_small")
                 return write(caller, dest, capacity, host.query_capability(read(caller, ptr, size)))
 
             def capability_result(caller: wasmtime.Caller, ptr: int, size: int) -> int:
