@@ -99,3 +99,20 @@ def test_registered_yaml_receives_plugin_notification(tmp_path: Path) -> None:
     )
     notices = delivered(root, response)
     assert any(item["kind"] == "page.created" and item["path"] == "pages/a.md" for item in notices)
+
+
+def test_plugin_help_explains_formal_and_compatibility_paths_without_wiki(tmp_path: Path) -> None:
+    before = snapshot_tree(tmp_path)
+    summary = cli(tmp_path, "plugin", "--help", no_wasm=True)
+    assert summary.returncode == 0, summary.stderr
+    assert "安装并核验签名插件包" in summary.stdout
+    assert "实验插件入口" not in summary.stdout
+
+    install = cli(tmp_path, "plugin", "install", "--help", no_wasm=True)
+    assert install.returncode == 0, install.stderr
+    assert "使用实验兼容入口" in install.stdout
+
+    init = cli(tmp_path, "init", "--help", no_wasm=True)
+    assert init.returncode == 0, init.stderr
+    assert "创建已登记的 YAML Wiki" in init.stdout
+    assert snapshot_tree(tmp_path) == before

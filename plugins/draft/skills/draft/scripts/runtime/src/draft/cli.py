@@ -74,7 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true", help="显示版本号后退出")
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
 
-    plugin = subparsers.add_parser("plugin", parents=[shared], help="检查 Draft 插件")
+    plugin = subparsers.add_parser("plugin", parents=[shared], help="管理、运行或查证 Wiki 插件")
     plugin_commands = plugin.add_subparsers(dest="plugin_command", required=True)
     inspect = plugin_commands.add_parser(
         "inspect", parents=[shared], help="读取指定清单声明的命令，不安装或运行插件"
@@ -164,7 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
     init_modes.add_argument(
         "--experimental-yaml",
         action="store_true",
-        help="显式创建已登记的 YAML 实验 Wiki；不迁移已有 Wiki",
+        help="创建已登记的 YAML Wiki；不迁移已有 Wiki",
     )
 
     _adopt = subparsers.add_parser(

@@ -1,4 +1,4 @@
-"""实验插件命令接头；普通根的产品范围在独立评审后确定。"""
+"""Draft 插件的命令行入口与兼容查证。"""
 
 from __future__ import annotations
 
@@ -35,42 +35,33 @@ def add_commands(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],  # pyright: ignore[reportPrivateUsage]
     shared: argparse.ArgumentParser,
 ) -> None:
-    for name in (
-        "install",
-        "commands",
-        "enable",
-        "disable",
-        "grant",
-        "revoke",
-        "uninstall",
-        "uninstall-receipt",
-        "recover-uninstall",
-        "invoke",
-        "read-derived",
-        "receipt",
-        "metadata-receipt",
-        "recover-publication",
-        "recover-metadata",
-        "metadata-limit",
-        "capabilities",
-        "select-capability",
-        "handoff-receipt",
-        "recover-handoff",
-    ):
-        help_text = {
-            "metadata-receipt": "只读查证一次批量页头写入",
-            "install-receipt": "只读查证安装请求",
-            "uninstall-receipt": "只读查证卸载请求",
-            "handoff-receipt": "只读查证插件交接",
-            "receipt": "只读查证插件调用",
-            "recover-publication": "恢复一次派生页发布",
-        }.get(name, f"实验插件入口：{name}")
+    commands = {
+        "install": "安装并核验签名插件包",
+        "install-receipt": "只读查证安装请求",
+        "commands": "列出已登记插件的命令和参数",
+        "enable": "启用当前 Wiki 的插件",
+        "disable": "停用插件，保留授权",
+        "grant": "设置当前 Wiki 的插件授权",
+        "revoke": "撤销当前 Wiki 的插件授权",
+        "uninstall": "移除插件登记并清理本机授权与可重建缓存",
+        "uninstall-receipt": "只读查证卸载请求",
+        "recover-uninstall": "继续清理已卸载插件的本机文件",
+        "invoke": "运行指定插件命令",
+        "receipt": "只读查证插件调用",
+        "metadata-receipt": "只读查证一次批量页头写入",
+        "recover-publication": "恢复一次派生页发布",
+        "recover-metadata": "恢复一次批量页头写入",
+        "metadata-limit": "查看或设置 Wiki 的单批页数上限",
+        "capabilities": "查找可用的插件能力",
+        "select-capability": "选择或清除插件能力提供方",
+        "handoff-receipt": "只读查证插件交接",
+        "recover-handoff": "继续收尾已接收的回收交接",
+    }
+    for name, help_text in commands.items():
         parser = subparsers.add_parser(name, parents=[shared], help=help_text)
-        parser.add_argument("--root", help="隔离的已登记 Wiki")
+        parser.add_argument("--root", help="Wiki 根目录；正式插件只支持已登记的 YAML Wiki")
         if name != "metadata-receipt":
-            parser.add_argument(
-                "--experimental", action="store_true", help="选择尚未冻结的插件接口"
-            )
+            parser.add_argument("--experimental", action="store_true", help="使用实验兼容入口")
         if name == "install":
             parser.add_argument("package", type=Path)
             parser.add_argument("--publisher-key", type=Path, required=True)
