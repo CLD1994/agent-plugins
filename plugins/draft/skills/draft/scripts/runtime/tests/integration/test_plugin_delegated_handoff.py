@@ -17,7 +17,10 @@ from tests.integration.handoff_support import adapter_cli, read_received
 from tests.integration.handoff_support import pending as pending
 from tests.integration.plugin_support import FIXTURE, cli, manage, result
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="仅验 Freedesktop 后端")
+pytestmark = [
+    pytest.mark.skipif(sys.platform != "linux", reason="仅验 Freedesktop 后端"),
+    pytest.mark.parametrize("pending", ["yaml"], indirect=True),
+]
 
 
 def _install(tmp: Path, root: Path, *, grant: bool = True, discover: bool = False) -> str:
@@ -358,7 +361,6 @@ send2trash.send2trash = unsupported_backend
 
 
 @pytest.mark.parametrize("trigger", ["trash", "query"])
-@pytest.mark.parametrize("pending", ["yaml"], indirect=True)
 def test_new_trash_finds_only_authorized_older_due_item(
     tmp_path: Path,
     pending: tuple[Path, str, str, dict[str, bytes]],
