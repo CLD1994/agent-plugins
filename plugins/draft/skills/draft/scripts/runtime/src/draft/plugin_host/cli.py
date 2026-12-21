@@ -14,6 +14,7 @@ from typing import cast
 
 from draft.confirmed_changes import ConfirmedWrite, changes_for_write, collect_confirmed_changes
 from draft.errors import DraftError
+from draft.graph import WikiPageProtocol
 from draft.paths import FilesystemProbe, select_managed_root
 from draft.plugin_host import registry
 from draft.plugin_host.capability_declarations import parse_interface_argument
@@ -45,6 +46,7 @@ def add_commands(
         "invoke",
         "read-derived",
         "receipt",
+        "metadata-receipt",
         "recover-publication",
         "recover-metadata",
         "metadata-limit",
@@ -53,9 +55,15 @@ def add_commands(
         "handoff-receipt",
         "recover-handoff",
     ):
-        parser = subparsers.add_parser(name, parents=[shared], help=f"实验插件入口：{name}")
+        help_text = (
+            "只读查证一次批量页头写入" if name == "metadata-receipt" else f"实验插件入口：{name}"
+        )
+        parser = subparsers.add_parser(name, parents=[shared], help=help_text)
         parser.add_argument("--root", help="隔离的已登记 Wiki")
-        parser.add_argument("--experimental", action="store_true", help="选择尚未冻结的插件接口")
+        if name != "metadata-receipt":
+            parser.add_argument(
+                "--experimental", action="store_true", help="选择尚未冻结的插件接口"
+            )
         if name == "install":
             parser.add_argument("package", type=Path)
             parser.add_argument("--publisher-key", type=Path, required=True)
@@ -69,7 +77,7 @@ def add_commands(
             parser.add_argument("uninstall_id")
         elif name == "install-receipt":
             parser.add_argument("install_id")
-        elif name in ("receipt", "recover-publication", "recover-metadata"):
+        elif name in ("receipt", "metadata-receipt", "recover-publication", "recover-metadata"):
             parser.add_argument("invocation_id")
             if name != "receipt":
                 parser.add_argument("operation_id")
@@ -125,7 +133,8 @@ def add_commands(
 def run(
     args: argparse.Namespace, cwd: Path, environ: Mapping[str, str]
 ) -> tuple[dict[str, object], int]:
-    if not args.experimental:
+    action = cast(str, args.plugin_command)
+    if action != "metadata-receipt" and not args.experimental:
         raise DraftError("plugin.experimental_required")
     managed = select_managed_root(
         explicit=args.root,
@@ -134,8 +143,13 @@ def run(
         probe=FilesystemProbe(),
     )
     root = managed.path
+    if action == "metadata-receipt":
+        from draft.plugin_host.metadata_receipts import read_metadata_receipt
+
+        if managed.marker.page_protocol is not WikiPageProtocol.YAML:
+            raise DraftError("plugin.page_protocol_unsupported", root)
+        return read_metadata_receipt(root, args.invocation_id, args.operation_id), 0
     identity = registry.wiki_identity(root)
-    action = cast(str, args.plugin_command)
     if action == "install":
         plugin_id = registry.install(
             root, cwd / args.package, cwd / args.publisher_key, allow_upgrade=args.upgrade
@@ -218,7 +232,7 @@ def run(
     if action == "read-derived":
         return read_derived(args, root), 0
     if action == "invoke":
-        from draft.graph import WikiPageProtocol, read_marker
+        from draft.graph import read_marker
         from draft.plugin_host.service import invoke
 
         try:

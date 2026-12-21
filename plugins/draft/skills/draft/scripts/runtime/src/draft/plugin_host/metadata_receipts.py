@@ -19,20 +19,21 @@ from draft.operations import (
     verify_operation_page_format,
 )
 from draft.plugin_host import metadata_records, registry
+from draft.plugin_host.call_admissions import read_admission
 from draft.plugin_host.contracts import EffectStatus, InvocationOutcome, MetadataEffectOutcome
 from draft.plugin_host.running import claim_plugin
 
 
 def _matches(
-    wiki: Path, receipt: InvocationOutcome, effect: MetadataEffectOutcome, journal: Journal
+    wiki: Path, plugin_id: str, invocation: str, effect: MetadataEffectOutcome, journal: Journal
 ) -> bool:
     verify_operation_page_format(wiki, journal.metadata)
     return (
         journal.operation_id == effect.operation_id
         and journal.kind is OperationKind.PLUGIN_METADATA
         and journal.root_state is RootState.REGISTERED
-        and journal.metadata.get("plugin_id") == receipt.plugin_id
-        and journal.metadata.get("invocation_id") == receipt.invocation_id
+        and journal.metadata.get("plugin_id") == plugin_id
+        and journal.metadata.get("invocation_id") == invocation
         and journal.metadata.get("metadata_targets") == json.dumps(effect.targets)
         and all(
             mutation.path.as_posix() in effect.targets and mutation.kind is MutationKind.WRITE
@@ -42,10 +43,10 @@ def _matches(
 
 
 def _settled_status(
-    wiki: Path, receipt: InvocationOutcome, effect: MetadataEffectOutcome
+    wiki: Path, plugin_id: str, invocation: str, effect: MetadataEffectOutcome
 ) -> EffectStatus:
     journal = read_settled_journal(wiki, effect.operation_id)
-    if journal is None or not _matches(wiki, receipt, effect, journal):
+    if journal is None or not _matches(wiki, plugin_id, invocation, effect, journal):
         return EffectStatus.UNCONFIRMED
     if journal.phase is OperationPhase.ROLLED_BACK:
         return EffectStatus.ROLLED_BACK
@@ -56,6 +57,42 @@ def _settled_status(
     ):
         return EffectStatus.UPDATED
     return EffectStatus.UNCONFIRMED
+
+
+def read_metadata_receipt(wiki: Path, invocation: str, operation: str) -> dict[str, object]:
+    """查证原批次的执行效果，不读取插件退出状态或修改证据。"""
+    validate_operation_id(operation, code="plugin.metadata_effect_missing")
+    identity = registry.wiki_identity(wiki)
+    directory = registry.state_directory()
+    admission = read_admission(directory, identity, invocation)
+    if admission is None:
+        raise DraftError("plugin.receipt_missing")
+    effect = metadata_records.read_metadata_effect(
+        directory, identity, admission.plugin, invocation
+    )
+    if effect is None or effect.operation_id != operation:
+        raise DraftError("plugin.receipt_missing")
+
+    status = effect.status
+    if status is EffectStatus.UNCONFIRMED:
+        # 宿主已记录意图时，核心可能还未创建操作目录。此时缺的是写入证据。
+        try:
+            operation_journal_path(wiki, operation).parent.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            status = _settled_status(wiki, admission.plugin, invocation, effect)
+    registry.require_wiki_identity(wiki, identity)
+    payload: dict[str, object] = {
+        "operation_id": effect.operation_id,
+        "targets": effect.targets,
+        "status": status,
+    }
+    if status is EffectStatus.UNCONFIRMED:
+        payload["reason"] = "insufficient_evidence"
+    elif status is EffectStatus.REJECTED:
+        payload["reason"] = effect.error
+    return payload
 
 
 def inspect_metadata_batches(wiki: Path, receipt: InvocationOutcome) -> list[dict[str, object]]:
@@ -72,7 +109,7 @@ def inspect_metadata_batches(wiki: Path, receipt: InvocationOutcome) -> list[dic
         ):
             continue
         try:
-            status = _settled_status(wiki, receipt, effect)
+            status = _settled_status(wiki, receipt.plugin_id, receipt.invocation_id, effect)
         except (DraftError, OSError):
             status = EffectStatus.UNCONFIRMED
         evidence.append(
@@ -93,11 +130,13 @@ def _prove_write_outcome(
     if holder == operation:
         journals = read_locked_recovery_snapshot(wiki, operation)
         if not all(
-            _matches(wiki, receipt, effect, journal) for journal in journals if journal is not None
+            _matches(wiki, receipt.plugin_id, receipt.invocation_id, effect, journal)
+            for journal in journals
+            if journal is not None
         ):
             raise DraftError("plugin.metadata_unconfirmed")
         recover_locked_operation(wiki, operation)
-        return _settled_status(wiki, receipt, effect)
+        return _settled_status(wiki, receipt.plugin_id, receipt.invocation_id, effect)
 
     try:
         operation_journal_path(wiki, operation).parent.lstat()
@@ -108,7 +147,7 @@ def _prove_write_outcome(
         ):
             return EffectStatus.NOT_WRITTEN
         return EffectStatus.UNCONFIRMED
-    return _settled_status(wiki, receipt, effect)
+    return _settled_status(wiki, receipt.plugin_id, receipt.invocation_id, effect)
 
 
 def recover_metadata(wiki: Path, invocation: str, operation: str) -> InvocationOutcome:

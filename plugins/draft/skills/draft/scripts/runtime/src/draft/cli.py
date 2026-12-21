@@ -1599,10 +1599,16 @@ def main(
         try:
             payload, code = run(args, cwd, env)
         except DraftError as error:
-            _emit_error(error, json_mode)
+            if args.plugin_command == "metadata-receipt" and json_mode:
+                _emit({"error": {"code": error.code}}, True, "")
+            else:
+                _emit_error(error, json_mode)
             return _exit_for_error(error)
         except (OSError, sqlite3.Error):
-            _emit_error(DraftError("plugin.host_io_failed"), json_mode)
+            if args.plugin_command == "metadata-receipt" and json_mode:
+                _emit({"error": {"code": "plugin.host_io_failed"}}, True, "")
+            else:
+                _emit_error(DraftError("plugin.host_io_failed"), json_mode)
             return _EXIT_RUNTIME
         _emit(payload, json_mode, json.dumps(payload, ensure_ascii=False))
         return code
