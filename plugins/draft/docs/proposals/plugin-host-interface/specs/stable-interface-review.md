@@ -4,7 +4,7 @@
 
 **已确定的范围：** 正式插件只支持已登记、使用 YAML 页头的 Wiki。旧格式 Wiki 不需要迁移来维持原有核心能力。本文整理需要冻结的接口，不是正式接口文档，也不表示版本已经发布。
 
-对照候选包验收记录 `a8f7974`。当前入口仍需要 `--experimental`，当前 Wasm 导入模块仍是 `draft_experimental_1`。下表里的命令名和字段用于评审，与当前候选实现对照；公开版本号、正式导入模块名及实验包过渡规则须经评审后定稿。
+正式安装和运行使用 `draft_1`，不需要 `--experimental`。实验包只在显式兼容入口受理，不参与核心自动调度。已经发生的旧操作仍可按原编号查证；需要恢复时，由 Agent 显式请求。下文列出验收范围，发布状态以同包验收为准。
 
 ## Agent 使用的命令
 
@@ -17,7 +17,7 @@
 | 写入和撤销授权 | `grant ID` 配 `--read`、`--publish`、`--write-metadata`、`--settings`、`--handoff`、`--use` 或 `--provide`；`revoke ID` | 授权是本机状态，变更只对下一条命令生效；`revoke` 当前清除该插件对该 Wiki 的授权，不是撤掉某个参数指定的一条。 |
 | 查找和选择能力 | `capabilities ID NAME@MAJOR --scope PATH`；`select-capability ID NAME@MAJOR --scope PATH` 加 `--provider ID` 或 `--clear` | 查找不运行 Wasm；区分可用、无提供方、歧义和不可用。只在请求与双方授权的交集内转交，不按安装顺序选。 |
 | 主动调用插件 | `invoke ID ENTRY --arguments JSON --invocation-id ID32` | 调用 ID 由 Agent 预先保存。接管仍须同时给出 `--take-over PAGE` 与 `--expect-sha256 HASH`。显式刷新走插件命令；通过回执确认目标写入后，Agent 用 shell 读取。 |
-| 查询上限、查证和恢复 | `metadata-limit [--pages N]`；`install-receipt ID32`；`uninstall-receipt ID32`；`recover-uninstall ID32`；`receipt ID32`；`recover-publication ID32 OP`；`recover-metadata ID32 OP`；`handoff-receipt TRASH`；`recover-handoff TRASH` | 不传 `--pages` 只读。交接查证可按 `--attempt` 或已有 `--expect` 定位；恢复保留原操作身份。需要在回复丢失后查找卸载时，Agent 发起前保存卸载 ID；查证只读，恢复只补办无效配置和拥有的缓存清理。只读查证不重新执行、重试或推进维护。核对哪些操作需要单独 ID，不能用重新调用插件代替。 |
+| 查询上限、查证和恢复 | `metadata-limit [--pages N]`；`install-receipt ID32`；`uninstall-receipt ID32`；`recover-uninstall ID32`；`receipt ID32`；`recover-publication ID32 OP`；`metadata-receipt ID32 OP`；`recover-metadata ID32 OP`；`handoff-receipt TRASH`；`recover-handoff TRASH` | 不传 `--pages` 只读。交接查证可按 `--attempt` 或已有 `--expect` 定位；恢复保留原操作身份。需要在回复丢失后查找卸载时，Agent 发起前保存卸载 ID；查证只读，恢复只补办无效配置和拥有的缓存清理。只读查证不重新执行、重试或推进维护。核对哪些操作需要单独 ID，不能用重新调用插件代替。 |
 
 ## 机器可读结果和错误
 
@@ -32,7 +32,7 @@
 - **静态清单。** 核对签名、发布者身份、命令参数、运行时接口版本和 `runtime` 字段：`abi`、`required_capabilities`、`subscriptions`、`notification`、`wiki_settings`、`uses`、`provides`、`publishes_notices`、`maintenance`。声明不等于授予权限。正式发布前用独立样例验证清单未知必需字段以及旧版包的拒绝路径。
 - **宿主导入。** [Wasm 调用约定](wasm-call-contract.md)逐项给出参数顺序、编码、权限、返回及副作用。正式包的导入命名和安装及自动调度须与版本切换一起验收。
 - **事件。** [六类核心通知](plugin-host.md#触发与补办)须分别验明名称、负载和触发条件；只含定位信息。同一已确认写入合并投递，单插件最多一次。域事件按清单和授权发出，维护机会不冒充页面变更。
-- **版本与过渡。** 推荐正式入口不再依靠 `--experimental`，稳定导入模块与实验模块分开；不默认将已签名实验包、本机授权、回执和待恢复操作视为可直接升级。评审时分别决定如何拒绝不兼容包、是否支持显式重新签名和安装、现有实验回执怎样独立查证。无需为了宣布正式接口而迁移生产 Wiki。
+- **版本与过渡。** 正式入口和实验入口分别选择对应的包与 Wasm 导入模块。两种包不能作为同一接口原地升级，也不沿用另一接口的授权。保留原回执的独立查证与按原操作恢复，不借兼容入口推进旧插件的自动待办。生产 Wiki 迁移不属于本次验收。
 
 ## 正式入口评审：新命令与旧回执分开
 
