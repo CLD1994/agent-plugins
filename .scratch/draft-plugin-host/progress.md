@@ -10,6 +10,8 @@
 
 在云端 Linux 通过[新安装包对应的实现提交](https://github.com/CLD1994/agent-plugins/commit/4c8eac5d0d3cc4637f3ce3be89dcf12cb5728450)，用 `draft plugin metadata-receipt INVOCATION OPERATION --root WIKI --json` 查证旧候选在已登记 YAML Wiki 留下的真实记录。旧安装包没有该命令。新包分别确认已写入、证据不足、查无回执、格式不支持；核心确认写入但未保存终态回执时，只读核心日志也能查到结果。查询前后页面和回执字节不变，禁止加载 Wasmtime 后仍可查证。旧格式 Wiki 不进入这个正式入口。该结果只验只读入口，未修改写入型恢复、其他插件命令或日用安装。
 
+同一新 wheel 的 SHA-256 为 `d9a1b769055e2d4783839a84b3ee5c18fda3e082397c3b06a5fdcb40a956f9ca`。旧记录由 SHA-256 为 `ebe37422338226ff9bcc86401aa49a71ebaaf7bb262dc573af7f33c02feaf16a` 的候选安装包生成。云端 Linux 通过回执、并发、Wasm 字段与维护共 47 项集成测试；核心单元 1,160 项及 2 个子测试通过。变更文件 Ruff、格式和 Pyright 通过；本次未在 WSL2 或 Dev Container 重跑。
+
 ## 分阶段的验证记录
 
 下面各项保留对应阶段和候选摘要，不作为当前待办。
