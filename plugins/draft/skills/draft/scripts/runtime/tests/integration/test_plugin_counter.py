@@ -387,7 +387,6 @@ def run_in_process(
             uuid.uuid4().hex,
             "--root",
             str(root),
-            "--experimental",
             "--json",
         ]
     )
@@ -780,7 +779,7 @@ def test_explicit_publication_recovery_requires_the_original_page(
     if replace_page:
         refused = cli(tmp_path, *command, no_wasm=True)
         assert refused.returncode != 0
-        assert json.loads(refused.stdout)["error"]["code"] == "plugin.target_unowned"
+        assert json.loads(refused.stdout)["error"]["code"] == "operation.external_change"
         receipt = result(tmp_path, "plugin", "receipt", call_id, *scope, no_wasm=True)
         assert receipt["effects"][0]["status"] == "unconfirmed"
     else:
