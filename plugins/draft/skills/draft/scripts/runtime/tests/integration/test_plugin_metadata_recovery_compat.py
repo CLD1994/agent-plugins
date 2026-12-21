@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from draft.diagnostic_codes import CheckCode
 from tests.integration.metadata_support import METADATA_INVOCATION_ID, METADATA_TARGETS
 from tests.integration.plugin_support import cli, result
 from tests.integration.support import snapshot_tree
@@ -139,7 +140,7 @@ def test_formal_recovery_refuses_other_roots(tmp_path: Path, registered: bool) -
         str(root),
         no_wasm=True,
     )
-    expected = "plugin.page_protocol_unsupported" if registered else "format.missing"
+    expected = "plugin.page_protocol_unsupported" if registered else CheckCode.FORMAT_MISSING
     assert refused.returncode != 0
     assert json.loads(refused.stdout) == {"error": {"code": expected}}
     assert snapshot_tree(tmp_path) == before

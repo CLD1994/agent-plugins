@@ -11,7 +11,7 @@ from typing import cast
 
 from draft.errors import DraftError
 from draft.plugin_host import registry
-from draft.plugin_host.contracts import PluginABI
+from draft.plugin_host.contracts import CacheCleanup, GrantCleanup, PluginABI
 from draft.plugin_host.grant_files import remove_grants
 from draft.plugin_host.running import claim_plugin
 
@@ -91,7 +91,14 @@ def commit_uninstall(
         db.execute(
             "INSERT INTO uninstall_receipts (wiki, request, selector, plugin, grants, cache) "
             "VALUES (?,?,?,?,?,?)",
-            (identity, request, recorded_selector, plugin, "pending", "deferred"),
+            (
+                identity,
+                request,
+                recorded_selector,
+                plugin,
+                GrantCleanup.PENDING,
+                CacheCleanup.DEFERRED,
+            ),
         )
         db.execute("DELETE FROM capability_selections WHERE wiki=? AND caller=?", key)
         db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)
@@ -116,22 +123,28 @@ def _settle_grants(wiki: Path, identity: str, request: str) -> UninstallReceipt:
         assert db is not None
         registry.require_wiki_identity(wiki, identity)
         row = _required_row(db, identity, request)
-        if row["cache"] != "deferred" or row["grants"] == "superseded":
+        if row["cache"] != CacheCleanup.DEFERRED or row["grants"] == GrantCleanup.SUPERSEDED:
             return _receipt(row)
         if not _is_current_removal(db, identity, row):
             db.execute(
-                "UPDATE uninstall_receipts SET grants=CASE WHEN grants='pending' THEN "
-                "'superseded' ELSE grants END, cache='superseded' WHERE wiki=? AND request=?",
-                (identity, request),
+                "UPDATE uninstall_receipts SET grants=CASE WHEN grants=? THEN ? ELSE grants END, "
+                "cache=? WHERE wiki=? AND request=?",
+                (
+                    GrantCleanup.PENDING,
+                    GrantCleanup.SUPERSEDED,
+                    CacheCleanup.SUPERSEDED,
+                    identity,
+                    request,
+                ),
             )
-        elif row["grants"] == "pending":
+        elif row["grants"] == GrantCleanup.PENDING:
             try:
                 remove_grants(registry.state_directory(), identity, cast(str, row["plugin"]))
             except DraftError:
                 return _receipt(row)
             db.execute(
-                "UPDATE uninstall_receipts SET grants='complete' WHERE wiki=? AND request=?",
-                (identity, request),
+                "UPDATE uninstall_receipts SET grants=? WHERE wiki=? AND request=?",
+                (GrantCleanup.COMPLETE, identity, request),
             )
         return _receipt(_required_row(db, identity, request))
 
@@ -141,10 +154,13 @@ def recover_uninstall(wiki: Path, request_id: str, identity: str | None = None) 
     identity = registry.wiki_identity(wiki) if identity is None else identity
     registry.require_wiki_identity(wiki, identity)
     original = _read_receipt(identity, request)
-    if original.cache_cleanup != "deferred":
+    if original.cache_cleanup != CacheCleanup.DEFERRED:
         return original
     after_grants = _settle_grants(wiki, identity, request)
-    if after_grants.grant_cleanup != "complete" or after_grants.cache_cleanup != "deferred":
+    if (
+        after_grants.grant_cleanup != GrantCleanup.COMPLETE
+        or after_grants.cache_cleanup != CacheCleanup.DEFERRED
+    ):
         return after_grants
     try:
         return _cleanup_cache(identity, after_grants)
@@ -168,14 +184,13 @@ def _cleanup_cache(identity: str, receipt: UninstallReceipt) -> UninstallReceipt
 
             status = cleanup_claimed(identity, receipt.plugin_id)
         else:
-            status = "superseded"
-        if status == "deferred":
+            status = CacheCleanup.SUPERSEDED
+        if status == CacheCleanup.DEFERRED:
             return receipt
         with registry.database(write=True) as db:
             assert db is not None
             db.execute(
-                "UPDATE uninstall_receipts SET cache=? WHERE wiki=? AND request=? "
-                "AND cache='deferred'",
-                (status, identity, request),
+                "UPDATE uninstall_receipts SET cache=? WHERE wiki=? AND request=? AND cache=?",
+                (status, identity, request, CacheCleanup.DEFERRED),
             )
             return _receipt(_required_row(db, identity, request))

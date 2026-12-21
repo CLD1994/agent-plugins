@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from draft.diagnostic_codes import CheckCode
 from tests.integration.plugin_support import cli, delivered, install_recorder, result
 from tests.integration.support import snapshot_tree
 
@@ -14,8 +15,8 @@ from tests.integration.support import snapshot_tree
     [
         ("legacy", "plugin.page_protocol_unsupported"),
         ("candidate", "plugin.root_scope_unverified"),
-        ("unregistered", "format.missing"),
-        ("yaml-disabled", "format.unsupported"),
+        ("unregistered", CheckCode.FORMAT_MISSING),
+        ("yaml-disabled", CheckCode.FORMAT_UNSUPPORTED),
     ],
 )
 def test_plugin_root_rejects_management_and_execution(tmp_path: Path, kind: str, code: str) -> None:

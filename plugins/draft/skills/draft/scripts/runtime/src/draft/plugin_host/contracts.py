@@ -20,6 +20,19 @@ class PluginABI(StrEnum):
     EXPERIMENTAL = "draft_experimental_1"
 
 
+class GrantCleanup(StrEnum):
+    PENDING = "pending"
+    COMPLETE = "complete"
+    SUPERSEDED = "superseded"
+
+
+class CacheCleanup(StrEnum):
+    DEFERRED = "deferred"
+    COMPLETE = "complete"
+    PRESERVED_UNVERIFIED = "preserved_unverified"
+    SUPERSEDED = "superseded"
+
+
 class Capability(StrEnum):
     READ = "pages.read"
     PUBLISH = "derived.publish"

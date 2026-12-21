@@ -335,13 +335,21 @@ VOCABULARY_OWNER = RUNTIME_ROOT / "src/draft/vocabulary.py"
 _VOCABULARY_VALUES: frozenset[str] = frozenset(
     member.value for enum in (StatusCode, RelationCode) for member in enum
 )
-# 回收回执与页面状态是独立协议；只认可其明确的枚举定义，不豁免整个模块。
-_INDEPENDENT_STATUS_DECLARATION = (
+# 回收和卸载回执有独立的状态协议。只认可具体枚举声明，不豁免整个模块。
+_HANDOFF_STATUS_DECLARATION = (
     Path("src/draft/plugin_host/handoff_receipts.py"),
     "HandoffStatus",
     "CONFIRMED",
     "confirmed",
 )
+
+_PLUGIN_CONTRACTS = Path("src/draft/plugin_host/contracts.py")
+_INDEPENDENT_STATUS_DECLARATIONS = {
+    _HANDOFF_STATUS_DECLARATION,
+    (_PLUGIN_CONTRACTS, "GrantCleanup", "PENDING", "pending"),
+    (_PLUGIN_CONTRACTS, "GrantCleanup", "SUPERSEDED", "superseded"),
+    (_PLUGIN_CONTRACTS, "CacheCleanup", "SUPERSEDED", "superseded"),
+}
 
 
 def _vocabulary_literals_in_source(path: Path, source: str) -> list[tuple[int, str]]:
@@ -367,7 +375,7 @@ def _vocabulary_literals_in_source(path: Path, source: str) -> list[tuple[int, s
                 isinstance(target, ast.Name)
                 and isinstance(owner, ast.ClassDef)
                 and any(isinstance(base, ast.Name) and base.id == "StrEnum" for base in owner.bases)
-                and (path, owner.name, target.id, node.value) == _INDEPENDENT_STATUS_DECLARATION
+                and (path, owner.name, target.id, node.value) in _INDEPENDENT_STATUS_DECLARATIONS
             ):
                 continue
         hits.append((node.lineno, node.value))
@@ -394,7 +402,7 @@ def test_status_and_relation_values_have_one_literal_owner() -> None:
 def test_independent_handoff_enum_is_not_a_page_status_definition() -> None:
     assert (
         _vocabulary_literals_in_source(
-            _INDEPENDENT_STATUS_DECLARATION[0],
+            _HANDOFF_STATUS_DECLARATION[0],
             'class HandoffStatus(StrEnum):\n    CONFIRMED = "confirmed"\n',
         )
         == []
@@ -403,7 +411,7 @@ def test_independent_handoff_enum_is_not_a_page_status_definition() -> None:
 
 def test_independent_owner_still_rejects_raw_values_in_consumers() -> None:
     assert _vocabulary_literals_in_source(
-        _INDEPENDENT_STATUS_DECLARATION[0],
+        _HANDOFF_STATUS_DECLARATION[0],
         'class HandoffStatus(StrEnum):\n    CONFIRMED = "confirmed"\n'
         'def emit():\n    return "confirmed"\n',
     ) == [(4, "confirmed")]
@@ -418,9 +426,17 @@ def test_same_enum_name_in_another_module_is_not_exempt() -> None:
 
 def test_independent_declaration_does_not_exempt_other_page_states() -> None:
     assert _vocabulary_literals_in_source(
-        _INDEPENDENT_STATUS_DECLARATION[0],
+        _HANDOFF_STATUS_DECLARATION[0],
         'class HandoffStatus(StrEnum):\n    PENDING = "pending"\n',
     ) == [(2, "pending")]
+
+
+def test_uninstall_grant_status_has_its_own_exact_declaration() -> None:
+    assert _vocabulary_literals_in_source(
+        _PLUGIN_CONTRACTS,
+        'class GrantCleanup(StrEnum):\n    PENDING = "pending"\n'
+        'def emit():\n    return "pending"\n',
+    ) == [(4, "pending")]
 
 
 # result_type 与预演 operation 值只由 cli_results.py 拥有。生产源码中的裸字面量

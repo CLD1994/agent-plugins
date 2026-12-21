@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, cast
 from draft.errors import DraftError
 from draft.plugin_host import registry
 from draft.plugin_host.call_record_files import read_record, replace_record
+from draft.plugin_host.contracts import CacheCleanup
 
 if TYPE_CHECKING:
     from draft.plugin_host.host import HostSession
@@ -128,7 +129,7 @@ def compilation_config(host: HostSession) -> Generator[Path | None, None, None]:
                 )
 
 
-def cleanup_claimed(identity: str, plugin: str) -> str:
+def cleanup_claimed(identity: str, plugin: str) -> CacheCleanup:
     """Remove known immutable cache files while the caller holds the plugin claim."""
     try:
         path = _location(identity, plugin)
@@ -147,5 +148,5 @@ def cleanup_claimed(identity: str, plugin: str) -> str:
         if (path / "owned.json").exists():
             replace_record(registry.state_directory(), _safe(path / "owned.json"), dict(owned))
     except (DraftError, OSError, ValueError):
-        return "deferred"
-    return "preserved_unverified" if owned else "complete"
+        return CacheCleanup.DEFERRED
+    return CacheCleanup.PRESERVED_UNVERIFIED if owned else CacheCleanup.COMPLETE
