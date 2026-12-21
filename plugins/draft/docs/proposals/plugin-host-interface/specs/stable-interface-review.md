@@ -30,7 +30,7 @@
 ## 插件包、通知与 Wasm 导入
 
 - **静态清单。** 核对签名、发布者身份、命令参数、运行时接口版本和 `runtime` 字段：`abi`、`required_capabilities`、`subscriptions`、`notification`、`wiki_settings`、`uses`、`provides`、`publishes_notices`、`maintenance`。声明不等于授予权限。正式发布前用独立样例验证清单未知必需字段以及旧版包的拒绝路径。
-- **宿主导入。** 当前全部参数与返回值使用 Wasm `i32`。括号内是候选参数个数，用于核对签名而不是代替参数说明：入口 `argument(4)`、`context(2)`；读取 `setting(4)`、`pages(4)`、`page_count(1)`、`page_path(4)`、`page_read(4)`、`page_links(4)`、`metadata_read(5)`；写入 `metadata_update(2)`、`publish(4)`；能力及通知 `capability_query(4)`、`capability_result(2)`、`emit_notice(4)`；回收 `trash_candidates(3)`、`trash_inspect(4)`、`trash_handoff(4)`。评审时补齐各参数顺序、字节编码、返回值、缓冲区不足与调用失败的行为，以及各入口对应的授权和退出约定。
+- **宿主导入。** [Wasm 调用约定](wasm-call-contract.md)逐项给出参数顺序、编码、权限、返回及副作用。正式包的导入命名和安装及自动调度须与版本切换一起验收。
 - **事件。** [六类核心通知](plugin-host.md#触发与补办)须分别验明名称、负载和触发条件；只含定位信息。同一已确认写入合并投递，单插件最多一次。域事件按清单和授权发出，维护机会不冒充页面变更。
 - **版本与过渡。** 推荐正式入口不再依靠 `--experimental`，稳定导入模块与实验模块分开；不默认将已签名实验包、本机授权、回执和待恢复操作视为可直接升级。评审时分别决定如何拒绝不兼容包、是否支持显式重新签名和安装、现有实验回执怎样独立查证。无需为了宣布正式接口而迁移生产 Wiki。
 
