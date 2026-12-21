@@ -50,6 +50,17 @@
 | 独立效果 | 发布用目标路径和操作 ID；批量写用完整目标清单和同一操作 ID；交接用回收条目和尝试标识 | 写入、未改、拒绝、未写、回滚、未确认不能折叠为布尔值。只有证明未写且原尝试不能再写，才允许结案为未写。 |
 | 请求不能受理或无法执行 | 常见错误码：根或页头 `plugin.root_scope_unverified`、`plugin.page_protocol_unsupported`；身份 `plugin.not_installed`、`plugin.ambiguous`；权限/启停 `plugin.permission_denied`、`plugin.disabled`；兼容 `plugin.interface_incompatible`、`plugin.capability_unsupported`；证据 `plugin.sources_changed` | 命令拒绝时读取 `error.code`；已受理的 `invoke` 中，`error` 描述插件运行，已确认的 `effects` 仍有效。超时不代表未写入。这里仅列出常见错误。 |
 
+### 退出码与错误对象
+
+| 退出码 | 怎样读结果 |
+| --- | --- |
+| `0` | 命令完成。只读查证可以成功返回 `unconfirmed`；这不是原动作成功。 |
+| `2` | 参数或领域规则拒绝请求。先改参数、根目录或授权；解析命令行参数失败时，以命令行诊断为准，不假定有 JSON。 |
+| `3` | 已受理的插件运行未完成，或发生 `operation.*` 错误。用 `invoke` 的运行状态和 `effects` 区分已确认效果与未确认状态；查证和恢复命令失败时读取 `error.code`。 |
+| `4` | 运行时 I/O 失败。不要因失败而换新编号重发写入、安装或交接；先查原请求的回执。 |
+
+`--json` 对已受理的 `invoke` 返回运行结果，运行中的错误以 `error` 表示。拒绝受理时返回独立错误对象。首版的专用查证和恢复命令失败时只返回 `{"error":{"code":"…"}}`，不附猜测的状态；带 `--experimental` 的兼容命令保留原输出。不能只靠退出码判断原操作是否写入。
+
 ## 插件包、通知与 Wasm 导入
 
 - **静态清单。** 核对签名、发布者身份、命令参数、运行时接口版本和 `runtime` 字段：`abi`、`required_capabilities`、`subscriptions`、`notification`、`wiki_settings`、`uses`、`provides`、`publishes_notices`、`maintenance`。声明不等于授予权限。正式发布前用独立样例验证清单未知必需字段以及旧版包的拒绝路径。
