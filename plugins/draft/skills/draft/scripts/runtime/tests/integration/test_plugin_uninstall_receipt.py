@@ -104,6 +104,26 @@ registry.database = stop_before_commit
     )
     assert page.read_bytes() == published
 
+    collision = cli(
+        tmp_path,
+        "plugin",
+        "uninstall",
+        identity,
+        "--uninstall-id",
+        _AFTER,
+        "--root",
+        str(wiki),
+        no_wasm=True,
+    )
+    assert json.loads(collision.stdout)["error"]["code"] == "plugin.uninstall_request_conflict"
+    assert grant.read_bytes() == old_grant
+    recovered_formal = result(
+        tmp_path, "plugin", "recover-uninstall", _AFTER, "--root", str(wiki), no_wasm=True
+    )
+    assert recovered_formal == result(tmp_path, *formal, no_wasm=True)
+    assert (
+        recovered_formal["grant_cleanup"] == "complete" and recovered_formal["status"] == "removed"
+    )
     recovered = _recover(tmp_path, wiki, _AFTER)
     assert recovered["grant_cleanup"] == "complete"
     assert recovered == _receipt(tmp_path, wiki, _AFTER) == _recover(tmp_path, wiki, _AFTER)

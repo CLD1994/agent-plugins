@@ -14,6 +14,7 @@ from draft.plugin_host.contracts import (
     CapabilityProvider,
     CapabilityResolution,
     InstalledPlugin,
+    PluginABI,
     ResolutionStatus,
 )
 from draft.plugin_host.paths import intersect_read_scopes, validate_relative
@@ -56,6 +57,8 @@ def _resolve(
     declared = False
     providers: list[CapabilityProvider] = []
     for plugin in registry.installed_plugins(wiki, db=db) if installed is None else installed:
+        if plugin.runtime.abi is not caller.runtime.abi:
+            continue
         offer = next(
             (item for item in plugin.runtime.provides if item.interface == interface), None
         )
@@ -88,7 +91,12 @@ def _resolve(
 
 
 def discover_capability(
-    wiki: Path, caller: str, interface: CapabilityInterface, scope: str
+    wiki: Path,
+    caller: str,
+    interface: CapabilityInterface,
+    scope: str,
+    *,
+    abi: PluginABI | None = None,
 ) -> CapabilityResolution:
     """同一只读快照内核对声明、选择和双方授权；不装载引擎或读取 Wiki 页面。"""
     parse_interface(interface.name, interface.major)
@@ -97,7 +105,7 @@ def discover_capability(
         if db is None:
             raise DraftError("plugin.not_installed")
         db.execute("BEGIN")
-        plugin = registry.select_plugin(wiki, caller, db=db)
+        plugin = registry.select_plugin(wiki, caller, db=db, abi=abi)
         return _resolve(wiki, plugin, interface, scope, db)
 
 
@@ -123,13 +131,15 @@ def select_capability(
     interface: CapabilityInterface,
     scope: str,
     provider: str | None,
+    *,
+    abi: PluginABI | None = None,
 ) -> None:
     """显式选择完整身份；None 清除选择。不修改安装、启用或授权。"""
     parse_interface(interface.name, interface.major)
     validate_relative(scope)
     with registry.database(write=True) as db:
         assert db is not None
-        plugin = registry.select_plugin(wiki, caller, db=db)
+        plugin = registry.select_plugin(wiki, caller, db=db, abi=abi)
         key = (registry.wiki_identity(wiki), plugin.plugin_id, interface.name, interface.major)
         if provider is None:
             db.execute(

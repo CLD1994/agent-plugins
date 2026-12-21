@@ -257,3 +257,52 @@ cli.TIMEOUT_SECONDS = 0
     assert receipt["effects"][0]["status"] == "published"
     assert (wiki / "pages/count.md").read_bytes() == old_content
     assert registry.read_bytes() == before
+
+
+def test_formal_management_targets_only_formal_registration(tmp_path: Path, wiki: Path) -> None:
+    old = _bundle(tmp_path, "previous", _EXPERIMENTAL)
+    new = _bundle(tmp_path, "current", _FORMAL)
+    legacy = result(tmp_path, *_install(wiki, old, experimental=True), no_wasm=True)["plugin_id"]
+    current = result(tmp_path, *_install(wiki, new), no_wasm=True)["plugin_id"]
+    scope = ("--root", str(wiki))
+    visible = result(tmp_path, "plugin", "commands", *scope, no_wasm=True)["commands"]
+    assert {item["plugin_id"] for item in visible} == {current}
+    for action, arguments in (
+        ("enable", ()),
+        ("disable", ()),
+        ("grant", ("--read", "pages")),
+        ("revoke", ()),
+        ("uninstall", ()),
+    ):
+        failed = cli(tmp_path, "plugin", action, legacy, *arguments, *scope, no_wasm=True)
+        assert failed.returncode != 0
+        assert json.loads(failed.stdout)["error"]["code"] == "plugin.interface_incompatible"
+    for action, arguments in (
+        ("enable", ()),
+        ("grant", ("--read", "pages", "--publish", "pages/count.md")),
+    ):
+        registered = result(tmp_path, "plugin", action, "current", *arguments, *scope, no_wasm=True)
+        assert registered["plugin_id"] == current
+    outcome = result(tmp_path, *_invoke(wiki, current, "a" * 32))
+    assert outcome["effects"][0]["status"] == "published"
+    result(tmp_path, "plugin", "disable", current, *scope, no_wasm=True)
+    blocked = cli(tmp_path, *_invoke(wiki, current, "b" * 32), no_wasm=True)
+    assert json.loads(blocked.stdout)["error"]["code"] == "plugin.disabled"
+    result(tmp_path, "plugin", "revoke", current, *scope, no_wasm=True)
+    result(tmp_path, "plugin", "enable", current, *scope, no_wasm=True)
+    revoked = cli(tmp_path, *_invoke(wiki, current, "b" * 32), no_wasm=True)
+    assert json.loads(revoked.stdout)["error"]["code"] == "plugin.permission_denied"
+
+    before = result(tmp_path, "plugin", "metadata-limit", *scope, no_wasm=True)
+    configured = result(tmp_path, "plugin", "metadata-limit", "--pages", "24", *scope, no_wasm=True)
+    assert configured["pages"] == 24
+    assert result(tmp_path, "plugin", "metadata-limit", *scope, no_wasm=True) == configured
+    result(
+        tmp_path, "plugin", "metadata-limit", "--pages", str(before["pages"]), *scope, no_wasm=True
+    )
+    removed = result(
+        tmp_path, "plugin", "uninstall", "current", "--uninstall-id", "d" * 32, *scope, no_wasm=True
+    )
+    assert removed["status"] == "removed" and removed["plugin_id"] == current
+    assert result(tmp_path, "plugin", "commands", *scope, no_wasm=True)["commands"] == []
+    assert (wiki / "pages/count.md").is_file()

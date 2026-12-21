@@ -11,6 +11,7 @@ from typing import cast
 
 from draft.errors import DraftError
 from draft.plugin_host import registry
+from draft.plugin_host.contracts import PluginABI
 from draft.plugin_host.grant_files import remove_grants
 from draft.plugin_host.running import claim_plugin
 
@@ -66,25 +67,31 @@ def read_uninstall_receipt(wiki: Path, request_id: str) -> UninstallReceipt:
 
 
 def commit_uninstall(
-    wiki: Path, selector: str, request_id: str | None, identity: str | None = None
+    wiki: Path,
+    selector: str,
+    request_id: str | None,
+    identity: str | None = None,
+    *,
+    abi: PluginABI | None = None,
 ) -> UninstallReceipt:
     request = _check_request(request_id) if request_id is not None else uuid.uuid4().hex
+    recorded_selector = selector if abi is None else f"{abi}/{selector}"
     identity = registry.wiki_identity(wiki) if identity is None else identity
     with registry.database(write=True) as db:
         assert db is not None
         registry.require_wiki_identity(wiki, identity)
         existing = _row(db, identity, request)
         if existing is not None:
-            if existing["selector"] != selector:
+            if existing["selector"] != recorded_selector:
                 raise DraftError("plugin.uninstall_request_conflict")
             return _receipt(existing)
-        plugin = registry.select_plugin(wiki, selector, db=db).plugin_id
+        plugin = registry.select_plugin(wiki, selector, db=db, abi=abi).plugin_id
         registry.require_wiki_identity(wiki, identity)
         key = (identity, plugin)
         db.execute(
             "INSERT INTO uninstall_receipts (wiki, request, selector, plugin, grants, cache) "
             "VALUES (?,?,?,?,?,?)",
-            (identity, request, selector, plugin, "pending", "deferred"),
+            (identity, request, recorded_selector, plugin, "pending", "deferred"),
         )
         db.execute("DELETE FROM capability_selections WHERE wiki=? AND caller=?", key)
         db.execute("DELETE FROM installations WHERE wiki=? AND plugin=?", key)

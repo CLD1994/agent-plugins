@@ -349,7 +349,9 @@ def test_old_registry_remains_read_only_and_no_grants_are_inferred(
     assert snapshot_tree(tmp_path / "state") == before
 
 
-def test_capability_discovery_requires_experiment_and_registered_root(tmp_path: Path) -> None:
+def test_capability_discovery_requires_registered_root_with_or_without_experiment(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "candidate"
     result(tmp_path, "init", str(root), "--candidate")
     denied(
@@ -375,5 +377,27 @@ def test_capability_discovery_requires_experiment_and_registered_root(tmp_path: 
         no_wasm=True,
     )
     assert no_flag.returncode == 2
-    assert json.loads(no_flag.stdout)["error"]["code"] == "plugin.experimental_required"
+    assert json.loads(no_flag.stdout)["error"]["code"] == "plugin.root_scope_unverified"
     assert not (tmp_path / "state").exists()
+
+
+def test_formal_capability_discovery_and_selection_exclude_other_abi(
+    tmp_path: Path, prepared: tuple[Path, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, caller, _ = prepared
+    with monkeypatch.context() as compatibility:
+        compatibility.delenv("DRAFT_TEST_FORMAL_PACKAGES")
+        old = provider(tmp_path, root, "previous-provider")
+    new = provider(tmp_path, root, "current-provider")
+    request = (caller, "example.lookup@1", "--scope", "pages", "--root", str(root))
+    discovered = result(tmp_path, "plugin", "capabilities", *request, no_wasm=True)
+    assert [item["plugin_id"] for item in discovered["providers"]] == [new]
+    denied = cli(tmp_path, "plugin", "select-capability", *request, "--provider", old, no_wasm=True)
+    assert denied.returncode != 0
+    assert json.loads(denied.stdout)["error"]["code"] == "plugin.capability_unavailable"
+    result(tmp_path, "plugin", "select-capability", *request, "--provider", new, no_wasm=True)
+    assert (
+        result(tmp_path, "plugin", "capabilities", *request, no_wasm=True)["selected"]["plugin_id"]
+        == new
+    )
+    result(tmp_path, "plugin", "select-capability", *request, "--clear", no_wasm=True)

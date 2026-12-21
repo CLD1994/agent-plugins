@@ -197,11 +197,16 @@ def select_plugin(
     *,
     db: sqlite3.Connection | None = None,
     installed: tuple[InstalledPlugin, ...] | None = None,
+    abi: PluginABI | None = None,
 ) -> InstalledPlugin:
     plugins = installed_plugins(wiki, db=db) if installed is None else installed
     matches = [plugin for plugin in plugins if value in (plugin.plugin_id, plugin.manifest.name)]
     if not matches:
         raise DraftError("plugin.not_installed")
+    if abi is not None:
+        matches = [plugin for plugin in matches if plugin.runtime.abi is abi]
+        if not matches:
+            raise DraftError("plugin.interface_incompatible")
     if len(matches) != 1:
         raise DraftError("plugin.ambiguous", details=tuple(plugin.plugin_id for plugin in matches))
     return matches[0]
@@ -221,10 +226,11 @@ def package_is_current(wiki: Path, plugin_id: str, digest: str) -> bool:
         )
 
 
-def list_commands(wiki: Path) -> tuple[CommandInfo, ...]:
+def list_commands(wiki: Path, *, abi: PluginABI | None = None) -> tuple[CommandInfo, ...]:
     return tuple(
         CommandInfo(plugin.plugin_id, plugin.enabled, command, plugin.runtime.wiki_settings)
         for plugin in installed_plugins(wiki)
+        if abi is None or plugin.runtime.abi is abi
         for command in plugin.manifest.commands
     )
 
@@ -333,11 +339,12 @@ def change_registration(
     uses: tuple[CapabilityInterface, ...] = (),
     provides: tuple[CapabilityInterface, ...] = (),
     handoffs: tuple[str, ...] = (),
-) -> None:
+    abi: PluginABI | None = None,
+) -> str:
     identity = wiki_identity(wiki)
     with database(write=True) as db:
         assert db is not None
-        plugin = select_plugin(wiki, plugin_id, db=db)
+        plugin = select_plugin(wiki, plugin_id, db=db, abi=abi)
         key = (identity, plugin.plugin_id)
         if action in ("enable", "disable"):
             db.execute(
@@ -370,6 +377,7 @@ def change_registration(
             save_grants(state_directory(), *key, Grants())
         else:
             raise DraftError("plugin.request_invalid")
+        return plugin.plugin_id
 
 
 def require_authorized(plugin: InstalledPlugin) -> None:

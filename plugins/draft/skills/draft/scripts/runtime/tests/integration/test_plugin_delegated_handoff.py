@@ -250,6 +250,18 @@ def interrupted(*args, **kwargs):
     )
     assert builtin.returncode != 0
     assert json.loads(builtin.stdout) == {"error": {"code": "plugin.handoff_receipt_missing"}}
+    formal_recovery = result(
+        tmp_path,
+        "plugin",
+        "recover-handoff",
+        expired,
+        "--root",
+        str(root),
+        "--attempt",
+        claim.attempt,
+        no_wasm=True,
+    )
+    assert formal_recovery == result(tmp_path, *query, no_wasm=True)
     recovered = result(tmp_path, "plugin", "recover-handoff", *locator, no_wasm=True)
     assert recovered["status"] == (
         "confirmed" if boundary == "accepted-before-reply" else "unconfirmed"

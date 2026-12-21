@@ -157,6 +157,8 @@ _FORMAL_SWITCHABLE_OUTPUT = frozenset(
         "receipt",
         "recover-metadata",
         "recover-publication",
+        "recover-uninstall",
+        "recover-handoff",
     }
 )
 
@@ -173,8 +175,6 @@ def run(
 ) -> tuple[dict[str, object], int]:
     action = cast(str, args.plugin_command)
     compact = uses_compact_plugin_output(args)
-    if not compact and action not in ("install", "invoke") and not args.experimental:
-        raise DraftError("plugin.experimental_required")
     managed = select_managed_root(
         explicit=args.root,
         environment_value=environ.get("DRAFT_ROOT"),
@@ -202,6 +202,7 @@ def run(
         command = read_metadata_receipt if action == "metadata-receipt" else recover_metadata_batch
         return command(root, args.invocation_id, args.operation_id), 0
     identity = registry.wiki_identity(root)
+    management_abi = None if args.experimental else PluginABI.FORMAL
     if action == "install":
         from draft.plugin_host.install_sources import DEFAULT_REGISTRY, RemoteSource
         from draft.plugin_host.installation import install
@@ -250,7 +251,7 @@ def run(
     if action == "commands":
         return {
             "result_type": "plugin_commands",
-            "commands": [asdict(item) for item in registry.list_commands(root)],
+            "commands": [asdict(item) for item in registry.list_commands(root, abi=management_abi)],
         }, 0
     if action == "receipt":
         from draft.plugin_host.metadata_receipts import inspect_metadata_batches
@@ -299,9 +300,10 @@ def run(
         from draft.plugin_host.handoff import inspect_handoff, recover_handoff
 
         if compact:
-            if args.expect is not None:
+            if action == "handoff-receipt" and args.expect is not None:
                 raise DraftError("plugin.handoff_lookup_invalid")
-            handoff = inspect_handoff(root, args.trash_id, args.attempt)
+            handoff_command = inspect_handoff if action == "handoff-receipt" else recover_handoff
+            handoff = handoff_command(root, args.trash_id, args.attempt)
             return {
                 "trash_id": handoff.trash_id,
                 "attempt": handoff.attempt,
@@ -325,9 +327,13 @@ def run(
 
         interface = parse_interface_argument(args.interface)
         if action == "select-capability":
-            select_capability(root, args.plugin_id, interface, args.scope, args.provider)
+            select_capability(
+                root, args.plugin_id, interface, args.scope, args.provider, abi=management_abi
+            )
             return {"result_type": "plugin_capability_selection", "interface": asdict(interface)}, 0
-        resolution = discover_capability(root, args.plugin_id, interface, args.scope)
+        resolution = discover_capability(
+            root, args.plugin_id, interface, args.scope, abi=management_abi
+        )
         # 本次转交的读取约束用于宿主内部核验，不改变静态发现响应。
         payload = asdict(
             resolution,
@@ -388,21 +394,21 @@ def run(
 
         if action == "uninstall":
             receipt = uninstallation.commit_uninstall(
-                root, args.plugin_id, args.uninstall_id, identity
+                root, args.plugin_id, args.uninstall_id, identity, abi=management_abi
             )
             receipt = uninstallation.recover_uninstall(root, receipt.uninstall_id, identity)
         elif action == "uninstall-receipt":
             receipt = uninstallation.read_uninstall_receipt(root, args.uninstall_id)
-            if compact:
-                return {
-                    "uninstall_id": receipt.uninstall_id,
-                    "plugin_id": receipt.plugin_id,
-                    "status": "removed",
-                    "grant_cleanup": receipt.grant_cleanup,
-                    "cache_cleanup": receipt.cache_cleanup,
-                }, 0
         else:
             receipt = uninstallation.recover_uninstall(root, args.uninstall_id, identity)
+        if compact or (action == "uninstall" and management_abi is not None):
+            return {
+                "uninstall_id": receipt.uninstall_id,
+                "plugin_id": receipt.plugin_id,
+                "status": "removed",
+                "grant_cleanup": receipt.grant_cleanup,
+                "cache_cleanup": receipt.cache_cleanup,
+            }, 0
         return {
             "result_type": "plugin_registration"
             if action == "uninstall"
@@ -410,7 +416,7 @@ def run(
             "action": "uninstall",
             **asdict(receipt),
         }, 0
-    registry.change_registration(
+    plugin_id = registry.change_registration(
         root,
         args.plugin_id,
         action,
@@ -421,11 +427,12 @@ def run(
         settings_file=getattr(args, "settings", None),
         uses=tuple(parse_interface_argument(item) for item in getattr(args, "use", ())),
         provides=tuple(parse_interface_argument(item) for item in getattr(args, "provide", ())),
+        abi=management_abi,
     )
     registration: dict[str, object] = {
         "result_type": "plugin_registration",
         "action": action,
-        "plugin_id": args.plugin_id,
+        "plugin_id": plugin_id if management_abi is not None else args.plugin_id,
     }
     return registration, 0
 
