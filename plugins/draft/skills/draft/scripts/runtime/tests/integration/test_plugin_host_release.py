@@ -25,6 +25,7 @@ from tests.integration.plugin_support import KINDS, build_recorder, delivered
 from tests.support.paths import RUNTIME_ROOT
 
 pytestmark = [
+    pytest.mark.usefixtures("formal_plugin_packages"),
     pytest.mark.network,
     pytest.mark.skipif(sys.platform != "linux", reason="本阶段只在 Linux 验收写入和恢复"),
 ]
@@ -309,7 +310,7 @@ def test_old_relations_match_without_plugins_or_migration(
     assert _markdown(copied) == original
     assert b"> " in original["pages/a.md"] and not original["pages/a.md"].startswith(b"---")
     package = build_recorder(tmp_path)
-    plugin_id = current(
+    refused = current(
         "plugin",
         "install",
         str(package),
@@ -317,9 +318,9 @@ def test_old_relations_match_without_plugins_or_migration(
         str(package / "publisher.pub"),
         "--root",
         str(copied),
-        "--experimental",
-    )["plugin_id"]
-    current("plugin", "disable", plugin_id, "--root", str(copied), "--experimental")
+        success=False,
+    )
+    assert refused["error"]["code"] == "plugin.page_protocol_unsupported"
     assert _markdown(copied) == original
     assert (copied / ".draft/draft.json").read_bytes() == marker
     old_results, old_bytes = _legacy_commands(old, root)

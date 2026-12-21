@@ -7,9 +7,13 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from draft.frontmatter import write_frontmatter_plugin_fields
 from tests.integration.metadata_support import install_subscriber
 from tests.integration.plugin_support import KINDS, cli, result
+
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
 
 
 def prepare_wiki(tmp_path: Path) -> Path:

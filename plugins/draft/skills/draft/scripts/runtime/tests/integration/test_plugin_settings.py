@@ -15,6 +15,8 @@ import pytest
 
 from tests.integration.plugin_support import FIXTURE, cli, manage, result
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 def write_settings(root: Path, plugin_id: str, *, target: str = "pages/count.md") -> Path:
     path = root / "settings/counter.json"
@@ -501,7 +503,6 @@ def test_settings_read_uses_startup_binding_after_revoke(
             uuid.uuid4().hex,
             "--root",
             str(root),
-            "--experimental",
             "--json",
         ]
     )

@@ -85,3 +85,9 @@ def candidate_runtime(tmp_path_factory: pytest.TempPathFactory) -> InstalledRunt
     assert "wasmtime" in information["versions"]
     print("CANDIDATE_INSTALL " + json.dumps(information, ensure_ascii=False))
     return runtime
+
+
+@pytest.fixture
+def formal_plugin_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """签名测试包与公开的安装、调用指令使用正式 ABI，不修改生产运行环境。"""
+    monkeypatch.setenv("DRAFT_TEST_FORMAL_PACKAGES", "1")

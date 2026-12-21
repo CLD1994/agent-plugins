@@ -16,6 +16,8 @@ from tests.integration.capability_support import build_capability_package
 from tests.integration.distribution_support import InstalledRuntime
 from tests.support.paths import RUNTIME_ROOT
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 @pytest.mark.network
 def test_installed_wheel_runs_counter_without_source_tree(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,10 +16,13 @@ _FORMAL = "draft_1"
 _EXPERIMENTAL = "draft_experimental_1"
 
 
-def _bundle(base: Path, name: str, abi: str, *, imports: str | None = None) -> Path:
+def _bundle(
+    base: Path, name: str, abi: str, *, imports: str | None = None, target: str = "pages/count.md"
+) -> Path:
     declaration = json.loads((FIXTURE / "manifest.json").read_text())
     declaration["name"] = name
     declaration["runtime"]["abi"] = abi
+    declaration["runtime"]["notification"]["arguments"]["target"] = target
     manifest = base / f"{name}-{abi}.json"
     manifest.write_text(json.dumps(declaration))
     wat = base / f"{name}-{abi}.wat"
@@ -155,3 +159,101 @@ def test_cross_abi_upgrade_does_not_inherit_old_grants(tmp_path: Path, wiki: Pat
     assert json.loads(denied.stdout)["error"]["code"] == "plugin.permission_denied"
     receipt = result(tmp_path, "plugin", "receipt", "d" * 32, "--root", str(wiki), no_wasm=True)
     assert receipt["effects"][0]["status"] == "published"
+
+
+def test_core_notices_only_dispatch_formal_plugins(tmp_path: Path, wiki: Path) -> None:
+    old = _bundle(tmp_path, "previous", _EXPERIMENTAL)
+    previous = result(tmp_path, *_install(wiki, old, experimental=True), no_wasm=True)["plugin_id"]
+    enable(tmp_path, wiki, previous)
+    ignored = result(
+        tmp_path,
+        "create",
+        "pages/b.md",
+        "--title",
+        "B",
+        "--status",
+        "pending",
+        "--root",
+        str(wiki),
+        no_wasm=True,
+    )
+    assert "plugin_runs" not in ignored
+    assert not (wiki / "pages/count.md").exists()
+
+    new = _bundle(tmp_path, "active", _FORMAL, target="pages/formal.md")
+    formal = result(tmp_path, *_install(wiki, new), no_wasm=True)["plugin_id"]
+    manage(tmp_path, wiki, "enable", formal)
+    manage(tmp_path, wiki, "grant", formal, "--read", "pages", "--publish", "pages/formal.md")
+    delivered = result(
+        tmp_path,
+        "create",
+        "pages/c.md",
+        "--title",
+        "C",
+        "--status",
+        "pending",
+        "--root",
+        str(wiki),
+    )
+    [run] = delivered["plugin_runs"]
+    assert run["plugin_id"] == formal and run["status"] == "completed"
+    [notice] = run["notices"]
+    assert (notice["kind"], notice["path"]) == ("page.created", "pages/c.md")
+    assert len(notice["operation_id"]) == 32
+    assert (wiki / "pages/formal.md").read_text().endswith("3\n")
+    assert not (wiki / "pages/count.md").exists()
+
+
+def test_legacy_pending_state_is_not_consumed_by_formal_core(tmp_path: Path, wiki: Path) -> None:
+    previous_python = os.environ.get("DRAFT_PRE_DISPATCH_PYTHON")
+    if previous_python is None:
+        pytest.skip("需要切换前安装包生成历史补办记录")
+
+    def earlier(*args: str, guard: str = "") -> dict[str, object]:
+        done = subprocess.run(
+            [
+                previous_python,
+                "-c",
+                guard + "\nfrom draft.cli import main; raise SystemExit(main())",
+                *args,
+                "--json",
+            ],
+            cwd=tmp_path,
+            env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")},
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        payload: dict[str, object] = json.loads(done.stdout)
+        return payload
+
+    old = _bundle(tmp_path, "previous", _EXPERIMENTAL)
+    previous = earlier(*_install(wiki, old, experimental=True))["plugin_id"]
+    assert isinstance(previous, str)
+    enable(tmp_path, wiki, previous)
+    assert earlier(*_invoke(wiki, previous, "e" * 32, experimental=True))["status"] == "completed"
+    old_content = (wiki / "pages/count.md").read_bytes()
+    pending = earlier(
+        "create",
+        "pages/b.md",
+        "--title",
+        "B",
+        "--status",
+        "pending",
+        "--root",
+        str(wiki),
+        guard="""
+from draft.plugin_host import cli
+cli.TIMEOUT_SECONDS = 0
+""",
+    )
+    assert "plugin_runs" in pending
+    (registry,) = (tmp_path / "state").glob("**/registry.sqlite3")
+    before = registry.read_bytes()
+    core = result(tmp_path, "query", "page", "pages/b.md", "--root", str(wiki), no_wasm=True)
+    assert "plugin_runs" not in core
+    receipt = result(tmp_path, "plugin", "receipt", "e" * 32, "--root", str(wiki), no_wasm=True)
+    assert receipt["effects"][0]["status"] == "published"
+    assert (wiki / "pages/count.md").read_bytes() == old_content
+    assert registry.read_bytes() == before

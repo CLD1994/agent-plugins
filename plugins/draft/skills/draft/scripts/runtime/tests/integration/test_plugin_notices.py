@@ -11,6 +11,8 @@ from pytest_mock import MockerFixture
 
 from tests.integration.plugin_support import KINDS, cli, delivered, install_recorder, manage, result
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 @pytest.fixture
 def wiki(tmp_path: Path) -> Path:

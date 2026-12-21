@@ -13,6 +13,16 @@ from typing import Any
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "plugin_host" / "counter"
 
 
+def plugin_fixture_arguments(args: tuple[str, ...]) -> tuple[str, ...]:
+    """由明确选用正式参考包的测试选择匹配的公开 CLI 入口。"""
+    if os.environ.get("DRAFT_TEST_FORMAL_PACKAGES") == "1" and args[:2] in (
+        ("plugin", "install"),
+        ("plugin", "invoke"),
+    ):
+        return tuple(arg for arg in args if arg != "--experimental")
+    return args
+
+
 def cli(
     tmp_path: Path, *args: str, no_wasm: bool = False, guard: str = ""
 ) -> subprocess.CompletedProcess[str]:
@@ -31,7 +41,7 @@ def cli(
             sys.executable,
             "-c",
             script + guard + "\nfrom draft.cli import main; raise SystemExit(main())",
-            *args,
+            *plugin_fixture_arguments(args),
             "--json",
         ],
         env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")},

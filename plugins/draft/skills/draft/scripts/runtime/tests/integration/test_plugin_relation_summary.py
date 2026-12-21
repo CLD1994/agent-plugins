@@ -11,6 +11,8 @@ from tests.integration.capability_support import build_capability_package, wat_l
 from tests.integration.metadata_support import install_metadata_writer, metadata_invocation
 from tests.integration.plugin_support import cli, manage, result
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 @pytest.mark.parametrize("allow_unavailable_base", [False, True])
 def test_same_yaml_wiki_relation_write_query_and_summary_publish(

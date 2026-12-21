@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
+from tests.integration.plugin_support import plugin_fixture_arguments
 from tests.support.paths import RUNTIME_ROOT
 
 
@@ -55,7 +56,7 @@ class InstalledCli:
                 program,
             ]
         return subprocess.run(
-            [*command, *arguments],
+            [*command, *plugin_fixture_arguments(arguments)],
             cwd=self.directory,
             env=env,
             text=True,

@@ -20,6 +20,8 @@ from tests.integration.plugin_support import (
     result,
 )
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 @pytest.fixture
 def counter(tmp_path: Path) -> tuple[Path, Path, str]:
@@ -555,8 +557,10 @@ def signed_variant(package: Path, wat: str, *, seed: int = 0) -> None:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from wasmtime import wat2wasm
 
-    module = bytes(wat2wasm(wat))
     raw = (package / "manifest.json").read_bytes()
+    if json.loads(raw)["runtime"]["abi"] == "draft_1":
+        wat = wat.replace('"draft_experimental_1"', '"draft_1"')
+    module = bytes(wat2wasm(wat))
     key = Ed25519PrivateKey.from_private_bytes(bytes([seed]) * 32)
     (package / "module.wasm").write_bytes(module)
     (package / "signature.ed25519").write_bytes(

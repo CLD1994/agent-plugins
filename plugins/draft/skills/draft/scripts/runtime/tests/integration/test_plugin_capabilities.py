@@ -16,6 +16,8 @@ from tests.integration.capability_support import build_capability_package
 from tests.integration.plugin_support import cli, install_recorder, manage, result
 from tests.integration.support import snapshot_tree
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 def install(tmp_path: Path, root: Path, package: Path) -> str:
     return manage(

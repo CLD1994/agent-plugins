@@ -21,6 +21,8 @@ from tests.integration.metadata_support import (
 )
 from tests.integration.plugin_support import FIXTURE, cli, manage, result
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 def test_metadata_write_has_one_receipt_for_both_pages(tmp_path: Path) -> None:
     root, plugin = install_metadata_writer(tmp_path)

@@ -488,7 +488,7 @@ def read_derived(args: argparse.Namespace, root: Path) -> dict[str, object]:
 def capture_maintenance_snapshot(root: Path) -> tuple[CommandSnapshot | None, str | None]:
     """插件配置不可读时，核心照常保存并保留补办依据。"""
     try:
-        return capture_command_snapshot(root), None
+        return capture_command_snapshot(root, abi=PluginABI.FORMAL), None
     except (DraftError, OSError, sqlite3.Error, UnicodeError) as error:
         return None, error.code if isinstance(error, DraftError) else "plugin.host_io_failed"
 

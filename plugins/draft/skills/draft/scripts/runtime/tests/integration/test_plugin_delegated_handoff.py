@@ -18,6 +18,7 @@ from tests.integration.handoff_support import pending as pending
 from tests.integration.plugin_support import FIXTURE, cli, manage, result
 
 pytestmark = [
+    pytest.mark.usefixtures("formal_plugin_packages"),
     pytest.mark.skipif(sys.platform != "linux", reason="仅验 Freedesktop 后端"),
     pytest.mark.parametrize("pending", ["yaml"], indirect=True),
 ]
@@ -406,3 +407,21 @@ def test_new_trash_finds_only_authorized_older_due_item(
     assert receipt["effects"] == [effect]
     total = result(tmp_path, "plugin", "receipt", run["invocation_id"], *options, no_wasm=True)
     assert total["effects"] == [effect]
+
+
+def test_experimental_handoff_plugin_does_not_block_builtin_recycling(
+    tmp_path: Path,
+    pending: tuple[Path, str, str, dict[str, bytes]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, expired, young, expected = pending
+    _isolated_home(tmp_path, monkeypatch)
+    monkeypatch.delenv("DRAFT_TEST_FORMAL_PACKAGES", raising=False)
+    _install(tmp_path, root, discover=True)
+
+    observed = adapter_cli(tmp_path, root, "query", "page", "index.md")
+    assert observed.returncode == 0, observed.stdout + observed.stderr
+    assert "plugin_runs" not in json.loads(observed.stdout)
+    assert read_handoff_claim(read_journal(operation_journal_path(root, expired)).metadata) is None
+    assert (root / ".draft/trash/outgoing" / young).is_dir()
+    read_received(tmp_path, root, expired, expected)

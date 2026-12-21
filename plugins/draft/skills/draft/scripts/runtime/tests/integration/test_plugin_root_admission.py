@@ -80,6 +80,7 @@ def test_legacy_core_does_not_consult_plugin_state(tmp_path: Path) -> None:
     assert (root / "pages/a.md").exists()
 
 
+@pytest.mark.usefixtures("formal_plugin_packages")
 def test_registered_yaml_receives_plugin_notification(tmp_path: Path) -> None:
     root = tmp_path / "yaml"
     result(tmp_path, "init", str(root), "--experimental-yaml")

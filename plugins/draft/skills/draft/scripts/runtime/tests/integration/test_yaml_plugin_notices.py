@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.integration.metadata_support import (
     INTERRUPT_AFTER_ONE_PAGE,
     METADATA_TARGETS,
@@ -14,6 +16,8 @@ from tests.integration.metadata_support import (
     metadata_receipt,
 )
 from tests.integration.plugin_support import cli, result
+
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
 
 _LOCK_GUARD = """
 from draft.operations import read_lock

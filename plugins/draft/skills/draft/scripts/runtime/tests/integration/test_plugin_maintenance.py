@@ -25,6 +25,8 @@ from tests.integration.plugin_support import (
     result,
 )
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 def installed_counter(
     tmp_path: Path,
@@ -734,7 +736,6 @@ def test_equal_candidate_still_rejects_changed_sources(
             uuid.uuid4().hex,
             "--root",
             str(root),
-            "--experimental",
             "--json",
         ]
     )

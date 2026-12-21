@@ -11,6 +11,8 @@ import pytest
 
 from tests.integration.plugin_support import FIXTURE, cli, manage, result
 
+pytestmark = pytest.mark.usefixtures("formal_plugin_packages")
+
 
 def _wiki(tmp: Path) -> Path:
     root = tmp / "wiki"
