@@ -65,7 +65,7 @@ def grant(tmp_path: Path, root: Path, plugin: str, access: str, scope: str = "pa
 @pytest.fixture
 def prepared(tmp_path: Path) -> tuple[Path, str, Path]:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     package = build_capability_package(tmp_path / "packages", "client", uses=(1, 2))
     caller = install(tmp_path, root, package)
     manage(tmp_path, root, "enable", caller)

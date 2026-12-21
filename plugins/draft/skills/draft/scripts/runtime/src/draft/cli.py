@@ -1664,14 +1664,10 @@ def main(
             _emit_error(error, json_mode, write_outcome=preflight_outcome)
             return _exit_for_error(error)
 
-    from draft.models import RootState
+    from draft.plugin_admission import plugin_root_rejection
 
     marker = managed.marker if managed is not None else None
-    plugins_supported = (
-        marker is not None
-        and marker.root_state is RootState.REGISTERED
-        and (marker.page_protocol is WikiPageProtocol.BLOCKQUOTE or marker.yaml_cli_enabled)
-    )
+    plugins_supported = marker is not None and plugin_root_rejection(marker) is None
     snapshot = None
     snapshot_error = None
     if root is not None and plugins_supported and command != "check" and not _is_dry_run(args):
@@ -1681,13 +1677,9 @@ def main(
 
     # 预演只构造计划，不能在分派前顺带处理其他回收项。
     # 正常查询与执行仍沿用各入口的自动推进设置。
-    delegated_maintenance = (
-        marker is not None
-        and marker.page_protocol is WikiPageProtocol.YAML
-        and (
-            (snapshot is not None and snapshot.delegates_automatic_handoff)
-            or snapshot_error is not None
-        )
+    delegated_maintenance = plugins_supported and (
+        (snapshot is not None and snapshot.delegates_automatic_handoff)
+        or snapshot_error is not None
     )
     if (
         args.advance_lifecycle

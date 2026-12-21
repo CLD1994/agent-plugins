@@ -27,9 +27,9 @@ from draft.operations import (
     validate_journal_transition,
     validate_operation_id,
 )
-from draft.plugin_host.registry import wiki_identity
 from draft.trash_lifecycle import EXPIRED_PURGE_DISPOSITION, SYSTEM_TRASH_DISPOSITION
 from draft.trash_package import load_verified_package, parse_package_authorization
+from draft.wiki_identity import read_registered_wiki_identity
 
 
 class HandoffStatus(StrEnum):
@@ -156,7 +156,7 @@ def inspect_builtin_handoff(
 ) -> HandoffReceipt:
     """按已知条目查证当前证据；旧协议没有逐次 attempt 回执，不推测尝试次数。"""
     validate_operation_id(trash_id, code=ReceiptCode.LOOKUP_INVALID)
-    identity = wiki_identity(wiki)
+    identity = read_registered_wiki_identity(wiki)
     before = _snapshot(wiki, trash_id)
     journal, pending, lock = before
     if journal is None:
@@ -182,6 +182,6 @@ def inspect_builtin_handoff(
         package = load_verified_package(wiki, journal)
         if verify_observations(FilesystemObservationProbe(wiki), package.observations):
             raise DraftError(ReceiptCode.CHANGED)
-    if before != _snapshot(wiki, trash_id) or identity != wiki_identity(wiki):
+    if before != _snapshot(wiki, trash_id) or identity != read_registered_wiki_identity(wiki):
         raise DraftError(ReceiptCode.CHANGED)
     return HandoffReceipt(lookup, status, basis)

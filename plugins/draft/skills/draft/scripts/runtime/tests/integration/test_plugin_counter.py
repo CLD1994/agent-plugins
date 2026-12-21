@@ -24,7 +24,7 @@ from tests.integration.plugin_support import (
 @pytest.fixture
 def counter(tmp_path: Path) -> tuple[Path, Path, str]:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     for name in ("a", "b"):
         result(
             tmp_path,
@@ -107,7 +107,7 @@ def test_counter_preserves_output_template_while_reading_long_pages(
     enable(tmp_path, root, plugin_id)
     invoke(tmp_path, root, plugin_id)
     published = (root / "pages/count.md").read_text()
-    assert published.startswith("# 统计\n")
+    assert published.split("---\n", 2)[2].startswith("# 统计\n")
     assert published.endswith("2\n")
 
 
@@ -152,7 +152,7 @@ def test_unknown_target_and_wiki_authorization(
     assert "plugin.target_unowned" in failure.stdout
     assert (root / "pages/count.md").read_text() == "保留原文\n"
     other = tmp_path / "other"
-    result(tmp_path, "init", str(other))
+    result(tmp_path, "init", str(other), "--experimental-yaml")
     result(
         tmp_path,
         "plugin",
@@ -240,7 +240,7 @@ def test_core_save_survives_plugin_failure(tmp_path: Path, counter: tuple[Path, 
     manage(tmp_path, root, "enable", plugin_id)
     saved = result(tmp_path, "status", "set", "pages/a.md", "proposed", "--root", str(root))
     assert saved["plugin_runs"][0]["error"] == "plugin.target_unowned"
-    assert "提案" in (root / "pages/a.md").read_text()
+    assert "status: proposed\n" in (root / "pages/a.md").read_text()
     assert (root / "pages/count.md").read_bytes() == before
 
 

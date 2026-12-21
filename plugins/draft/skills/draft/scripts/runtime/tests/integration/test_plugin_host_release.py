@@ -68,7 +68,7 @@ def test_same_wheel_delivers_all_six_notices(
 ) -> None:
     command = candidate_runtime.at(tmp_path)
     root = tmp_path / "wiki"
-    command("init", str(root))
+    command("init", str(root), "--experimental-yaml")
     for name in ("a", "b"):
         command(
             "create",
@@ -108,8 +108,8 @@ def test_same_wheel_delivers_all_six_notices(
     for expected, args in (
         ("page.created", ("create", "pages/c.md", "--title", "C", "--status", "pending")),
         ("page.updated", ("status", "set", "pages/a.md", "proposed")),
-        ("links.changed", ("relation", "add", "pages/a.md", "depends_on", "pages/b.md")),
-        ("page.moved", ("move", "pages/b.md", "pages/d.md")),
+        ("links.changed", ("move", "pages/b.md", "pages/d.md")),
+        ("page.moved", ("move", "pages/d.md", "pages/e.md")),
     ):
         response = command(*args, "--root", str(root))
         kinds = {notice["kind"] for notice in delivered(root, response)}

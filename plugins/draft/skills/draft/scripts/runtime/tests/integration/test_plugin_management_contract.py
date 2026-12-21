@@ -97,7 +97,7 @@ def test_takeover_is_bound_to_the_approved_bytes(tmp_path: Path) -> None:
 
 def test_approved_upgrade_keeps_scope_and_rollback_keeps_revocation(tmp_path: Path) -> None:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     target = ("--root", str(root), "--experimental")
     old = _pack(tmp_path, "0.1.0")
     new = _pack(tmp_path, "0.1.1")

@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import cast
 
 from draft.errors import DraftError
-from draft.graph import WikiPageProtocol, read_marker
-from draft.models import RootState
+from draft.graph import read_marker
+from draft.plugin_admission import plugin_root_rejection
 from draft.plugin_host import call_admissions, call_results, metadata_records
 from draft.plugin_host.contracts import (
     Capability,
@@ -30,7 +30,8 @@ from draft.plugin_host.contracts import (
 )
 from draft.plugin_host.grant_files import Grants, read_grants, save_grants
 from draft.plugin_host.manifest import parse_manifest
-from draft.plugin_host.package import read_package, read_runtime, verify_package
+from draft.plugin_host.package import read_runtime, verify_package
+from draft.wiki_identity import registered_wiki_identity
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS installations (
@@ -69,15 +70,10 @@ CREATE TABLE IF NOT EXISTS capability_selections (
 def wiki_identity(wiki: Path) -> str:
     root = wiki.resolve(strict=True)
     state = read_marker(root)
-    if state.page_protocol is WikiPageProtocol.YAML and not state.yaml_cli_enabled:
-        raise DraftError("plugin.page_protocol_unsupported", root)
-    if state.root_state is not RootState.REGISTERED:
-        raise DraftError("plugin.root_scope_unverified")
-    info = root.stat()
-    scope = f"{root}\0{info.st_dev}\0{info.st_ino}"
-    if state.page_protocol is WikiPageProtocol.YAML:
-        scope += "\0yaml"
-    return hashlib.sha256(scope.encode()).hexdigest()
+    rejection = plugin_root_rejection(state)
+    if rejection is not None:
+        raise DraftError(rejection, root)
+    return registered_wiki_identity(root, state)
 
 
 def require_wiki_identity(wiki: Path, identity: str) -> None:

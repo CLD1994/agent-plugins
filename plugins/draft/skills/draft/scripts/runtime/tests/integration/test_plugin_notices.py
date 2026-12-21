@@ -15,7 +15,7 @@ from tests.integration.plugin_support import KINDS, cli, delivered, install_reco
 @pytest.fixture
 def wiki(tmp_path: Path) -> Path:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     for name in ("a", "b"):
         result(
             tmp_path,
@@ -45,7 +45,7 @@ def test_six_notice_types_reach_real_wasm(tmp_path: Path, wiki: Path, action: st
         "move": ("move", "pages/b.md", "pages/c.md"),
         "trash": ("trash", "pages/a.md"),
         "restore": ("restore", restore_id),
-        "links": ("relation", "add", "pages/a.md", "depends_on", "pages/b.md"),
+        "links": ("move", "pages/b.md", "pages/c.md"),
     }
     response = result(tmp_path, *commands[action], "--root", str(wiki))
     notices = delivered(wiki, response)
@@ -56,6 +56,11 @@ def test_six_notice_types_reach_real_wasm(tmp_path: Path, wiki: Path, action: st
     assert expected[action] in kinds
     if action == "update":
         assert kinds == {"page.updated"}
+    if action == "links":
+        assert any(
+            notice["kind"] == "links.changed" and notice["path"] == "pages/a.md"
+            for notice in notices
+        )
     if action == "move":
         assert {"page.moved", "page.updated", "links.changed"} <= kinds
         assert {(notice["kind"], notice["path"]) for notice in notices} >= {

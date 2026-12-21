@@ -17,7 +17,7 @@ from tests.integration.plugin_support import FIXTURE, cli, enable, invoke, manag
 @pytest.fixture
 def installed(tmp_path: Path) -> tuple[Path, Path, str]:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     result(
         tmp_path, "create", "pages/a.md", "--title", "A", "--status", "pending", "--root", str(root)
     )

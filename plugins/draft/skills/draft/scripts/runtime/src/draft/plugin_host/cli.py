@@ -16,6 +16,7 @@ from draft.confirmed_changes import ConfirmedWrite, changes_for_write, collect_c
 from draft.errors import DraftError
 from draft.graph import WikiPageProtocol
 from draft.paths import FilesystemProbe, select_managed_root
+from draft.plugin_admission import plugin_root_rejection
 from draft.plugin_host import registry
 from draft.plugin_host.capability_declarations import parse_interface_argument
 from draft.plugin_host.command_scope import CommandSnapshot, capture_command_snapshot
@@ -130,6 +131,18 @@ def add_commands(
             parser.add_argument("--invocation-id", required=True)
 
 
+def _inspect_builtin_trash_receipt(
+    root: Path, trash_id: str, expected_json: str | None
+) -> dict[str, object]:
+    from draft.plugin_host.handoff_receipts import inspect_builtin_handoff, parse_handoff_lookup
+
+    expected = None if expected_json is None else parse_handoff_lookup(expected_json)
+    return {
+        "result_type": "plugin_handoff_receipt",
+        **asdict(inspect_builtin_handoff(root, trash_id, expected)),
+    }
+
+
 def uses_batch_metadata_output(args: argparse.Namespace) -> bool:
     return args.plugin_command == "metadata-receipt" or (
         args.plugin_command == "recover-metadata" and not args.experimental
@@ -150,14 +163,22 @@ def run(
         probe=FilesystemProbe(),
     )
     root = managed.path
+    rejection = plugin_root_rejection(managed.marker)
+    if rejection is not None:
+        if (
+            rejection == "plugin.page_protocol_unsupported"
+            and managed.marker.page_protocol is WikiPageProtocol.BLOCKQUOTE
+            and action == "handoff-receipt"
+            and args.attempt is None
+        ):
+            return _inspect_builtin_trash_receipt(root, args.trash_id, args.expect), 0
+        raise DraftError(rejection, root)
     if batch_metadata:
         from draft.plugin_host.metadata_receipts import (
             read_metadata_receipt,
             recover_metadata_batch,
         )
 
-        if managed.marker.page_protocol is not WikiPageProtocol.YAML:
-            raise DraftError("plugin.page_protocol_unsupported", root)
         command = read_metadata_receipt if action == "metadata-receipt" else recover_metadata_batch
         return command(root, args.invocation_id, args.operation_id), 0
     identity = registry.wiki_identity(root)
@@ -217,13 +238,7 @@ def run(
             except DraftError as error:
                 if args.attempt is not None or error.code != "plugin.handoff_receipt_missing":
                     raise
-        from draft.plugin_host.handoff_receipts import inspect_builtin_handoff, parse_handoff_lookup
-
-        expected = None if args.expect is None else parse_handoff_lookup(args.expect)
-        return {
-            "result_type": "plugin_handoff_receipt",
-            **asdict(inspect_builtin_handoff(root, args.trash_id, expected)),
-        }, 0
+        return _inspect_builtin_trash_receipt(root, args.trash_id, args.expect), 0
     if action in ("capabilities", "select-capability"):
         from draft.plugin_host.capabilities import discover_capability, select_capability
 
@@ -411,6 +426,8 @@ def after_changes(
         )
 
         marker = read_marker(root)
+        if plugin_root_rejection(marker) is not None:
+            return []
         end = time.monotonic() + TIMEOUT_SECONDS if deadline is None else deadline
         with collect_confirmed_changes(persist_for_maintenance=True, marker=marker) as followups:
 

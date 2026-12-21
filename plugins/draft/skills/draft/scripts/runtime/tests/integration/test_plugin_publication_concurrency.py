@@ -33,7 +33,7 @@ def test_other_wiki_can_publish_before_first_wiki_records_ownership(
     a, package, plugin = counter
     enable(tmp_path, a, plugin)
     b = tmp_path / "other"
-    result(tmp_path, "init", str(b))
+    result(tmp_path, "init", str(b), "--experimental-yaml")
     result(
         tmp_path,
         "create",

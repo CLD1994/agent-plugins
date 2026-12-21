@@ -1,4 +1,4 @@
-"""以旧关系 CLI 核验多页恢复接缝；尚不代表 Wasm 可以更新插件字段。"""
+"""旧格式关系的多页提交、恢复和移页不依赖插件宿主。"""
 
 from __future__ import annotations
 
@@ -6,12 +6,10 @@ import json
 import os
 import subprocess
 import sys
-import uuid
 from pathlib import Path
 
 import pytest
 
-from draft.confirmed_changes import ChangeKind
 from draft.diagnostic_codes import OPERATION_EXTERNAL_CHANGE
 from draft.models import OperationKind, OperationPhase
 from draft.operations import (
@@ -21,7 +19,7 @@ from draft.operations import (
     read_journal,
     read_lock,
 )
-from tests.integration.plugin_support import cli, delivered, install_recorder, manage, result
+from tests.integration.plugin_support import cli, result
 from tests.integration.support import snapshot_tree
 
 PAIR = ("relation", "add", "pages/a.md", "challenges", "pages/b.md")
@@ -46,19 +44,6 @@ def wiki(tmp_path: Path) -> Path:
         )
         page = root / f"pages/{name}.md"
         page.write_bytes(page.read_bytes().replace("正文。\n".encode(), BODY))
-    plugin_id = install_recorder(tmp_path, root)
-    # 先生成通知页，使后续发布仅更新已存在的派生页。
-    manage(
-        tmp_path,
-        root,
-        "invoke",
-        plugin_id,
-        "refresh",
-        "--arguments",
-        '{"topic":"pages","target":"pages/notices.md"}',
-        "--invocation-id",
-        uuid.uuid4().hex,
-    )
     return root
 
 
@@ -74,18 +59,17 @@ def expected_pair(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_legacy_pair_confirms_both_pages_before_one_wasm_notification(
-    tmp_path: Path, wiki: Path
-) -> None:
+def test_legacy_pair_confirms_both_pages_without_wasm(tmp_path: Path, wiki: Path) -> None:
     expected = expected_pair(wiki)
     parent = (wiki / "index.md").read_bytes()
-    response = result(tmp_path, *PAIR, "--root", str(wiki))
+    response = result(tmp_path, *PAIR, "--root", str(wiki), no_wasm=True)
     assert response["changed_paths"] == ["pages/a.md", "pages/b.md"]
-    notices = delivered(wiki, response)
-    assert {(item["kind"], item["path"]) for item in notices} == {
-        (kind.value, path) for kind in (ChangeKind.UPDATED, ChangeKind.LINKS) for path in expected
-    }
-    journal = read_journal(operation_journal_path(wiki, notices[0]["operation_id"]))
+    assert "plugin_runs" not in response
+    (journal,) = (
+        j
+        for path in (wiki / ".draft/operations").glob("*/journal.json")
+        if (j := read_journal(path)).kind is OperationKind.RELATION_ADD
+    )
     assert journal.kind is OperationKind.RELATION_ADD
     assert journal.phase is OperationPhase.COMPLETED
     assert {str(mutation.path) for mutation in journal.mutations} == set(expected)
@@ -135,7 +119,6 @@ def test_legacy_pair_process_exit_recovers_once_without_success_notice(
 ) -> None:
     expected = expected_pair(wiki)
     second_before = (wiki / "pages/b.md").read_bytes()
-    notices_before = (wiki / "pages/notices.md").read_bytes()
     registry_before = snapshot_tree(tmp_path / "state")
     interrupt_after_first_page(tmp_path, wiki)
     assert (wiki / "pages/a.md").read_bytes() == expected["pages/a.md"]
@@ -146,7 +129,7 @@ def test_legacy_pair_process_exit_recovers_once_without_success_notice(
     assert journal.phase is OperationPhase.APPLYING
     assert tuple(mutation.applied for mutation in journal.mutations) == (False, False)
     assert {str(mutation.path) for mutation in journal.mutations} == set(expected)
-    assert (wiki / "pages/notices.md").read_bytes() == notices_before
+    assert not (wiki / "pages/notices.md").exists()
     assert snapshot_tree(tmp_path / "state") == registry_before
 
     recovered = result(tmp_path, "recover", "--root", str(wiki), no_wasm=True)
@@ -166,7 +149,7 @@ def test_legacy_pair_process_exit_recovers_once_without_success_notice(
     assert "plugin_runs" not in repeated
     assert snapshot_tree(wiki) == settled
     assert {name: (wiki / name).stat().st_mtime_ns for name in expected} == page_times
-    assert (wiki / "pages/notices.md").read_bytes() == notices_before
+    assert not (wiki / "pages/notices.md").exists()
     assert snapshot_tree(tmp_path / "state") == registry_before
     assert result(tmp_path, "check", "--root", str(wiki), no_wasm=True)["ok"] is True
 
@@ -207,7 +190,6 @@ def test_legacy_pair_rejects_changed_observation_before_either_write(
         else original.replace(b"\n\n" + BODY, "\n> 依赖：[依赖](a.md)\n\n".encode() + BODY)
     )
     registry_before = snapshot_tree(tmp_path / "state")
-    notices_before = (wiki / "pages/notices.md").read_bytes()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
     class ChangeAfterPlan:
@@ -229,20 +211,16 @@ def test_legacy_pair_rejects_changed_observation_before_either_write(
     assert "plugin_runs" not in response
     assert (wiki / "pages/a.md").read_bytes() == first
     assert second.read_bytes() == changed
-    assert (wiki / "pages/notices.md").read_bytes() == notices_before
+    assert not (wiki / "pages/notices.md").exists()
     assert snapshot_tree(tmp_path / "state") == registry_before
     assert read_lock(wiki) is None
 
 
-def test_disabled_recorder_preserves_legacy_move_and_plain_text(tmp_path: Path, wiki: Path) -> None:
-    paired = result(tmp_path, *PAIR, "--root", str(wiki))
-    notices = delivered(wiki, paired)
-    assert len(notices) == 4
-    plugin_id = paired["plugin_runs"][0]["plugin_id"]
-    manage(tmp_path, wiki, "disable", plugin_id)
+def test_move_preserves_legacy_relations_and_plain_text(tmp_path: Path, wiki: Path) -> None:
+    paired = result(tmp_path, *PAIR, "--root", str(wiki), no_wasm=True)
+    assert "plugin_runs" not in paired
     registry_before = snapshot_tree(tmp_path / "state")
     before = (wiki / "pages/a.md").read_bytes()
-    notices_before = (wiki / "pages/notices.md").read_bytes()
     moved = result(tmp_path, "move", "pages/b.md", "pages/c.md", "--root", str(wiki), no_wasm=True)
     assert "plugin_runs" not in moved
     assert not (wiki / "pages/b.md").exists()
@@ -250,6 +228,6 @@ def test_disabled_recorder_preserves_legacy_move_and_plain_text(tmp_path: Path, 
     assert (wiki / "pages/a.md").read_bytes() == before.replace(
         "[质疑](b.md)".encode(), "[质疑](c.md)".encode()
     )
-    assert (wiki / "pages/notices.md").read_bytes() == notices_before
+    assert not (wiki / "pages/notices.md").exists()
     assert snapshot_tree(tmp_path / "state") == registry_before
     assert result(tmp_path, "check", "--root", str(wiki), no_wasm=True)["ok"] is True

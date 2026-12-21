@@ -31,7 +31,7 @@ def test_installed_wheel_runs_counter_without_source_tree(
         timeout=30,
     )
     wiki = tmp_path / "wiki"
-    command("init", str(wiki))
+    command("init", str(wiki), "--experimental-yaml")
     for name in ("a", "b"):
         command(
             "create",
@@ -203,7 +203,7 @@ def test_installed_wheel_runs_counter_without_source_tree(
         timeout=30,
     )
     configured_root = tmp_path / "configured-wiki"
-    command("init", str(configured_root))
+    command("init", str(configured_root), "--experimental-yaml")
     command(
         "create",
         "pages/a.md",
@@ -282,7 +282,7 @@ def test_installed_wheel_runs_counter_without_source_tree(
         assert plugin(candidate, "receipt", configured_result["invocation_id"]) == configured_result
     # 同一安装包验收独立能力发现；这些样本的 run 会 trap，不能用来声称查询成功。
     capability_root = tmp_path / "capability-wiki"
-    command("init", str(capability_root))
+    command("init", str(capability_root), "--experimental-yaml")
     client_package = build_capability_package(tmp_path / "capabilities", "client", uses=(1,))
     client_id = plugin(
         capability_root,

@@ -55,7 +55,7 @@ def test_each_permission_is_required_and_uninstall_does_not_carry_grants(
     tmp_path: Path, read_first: bool
 ) -> None:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     package = build_package(tmp_path, ["pages.read", "pages.metadata.write"])
     installation = ("install", str(package), "--publisher-key", str(package / "publisher.pub"))
     plugin = manage(tmp_path, root, *installation)["plugin_id"]
@@ -85,7 +85,7 @@ def test_each_permission_is_required_and_uninstall_does_not_carry_grants(
 
 def test_grant_cannot_expand_signed_declaration(tmp_path: Path) -> None:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     package = build_package(tmp_path, ["pages.read"])
     plugin = manage(
         tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")

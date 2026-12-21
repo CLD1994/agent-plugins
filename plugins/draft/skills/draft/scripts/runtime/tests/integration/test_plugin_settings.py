@@ -30,7 +30,7 @@ def write_settings(root: Path, plugin_id: str, *, target: str = "pages/count.md"
 @pytest.fixture
 def configured(tmp_path: Path) -> tuple[Path, Path, str]:
     root = tmp_path / "wiki"
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     result(
         tmp_path, "create", "pages/a.md", "--title", "A", "--status", "pending", "--root", str(root)
     )

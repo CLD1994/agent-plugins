@@ -34,7 +34,7 @@ def installed_counter(
     subscriptions: tuple[str, ...] | None = None,
 ) -> tuple[Path, str]:
     root = tmp_path / name
-    result(tmp_path, "init", str(root))
+    result(tmp_path, "init", str(root), "--experimental-yaml")
     result(
         tmp_path, "create", "pages/a.md", "--title", "A", "--status", "pending", "--root", str(root)
     )
@@ -347,7 +347,7 @@ def test_successful_write_maintains_unmatched_pending_plugin_once(tmp_path: Path
     assert len(response["plugin_runs"]) == 1
     assert response["plugin_runs"][0]["status"] == "completed"
     assert response["plugin_runs"][0]["notices"] == []
-    assert "提案" in (root / "pages/a.md").read_text()
+    assert "status: proposed\n" in (root / "pages/a.md").read_text()
 
 
 def test_confirmed_generation_provides_maintenance_without_page_notice(tmp_path: Path) -> None:
