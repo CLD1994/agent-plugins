@@ -23,7 +23,7 @@
 | `page_path(handle,index,out,cap)` | 以从 0 开始的位置返回 Wiki 相对路径。无效句柄或下标报错。 |
 | `page_read(handle,index,out,cap)` | 返回该位置的页面内容；读取纳入本次计算的依据。 |
 | `page_links(path,n,out,cap)` | 返回 JSON 数组，每项为 `path`、`anchor`、`label`，只包括仍在获准范围内的库内 Markdown 链接。外部 URL 和页头字段不是正文链接。 |
-| `metadata_read(path,n,mode,out,cap)` | `mode=0` 返回获准页头字段的 JSON 对象；`mode=1` 返回整页字节。模式不同，记录的计算依据也不同。其他模式报错。 |
+| `metadata_read(path,n,mode,out,cap)` | `mode=0` 返回当前插件在该页拥有的字段组成的 JSON 对象；`mode=1` 返回包括原页头在内的整页字节。两种模式均要求有权读取该页。模式不同，记录的计算依据也不同。其他模式报错。 |
 | `metadata_update(json,n)` | 提交由 `{page,fields}` 对象组成的非空数组；每页最多出现一次，只能写获准的插件字段。一次调用最多提交一批，页数上限由 Wiki 配置，超限不写任何一页。成功返回 0；执行效果按原批次查询。 |
 | `publish(path,n,body,m)` | 提交一个派生页的 UTF-8 内容；Draft 核对授权、页面归属和读过的依据。成功返回该效果在本次调用中的位置（从 0 开始）；是否写出新内容与插件退出状态分别查证。 |
 | `capability_query(json,n,out,cap)` | 输入 `{name,major,scope,arguments}`；返回 `{status,result}`。非 `ok` 时 `result` 为 null，状态区分 `absent`、`ambiguous`、`unavailable` 和 `failed`。最多转交一层，提供方只能在双方授权交集内读取。 |
