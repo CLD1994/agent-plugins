@@ -8,7 +8,7 @@
 
 ## 卸载后查证旧派生页发布
 
-云端 Linux 用旧 wheel（SHA-256 `ebe37422338226ff9bcc86401aa49a71ebaaf7bb262dc573af7f33c02feaf16a`）跑签名计数插件：一笔发布已完成，另一笔在页面写完、归属尚未登记时中断。卸载后，候选 wheel（SHA-256 `061baa3cab9e8f5b28841870b3b80d9871158573daf283523e312e1648c5222e`）通过现有 `receipt --experimental --json` 读回两笔原记录。第一笔是 `published`；第二笔只确认文件写入，发布仍为 `unconfirmed`。查无调用与前两者分开，不返回效果。重复查询未加载 Wasmtime，页面和整个隔离现场的文件字节不变。该测试不改变正式 JSON、写入型恢复或授权。
+云端 Linux 用旧 wheel（SHA-256 `ebe37422338226ff9bcc86401aa49a71ebaaf7bb262dc573af7f33c02feaf16a`）跑签名计数插件：一笔发布已完成，另一笔在页面写完、归属尚未登记时中断。卸载后，候选 wheel（SHA-256 `061baa3cab9e8f5b28841870b3b80d9871158573daf283523e312e1648c5222e`）通过现有 `receipt --experimental --json` 读回两笔原记录。第一笔是 `published`；第二笔只确认文件写入，发布仍为 `unconfirmed`。查无调用与前两者分开，不返回效果。重复查询未加载 Wasmtime，页面和整个隔离现场的文件字节不变。两项新增跨版本测试通过。同一候选 wheel 在派生页发布并发、卸载与交接回执的现有测试中另有 28 项通过。该验证不改变正式 JSON、写入型恢复或授权，未在 WSL2 或 Dev Container 重跑。
 
 ## 批量写入回执的独立查证
 
