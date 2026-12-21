@@ -71,15 +71,18 @@ def paused_write(
 ) -> Generator[subprocess.Popen[str], None, None]:
     # 运行锁已经取得、Wasm 尚未计算。父进程可在确定时点发起第二个真实 CLI。
     script = """
+import time
 from draft.plugin_host import cli as plugin_cli, runner
 from draft.cli import main
 
-# 这个用例控制跨进程占用顺序；插件超时由独立用例验证。
+# 加载并运行真实模块；夹具等待其他进程期间不消耗插件执行时间。
 plugin_cli.TIMEOUT_SECONDS = 25
 run = runner.run_module
 def pause(host):
+    paused_at = time.monotonic()
     print("READY", flush=True)
     input()
+    host.deadline += time.monotonic() - paused_at
     run(host)
 runner.run_module = pause
 raise SystemExit(main())
@@ -233,6 +236,7 @@ def test_busy_generation_survives_older_completion_and_isolated_wiki(tmp_path: P
         changed = result(tmp_path, "status", "set", "pages/a.md", "proposed", "--root", str(other))
         assert changed["plugin_runs"][0]["status"] == "completed"
         first = finish(running)["plugin_runs"][0]
+    assert first["status"] == "completed", first
     assert (root / "pages/count.md").read_text().endswith("2\n")
     before = (root / "pages/count.md").stat().st_mtime_ns
     refreshed = result(tmp_path, "query", "page", "pages/a.md", "--root", str(root))["plugin_runs"]
