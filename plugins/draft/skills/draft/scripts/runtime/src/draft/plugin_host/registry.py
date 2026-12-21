@@ -25,6 +25,7 @@ from draft.plugin_host.contracts import (
     InvocationOutcome,
     InvocationRequest,
     MetadataEffectOutcome,
+    PluginABI,
     RunStatus,
     RuntimeDeclaration,
 )
@@ -257,11 +258,14 @@ def install_package(
     request_id: str | None = None,
     fingerprint: str = "",
     source: dict[str, str] | None = None,
+    abi: PluginABI = PluginABI.EXPERIMENTAL,
 ) -> dict[str, object]:
     raw, module, signature, key = package
     digest = verify_package(raw, module, signature, key)
     manifest = parse_manifest(raw)
     runtime = read_runtime(raw, manifest)
+    if runtime.abi is not abi:
+        raise DraftError("plugin.interface_incompatible")
     plugin_id = f"ed25519:{hashlib.sha256(key).hexdigest()}/{manifest.name}"
     with database(write=True) as db:
         assert db is not None
@@ -279,7 +283,9 @@ def install_package(
             if not allow_upgrade or previous["digest"] != expected:
                 raise DraftError("plugin.upgrade_unverified")
             former = _decode(previous)
-            if former.manifest.interface.split(".", 1)[0] != manifest.interface.split(".", 1)[0]:
+            if former.runtime.abi is not runtime.abi or (
+                former.manifest.interface.split(".", 1)[0] != manifest.interface.split(".", 1)[0]
+            ):
                 raise DraftError("plugin.interface_incompatible")
             grants = read_grants(state_directory(), identity, plugin_id)
             try:

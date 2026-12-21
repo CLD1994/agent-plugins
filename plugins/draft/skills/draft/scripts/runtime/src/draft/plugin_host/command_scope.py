@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from draft.errors import DraftError
 from draft.plugin_host import batch_config, registry
-from draft.plugin_host.contracts import Capability, InstalledPlugin
+from draft.plugin_host.contracts import Capability, InstalledPlugin, PluginABI
 
 
 @dataclass(frozen=True)
@@ -30,8 +31,20 @@ class CommandSnapshot:
         )
 
 
-def capture_command_snapshot(wiki: Path) -> CommandSnapshot:
-    plugins = registry.installed_plugins(wiki)
+def capture_command_snapshot(
+    wiki: Path, *, abi: PluginABI = PluginABI.EXPERIMENTAL, selector: str | None = None
+) -> CommandSnapshot:
+    installed = registry.installed_plugins(wiki)
+    plugins = tuple(plugin for plugin in installed if plugin.runtime.abi is abi)
+    if selector is not None:
+        try:
+            registry.select_plugin(wiki, selector, installed=plugins)
+        except DraftError as error:
+            if error.code == "plugin.not_installed" and any(
+                selector in (plugin.plugin_id, plugin.manifest.name) for plugin in installed
+            ):
+                raise DraftError("plugin.interface_incompatible") from error
+            raise
     page_limit = batch_config.DEFAULT_PAGES
     if any(Capability.WRITE_METADATA in plugin.runtime.capabilities for plugin in plugins):
         page_limit = batch_config.read_limit(

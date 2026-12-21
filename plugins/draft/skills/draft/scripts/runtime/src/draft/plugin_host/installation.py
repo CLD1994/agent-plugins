@@ -12,6 +12,7 @@ from typing import cast
 from draft.errors import DraftError
 from draft.plugin_host import registry
 from draft.plugin_host.call_record_files import CALL_ID, create_record, read_record, record_path
+from draft.plugin_host.contracts import PluginABI
 from draft.plugin_host.install_sources import RemoteSource, fetch_budget
 from draft.plugin_host.package import read_package, read_package_file
 
@@ -68,6 +69,7 @@ def install(
     upgrade: bool,
     request_id: str | None,
     expected: str | None,
+    abi: PluginABI = PluginABI.EXPERIMENTAL,
 ) -> dict[str, object]:
     identity = registry.wiki_identity(wiki)
     if request_id is not None and not CALL_ID.fullmatch(request_id):
@@ -76,11 +78,13 @@ def install(
         expected is not None and not re.fullmatch("[0-9a-f]{64}", expected)
     ):
         raise DraftError("plugin.source_invalid")
+    scope = abi.encode() + b"\0" if abi is PluginABI.FORMAL else b""
     if isinstance(package, Path):
         content = read_package(package, key_path)
         registry.require_wiki_identity(wiki, identity)
         fingerprint = hashlib.sha256(
-            json.dumps([str(package.resolve()), upgrade, expected]).encode()
+            scope
+            + json.dumps([str(package.resolve()), upgrade, expected]).encode()
             + b"".join(hashlib.sha256(part).digest() for part in content)
         ).hexdigest()
         if request_id is not None:
@@ -95,6 +99,7 @@ def install(
             expected=expected,
             request_id=request_id,
             fingerprint=fingerprint,
+            abi=abi,
         )
     if request_id is None:
         raise DraftError("plugin.source_invalid")
@@ -102,7 +107,7 @@ def install(
     if len(key) != 32:
         raise DraftError("plugin.package_invalid")
     fingerprint = hashlib.sha256(
-        json.dumps([asdict(package), upgrade, expected], sort_keys=True).encode() + key
+        scope + json.dumps([asdict(package), upgrade, expected], sort_keys=True).encode() + key
     ).hexdigest()
     directory = registry.state_directory()
     path = record_path(directory, identity, "install-sources", request_id)
@@ -129,4 +134,5 @@ def install(
         request_id=request_id,
         fingerprint=fingerprint,
         source=source,
+        abi=abi,
     )

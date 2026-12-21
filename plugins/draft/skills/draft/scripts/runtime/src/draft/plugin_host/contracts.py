@@ -7,13 +7,17 @@ from enum import StrEnum
 
 from draft.plugin_host.manifest import CommandDeclaration, PluginManifest
 
-ABI = "draft_experimental_1"
 MAX_MODULE = 4 * 1024 * 1024
 MAX_BYTES = 1024 * 1024
 MAX_PAGES = 10000
 FUEL = 10_000_000
 MEMORY_BYTES = 16 * 1024 * 1024
 TIMEOUT_SECONDS = 5.0
+
+
+class PluginABI(StrEnum):
+    FORMAL = "draft_1"
+    EXPERIMENTAL = "draft_experimental_1"
 
 
 class Capability(StrEnum):
@@ -99,6 +103,7 @@ class RuntimeDeclaration:
     provides: tuple[ProvidedCapability, ...] = ()
     publishes_notices: tuple[CapabilityInterface, ...] = ()
     maintenance: bool = False
+    abi: PluginABI = PluginABI.EXPERIMENTAL
 
 
 @dataclass(frozen=True)

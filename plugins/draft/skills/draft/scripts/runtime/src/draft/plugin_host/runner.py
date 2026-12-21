@@ -14,7 +14,7 @@ import wasmtime
 
 from draft.errors import DraftError
 from draft.plugin_host.compile_cache import compilation_config
-from draft.plugin_host.contracts import ABI, FUEL, MAX_BYTES, MEMORY_BYTES, Capability
+from draft.plugin_host.contracts import FUEL, MAX_BYTES, MEMORY_BYTES, Capability
 from draft.plugin_host.host import HostSession
 from draft.plugin_host.paths import permits_read
 
@@ -172,7 +172,7 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
                         raise wasmtime.Trap(failure.code) from error
 
                 linker.define_func(
-                    ABI,
+                    host.plugin.runtime.abi,
                     name,
                     wasmtime.FuncType([wasmtime.ValType.i32()] * arity, [wasmtime.ValType.i32()]),
                     guarded,

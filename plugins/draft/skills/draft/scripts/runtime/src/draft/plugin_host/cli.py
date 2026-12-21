@@ -24,6 +24,7 @@ from draft.plugin_host.contracts import (
     TIMEOUT_SECONDS,
     InvocationOutcome,
     InvocationRequest,
+    PluginABI,
     PublicationConsent,
     RunStatus,
 )
@@ -172,7 +173,7 @@ def run(
 ) -> tuple[dict[str, object], int]:
     action = cast(str, args.plugin_command)
     compact = uses_compact_plugin_output(args)
-    if not compact and not args.experimental:
+    if not compact and action not in ("install", "invoke") and not args.experimental:
         raise DraftError("plugin.experimental_required")
     managed = select_managed_root(
         explicit=args.root,
@@ -225,6 +226,7 @@ def run(
             upgrade=args.upgrade,
             request_id=args.install_id,
             expected=args.expect_installed,
+            abi=PluginABI.EXPERIMENTAL if args.experimental else PluginABI.FORMAL,
         ), 0
     if action == "install-receipt":
         from draft.plugin_host.installation import inspect_install
@@ -361,7 +363,11 @@ def run(
         request = InvocationRequest(
             args.plugin_id, args.entry, arguments, args.invocation_id, takeover=takeover
         )
-        snapshot = capture_command_snapshot(root)
+        snapshot = capture_command_snapshot(
+            root,
+            abi=PluginABI.EXPERIMENTAL if args.experimental else PluginABI.FORMAL,
+            selector=request.plugin_id,
+        )
         deadline = time.monotonic() + TIMEOUT_SECONDS
         yaml_wiki = read_marker(root).page_protocol is WikiPageProtocol.YAML
         with collect_confirmed_changes(

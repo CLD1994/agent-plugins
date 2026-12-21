@@ -16,7 +16,7 @@ from draft.plugin_host.capability_declarations import (
     parse_capability_declarations,
     parse_interface_argument,
 )
-from draft.plugin_host.contracts import ABI, MAX_MODULE, Capability, RuntimeDeclaration
+from draft.plugin_host.contracts import MAX_MODULE, Capability, PluginABI, RuntimeDeclaration
 from draft.plugin_host.manifest import PluginManifest
 from draft.plugin_host.settings import parse_declarations
 
@@ -35,8 +35,10 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         "notification",
     }:
         raise DraftError("plugin.package_invalid")
-    if data["abi"] != ABI:
-        raise DraftError("plugin.interface_incompatible")
+    try:
+        abi = PluginABI(data["abi"])
+    except (ValueError, TypeError) as error:
+        raise DraftError("plugin.interface_incompatible") from error
     capabilities = data["required_capabilities"]
     subscriptions = data["subscriptions"]
     if not isinstance(capabilities, list) or not isinstance(subscriptions, list):
@@ -99,6 +101,7 @@ def read_runtime(body: bytes, manifest: PluginManifest) -> RuntimeDeclaration:
         provides,
         events,
         maintenance,
+        abi,
     )
 
 
