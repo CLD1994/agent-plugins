@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -91,7 +92,9 @@ def registry_server() -> Iterator[tuple[str, dict[str, bytes], list[str]]]:
 
 
 @pytest.fixture
-def bundle(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
+def bundle(tmp_path: Path, request: pytest.FixtureRequest) -> tuple[Path, Path, Path, Path]:
+    if getattr(request, "param", False):
+        request.getfixturevalue("formal_plugin_packages")
     root = tmp_path / "wiki"
     result(tmp_path, "init", str(root), "--experimental-yaml")
     package = tmp_path / "test-package"
@@ -127,6 +130,7 @@ def _npm(responses: dict[str, bytes], origin: str, archive: bytes) -> None:
     responses["/sample.tgz"] = archive
 
 
+@pytest.mark.parametrize("bundle", [False, True], ids=["experimental", "formal"], indirect=True)
 def test_three_sources_share_signed_identity_without_enabling_or_running(
     tmp_path: Path,
     bundle: tuple[Path, Path, Path, Path],
@@ -154,9 +158,24 @@ def test_three_sources_share_signed_identity_without_enabling_or_running(
     assert result(tmp_path, *_receipt(root, npm_id), no_wasm=True) == npm
     assert result(tmp_path, *npm_args, no_wasm=True) == npm
     assert requests == ["/sample/1.0.0", "/sample.tgz"]
-    commands = result(
-        tmp_path, "plugin", "commands", "--root", str(root), "--experimental", no_wasm=True
-    )
+    formal = os.environ.get("DRAFT_TEST_FORMAL_PACKAGES") == "1"
+    if formal:
+        for expected in (local, git, npm):
+            receipt = result(
+                tmp_path,
+                "plugin",
+                "install-receipt",
+                expected["install_id"],
+                "--root",
+                str(root),
+                no_wasm=True,
+            )
+            assert receipt == {
+                field: expected[field]
+                for field in ("install_id", "status", "source", "plugin_id", "digest")
+            }
+    channel = () if formal else ("--experimental",)
+    commands = result(tmp_path, "plugin", "commands", "--root", str(root), *channel, no_wasm=True)
     assert commands["commands"] and all(not x["enabled"] for x in commands["commands"])
 
 
