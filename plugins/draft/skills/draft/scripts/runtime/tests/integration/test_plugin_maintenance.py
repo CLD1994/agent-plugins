@@ -69,8 +69,11 @@ def paused_write(
 ) -> Generator[subprocess.Popen[str], None, None]:
     # 运行锁已经取得、Wasm 尚未计算。父进程可在确定时点发起第二个真实 CLI。
     script = """
-from draft.plugin_host import runner
+from draft.plugin_host import cli as plugin_cli, runner
 from draft.cli import main
+
+# 这个用例控制跨进程占用顺序；插件超时由独立用例验证。
+plugin_cli.TIMEOUT_SECONDS = 25
 run = runner.run_module
 def pause(host):
     print("READY", flush=True)

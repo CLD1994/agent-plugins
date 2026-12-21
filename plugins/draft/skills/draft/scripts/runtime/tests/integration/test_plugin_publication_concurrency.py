@@ -56,7 +56,10 @@ def test_other_wiki_can_publish_before_first_wiki_records_ownership(
     guard = """
 import time
 from pathlib import Path
-from draft.plugin_host import host
+from draft.plugin_host import cli as plugin_cli, host
+
+# 为另一真实 CLI 的读回留时间；本用例核对锁范围而非超时预算。
+plugin_cli.TIMEOUT_SECONDS = 25
 execute = host.execute_plan
 def pause_after_page_commit(plan):
     result = execute(plan)
