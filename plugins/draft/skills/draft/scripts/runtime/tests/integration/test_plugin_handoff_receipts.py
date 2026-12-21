@@ -321,7 +321,7 @@ def test_evidence_change_during_read_does_not_return_old_not_started(
     assert receipt(tmp_path, root, trash_id)["status"] == HandoffStatus.UNCONFIRMED
 
 
-def test_experimental_gate_and_help_do_not_advance_lifecycle(
+def test_legacy_root_rejection_and_help_do_not_advance_lifecycle(
     tmp_path: Path, pending: tuple[Path, str, str, dict[str, bytes]]
 ) -> None:
     root, trash_id, _, _ = pending
@@ -341,5 +341,5 @@ def test_experimental_gate_and_help_do_not_advance_lifecycle(
         guard=READ_ONLY_GUARD,
     )
     assert rejected.returncode == 2
-    assert json.loads(rejected.stdout)["error"]["code"] == "plugin.experimental_required"
+    assert json.loads(rejected.stdout) == {"error": {"code": "plugin.page_protocol_unsupported"}}
     assert (snapshot_tree(root), snapshot_tree(tmp_path / "data")) == before
