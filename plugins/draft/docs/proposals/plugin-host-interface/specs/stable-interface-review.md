@@ -1,16 +1,39 @@
-# 首版插件接口评审清单
+# Draft 首版插件命令与结果
 
 [提案](../proposal.md) · [首版行为规格](plugin-host.md#首版支持的-wiki) · [开发分支实验接口](experimental-yaml.md) · [对抗评审](adversarial-interface-review.md) · [安装设计评审](package-sources-review.md)
 
-**已确定的范围：** 正式插件只支持已登记、使用 YAML 页头的 Wiki。旧格式 Wiki 不需要迁移来维持原有核心能力。本文整理需要冻结的接口，不是正式接口文档，也不表示版本已经发布。
+**已确定的范围：** 正式插件只支持已登记、使用 YAML 页头的 Wiki。旧格式 Wiki 不需要迁移来维持原有核心能力。本页说明命令和返回结果；发布状态见提案。
 
 正式安装和运行使用 `draft_1`，不需要 `--experimental`。实验包只在显式兼容入口受理，不参与核心自动调度。已经发生的旧操作仍可按原编号查证；需要恢复时，由 Agent 显式请求。下文列出验收范围，发布状态以同包验收为准。
+
+## 准备 Wiki、安装并运行插件
+
+使用已登记的 YAML Wiki。已有这样的 Wiki 时，直接从插件安装开始。要从空目录创建一个，用 `draft init ROOT --experimental-yaml`。这个参数只为**新 Wiki**选择 YAML 页头并登记；它不会迁移旧 Wiki，也不会安装、启用或授权插件。旧格式 Wiki 可以继续用原来的核心命令。
+
+以下例子使用主题计数插件。将 `ROOT`、`PACKAGE`、`PUBLISHER_KEY` 和 `PLUGIN_ID` 换成实际路径与标识。公钥由维护者独立核实，不从下载源自动信任。
+
+1. 安装已签名的正式包：`draft plugin install PACKAGE --publisher-key PUBLISHER_KEY --root ROOT --json`。记录返回的完整 `plugin_id`。安装不启用，也不授予权限。
+2. 查看插件提供的命令和参数：`draft plugin commands --root ROOT --json`。它不会运行插件。也可在安装前使用 `draft plugin inspect MANIFEST --json` 查看本地清单；这不是验签，也不需要 Wiki。
+3. 分别启用并按用途授权。例如，允许计数器读取 `pages/` 并发布 `pages/count.md`：
+   ```sh
+   draft plugin enable "$PLUGIN_ID" --root "$ROOT" --json
+   draft plugin grant "$PLUGIN_ID" --read pages --publish pages/count.md --root "$ROOT" --json
+   ```
+4. 保存一个新的 32 位十六进制调用编号，再运行清单声明的命令。例如：
+   ```sh
+   draft plugin invoke "$PLUGIN_ID" refresh \
+     --arguments '{"topic":"pages","target":"pages/count.md"}' \
+     --invocation-id "$INVOCATION_ID" --root "$ROOT" --json
+   ```
+5. 结果丢失或未确认时，用 `draft plugin receipt INVOCATION_ID --root ROOT --json` 查原调用。确认派生页已发布后，再用文件读取工具打开正文；已查到文件不等于本次发布已确认。只有需要补办原操作时才走对应恢复命令。
+
+`--experimental` 选择插件的实验兼容入口，和初始化 Wiki 的 `--experimental-yaml` 不是同一个开关。用正式包按上述步骤工作时，不传 `--experimental`。
 
 ## Agent 使用的命令
 
 下表命令都以 `draft plugin` 开头。根目录由 `--root` 或核心既有选根规则确定；机器可读调用使用 `--json`。帮助可以列出用法，但不能因为打印帮助就访问 Wiki 或启动插件。
 
-| 用途 | 候选命令与关键参数 | 要核对的可观察行为 |
+| 用途 | 命令与关键参数 | 行为 |
 | --- | --- | --- |
 | 安装、显式升级 | `install PACKAGE --publisher-key KEY`；互斥来源 `--git URL --ref REV [--subdir DIR]`、`--npm NAME@VERSION [--registry URL]`，远端需 `--install-id ID32`，升级再传 `--upgrade --expect-installed SHA256` | 三种来源共用签名、身份与授权校验。结果包含核验后的包摘要、来源及安装 ID；安装不启用、不授权，升级不能扩大原授权。[来源契约](package-sources-review.md)。 |
 | 命令发现、生命周期 | `commands`；`enable`、`disable` 加插件 ID；`uninstall ID [--uninstall-id ID32]` | 发现返回清单、参数与效果说明，不加载 Wasm；停用不撤权，卸载撤销执行资格但保留设置、派生页与查证证据。有请求 ID 的卸载可独立查证与恢复清理，旧操作不能影响重装后的授权。 |
@@ -21,11 +44,11 @@
 
 ## 机器可读结果和错误
 
-| 结果 | 候选字段和语义 | 发布前要验证 |
+| 结果 | 字段和语义 | 如何判断 |
 | --- | --- | --- |
-| 已受理插件调用 | `plugin_id`、`invocation_id`、`status`、`effects`、`error`、`notices`、`details`；运行状态为 `completed`、`failed`、`busy`、`unconfirmed` | 调用成功不是文件或外部动作成功。核心操作、运行结果、单项效果和证据分别读。候选实现对 `invoke` 已完成返回 0，其余运行状态返回 3；查证读到未确认的效果不等于查证命令失败。 |
+| 已受理插件调用 | `plugin_id`、`invocation_id`、`status`、`effects`、`error`、`notices`、`details`；运行状态为 `completed`、`failed`、`busy`、`unconfirmed` | 调用成功不是文件或外部动作成功。核心操作、运行结果、单项效果和证据分别读。`invoke` 已完成返回 0，其余已受理的运行状态返回 3；查询命令成功读到未确认的效果仍返回 0。 |
 | 独立效果 | 发布用目标路径和操作 ID；批量写用完整目标清单和同一操作 ID；交接用回收条目和尝试标识 | 写入、未改、拒绝、未写、回滚、未确认不能折叠为布尔值。只有证明未写且原尝试不能再写，才允许结案为未写。 |
-| 请求不能受理或无法执行 | 优先评审候选错误码：根或页头 `plugin.root_scope_unverified`、`plugin.page_protocol_unsupported`；身份 `plugin.not_installed`、`plugin.ambiguous`；权限/启停 `plugin.permission_denied`、`plugin.disabled`；兼容 `plugin.interface_incompatible`、`plugin.capability_unsupported`；证据 `plugin.sources_changed` | 按「触发条件 → 退出码 → JSON 外壳与字段 → Agent 下一步」冻结。尤其不能把命令外层 `error.code` 与调用结果内的 `error`、或者超时与未写入混为一谈。上述列表是优先审查项，不是完整错误码承诺。 |
+| 请求不能受理或无法执行 | 常见错误码：根或页头 `plugin.root_scope_unverified`、`plugin.page_protocol_unsupported`；身份 `plugin.not_installed`、`plugin.ambiguous`；权限/启停 `plugin.permission_denied`、`plugin.disabled`；兼容 `plugin.interface_incompatible`、`plugin.capability_unsupported`；证据 `plugin.sources_changed` | 命令拒绝时读取 `error.code`；已受理的 `invoke` 中，`error` 描述插件运行，已确认的 `effects` 仍有效。超时不代表未写入。这里仅列出常见错误。 |
 
 ## 插件包、通知与 Wasm 导入
 
@@ -38,17 +61,13 @@
 
 首版允许已登记的 YAML Wiki 使用正式插件。旧格式 Wiki 继续使用核心操作，包括原有查询触发的内置回收，但不启动插件，也不推进插件维护。无根帮助和指定本地清单的静态检查不需要登记 Wiki；它们不列出某个 Wiki 的安装状态，也不启动插件。根资格只判断能否进入，不能替代每条命令的授权或包兼容检查。
 
-### 当前安装包的对照
+### 根资格对照
 
-2026 年 12 月 21 日，在云端 Linux 用独立安装包（SHA-256 `ebe37422338226ff9bcc86401aa49a71ebaaf7bb262dc573af7f33c02feaf16a`）和三个新建隔离目录复测。无插件安装，回执编号为不存在的测试编号。以下只证明实际入口先判断什么，不代表有旧回执时可以恢复，也不是正式版验收。
-
-| 目录 | 不加 `--experimental` | 加 `--experimental` |
-| --- | --- | --- |
-| 已登记 YAML | 命令发现与回执查询都报 `plugin.experimental_required` | 命令发现成功并返回空表；回执查询报告不存在。 |
-| 已登记旧格式 | 两条命令都报 `plugin.experimental_required` | 命令发现和回执查询均进入处理，结果同上。 |
-| 未登记 | 两条命令都报 `plugin.experimental_required` | 两条命令均报告缺少登记。 |
-
-源码另显示，核心命令的插件自动调度条件仍接纳已登记的旧格式；本次没有在旧格式库安装参考插件来验证实际触发。正式验收要同时覆盖显式和自动两条路径，不能只删命令行开关。根资格拒绝后，应验文件、授权、插件登记和待维护记录不变；旧库核心查询仍能按原约定处理内置回收。
+| Wiki | 正式插件行为 |
+| --- | --- |
+| 已登记并启用 YAML 页头 | 可进入管理、调用、查证和恢复；仍分别核对插件身份、版本和权限。 |
+| 已登记旧格式 | 不启用正式插件；核心功能及旧内置回收的兼容查证仍可用。 |
+| 未登记、候选根或未启用 YAML 页头 | 拒绝对应的正式插件操作，不建立插件状态。 |
 
 ### 升级后查证实验版操作
 
@@ -106,6 +125,6 @@ Agent 用回执决定能否继续依赖这批写入，或是否需要等待和�
 
 显式保留的实验管理入口继续保持原有登记操作和输出结构，不改变正式执行、自动调度或正式的能力转交边界。只有已登记并启用 YAML 的 Wiki 可进入正式插件管理。
 
-## 评审之后
+## Wasm 插件作者
 
-先关闭[对抗评审](adversarial-interface-review.md)的阻断项，确认三来源的安装契约、正式命令、导入模块与过渡规则。再按[任务 12](../../../../../../.scratch/draft-plugin-host/issues/12-stable-interface-review.md)把它们变成同包验收：已登记 YAML 正向；旧格式和未登记根反向；旧日用核心行为回归。贴上可重新核验的候选包与命令证据后，才可提出冻结和发布。
+清单、签名包和来源验证见[安装包契约](package-sources-review.md)，宿主函数及可用能力见[Wasm 调用约定](wasm-call-contract.md)。不要依赖内部记录的字段或存放位置。
