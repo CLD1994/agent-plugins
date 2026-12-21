@@ -1594,18 +1594,18 @@ def main(
     if command == "plugin":
         import sqlite3
 
-        from draft.plugin_host.cli import run, uses_batch_metadata_output
+        from draft.plugin_host.cli import run, uses_compact_plugin_output
 
         try:
             payload, code = run(args, cwd, env)
         except DraftError as error:
-            if json_mode and uses_batch_metadata_output(args):
+            if json_mode and uses_compact_plugin_output(args):
                 _emit({"error": {"code": error.code}}, True, "")
             else:
                 _emit_error(error, json_mode)
             return _exit_for_error(error)
         except (OSError, sqlite3.Error):
-            if json_mode and uses_batch_metadata_output(args):
+            if json_mode and uses_compact_plugin_output(args):
                 _emit({"error": {"code": "plugin.host_io_failed"}}, True, "")
             else:
                 _emit_error(DraftError("plugin.host_io_failed"), json_mode)

@@ -205,7 +205,7 @@ def test_restart_keeps_unknown_or_finalizes_accepted_without_second_delivery(
     monkeypatch: pytest.MonkeyPatch,
     boundary: str,
 ) -> None:
-    root, expired, _, expected = pending
+    root, expired, retained, expected = pending
     _isolated_home(tmp_path, monkeypatch)
     plugin = _install(tmp_path, root)
     prelude = """
@@ -232,10 +232,29 @@ def interrupted(*args, **kwargs):
     assert receipt["status"] == (
         "accepted" if boundary == "accepted-before-reply" else "unconfirmed"
     )
+    query = ("plugin", "handoff-receipt", expired, "--root", str(root))
+    assert result(tmp_path, *query, no_wasm=True) == {
+        "trash_id": expired,
+        "attempt": claim.attempt,
+        "status": receipt["status"],
+    }
+    wrong = cli(tmp_path, *query, "--attempt", "f" * 32, no_wasm=True)
+    assert wrong.returncode != 0
+    assert json.loads(wrong.stdout) == {"error": {"code": "plugin.handoff_lookup_mismatch"}}
+    builtin = cli(
+        tmp_path, "plugin", "handoff-receipt", retained, "--root", str(root), no_wasm=True
+    )
+    assert builtin.returncode != 0
+    assert json.loads(builtin.stdout) == {"error": {"code": "plugin.handoff_receipt_missing"}}
     recovered = result(tmp_path, "plugin", "recover-handoff", *locator, no_wasm=True)
     assert recovered["status"] == (
         "confirmed" if boundary == "accepted-before-reply" else "unconfirmed"
     )
+    assert result(tmp_path, *query, "--attempt", claim.attempt, no_wasm=True) == {
+        "trash_id": expired,
+        "attempt": claim.attempt,
+        "status": recovered["status"],
+    }
     assert result(tmp_path, "plugin", "recover-handoff", *locator, no_wasm=True) == recovered
     if boundary == "accepted-before-reply":
         read_received(tmp_path, root, expired, expected)

@@ -87,6 +87,14 @@ registry.database = stop_before_commit
     _stop_before_cleanup(tmp_path, wiki, identity, _AFTER)
     pending = _receipt(tmp_path, wiki, _AFTER)
     assert pending["registration_removed"] is True and pending["grant_cleanup"] == "pending"
+    formal = ("plugin", "uninstall-receipt", _AFTER, "--root", str(wiki))
+    assert result(tmp_path, *formal, no_wasm=True) == {
+        "uninstall_id": _AFTER,
+        "plugin_id": identity,
+        "status": "removed",
+        "grant_cleanup": "pending",
+        "cache_cleanup": "deferred",
+    }
     assert _receipt(tmp_path, wiki, _AFTER) == pending
     assert result(tmp_path, "plugin", "commands", *_scope(wiki), no_wasm=True)["commands"] == []
     assert grant.read_bytes() == old_grant
@@ -132,6 +140,16 @@ def test_old_uninstall_cannot_remove_fresh_grant_or_repeat_removal(
     renewed = grant.read_bytes()
     recovered = _recover(tmp_path, wiki, _AFTER)
     assert recovered["grant_cleanup"] == "superseded"
+    assert result(
+        tmp_path, "plugin", "uninstall-receipt", _AFTER, "--root", str(wiki), no_wasm=True
+    ) == {
+        "uninstall_id": _AFTER,
+        "plugin_id": identity,
+        "status": "removed",
+        "grant_cleanup": "superseded",
+        "cache_cleanup": "superseded",
+    }
+    assert grant.read_bytes() == renewed
     retry = result(
         tmp_path,
         "plugin",

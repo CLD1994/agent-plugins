@@ -182,6 +182,14 @@ RemoteSource.read = interrupted
     assert stopped.returncode == 89
     pinned = result(tmp_path, *_receipt(root, request), no_wasm=True)
     assert pinned["status"] == "unconfirmed" and pinned["source"]["commit"] == old
+    assert result(tmp_path, *_receipt(root, request)[:-1], no_wasm=True) == {
+        "install_id": request,
+        "status": "unconfirmed",
+        "source": pinned["source"],
+    }
+    absent = cli(tmp_path, *_receipt(root, uuid.uuid4().hex)[:-1], no_wasm=True)
+    assert absent.returncode != 0
+    assert json.loads(absent.stdout) == {"error": {"code": "plugin.install_receipt_missing"}}
     _git(repo, "rm", "dist/manifest.json")
     _git(repo, "commit", "-m", "No prebuilt package")
     _git(repo, "tag", "-f", "v1")
@@ -240,6 +248,13 @@ registry.install_package = interrupted
     repo.rename(tmp_path / "moved-repository")
     confirmed = result(tmp_path, *_receipt(root, request), no_wasm=True)
     assert confirmed["status"] == "installed"
+    assert result(tmp_path, *_receipt(root, request)[:-1], no_wasm=True) == {
+        "install_id": request,
+        "status": "installed",
+        "plugin_id": confirmed["plugin_id"],
+        "digest": confirmed["digest"],
+        "source": confirmed["source"],
+    }
     assert result(tmp_path, *args, no_wasm=True) == confirmed
 
 

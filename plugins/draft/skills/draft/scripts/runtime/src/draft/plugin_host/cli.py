@@ -56,9 +56,12 @@ def add_commands(
         "handoff-receipt",
         "recover-handoff",
     ):
-        help_text = (
-            "只读查证一次批量页头写入" if name == "metadata-receipt" else f"实验插件入口：{name}"
-        )
+        help_text = {
+            "metadata-receipt": "只读查证一次批量页头写入",
+            "install-receipt": "只读查证安装请求",
+            "uninstall-receipt": "只读查证卸载请求",
+            "handoff-receipt": "只读查证插件交接",
+        }.get(name, f"实验插件入口：{name}")
         parser = subparsers.add_parser(name, parents=[shared], help=help_text)
         parser.add_argument("--root", help="隔离的已登记 Wiki")
         if name != "metadata-receipt":
@@ -143,9 +146,13 @@ def _inspect_builtin_trash_receipt(
     }
 
 
-def uses_batch_metadata_output(args: argparse.Namespace) -> bool:
-    return args.plugin_command == "metadata-receipt" or (
-        args.plugin_command == "recover-metadata" and not args.experimental
+_FORMAL_READ_RECEIPTS = frozenset({"install-receipt", "uninstall-receipt", "handoff-receipt"})
+
+
+def uses_compact_plugin_output(args: argparse.Namespace) -> bool:
+    action = args.plugin_command
+    return action == "metadata-receipt" or (
+        not args.experimental and action in (*_FORMAL_READ_RECEIPTS, "recover-metadata")
     )
 
 
@@ -153,8 +160,8 @@ def run(
     args: argparse.Namespace, cwd: Path, environ: Mapping[str, str]
 ) -> tuple[dict[str, object], int]:
     action = cast(str, args.plugin_command)
-    batch_metadata = uses_batch_metadata_output(args)
-    if not batch_metadata and not args.experimental:
+    compact = uses_compact_plugin_output(args)
+    if not compact and not args.experimental:
         raise DraftError("plugin.experimental_required")
     managed = select_managed_root(
         explicit=args.root,
@@ -170,10 +177,11 @@ def run(
             and managed.marker.page_protocol is WikiPageProtocol.BLOCKQUOTE
             and action == "handoff-receipt"
             and args.attempt is None
+            and args.experimental
         ):
             return _inspect_builtin_trash_receipt(root, args.trash_id, args.expect), 0
         raise DraftError(rejection, root)
-    if batch_metadata:
+    if compact and action in ("metadata-receipt", "recover-metadata"):
         from draft.plugin_host.metadata_receipts import (
             read_metadata_receipt,
             recover_metadata_batch,
@@ -183,10 +191,49 @@ def run(
         return command(root, args.invocation_id, args.operation_id), 0
     identity = registry.wiki_identity(root)
     if action == "install":
-        plugin_id = registry.install(
-            root, cwd / args.package, cwd / args.publisher_key, allow_upgrade=args.upgrade
-        )
-        return {"result_type": "plugin_install", "plugin_id": plugin_id}, 0
+        from draft.plugin_host.install_sources import DEFAULT_REGISTRY, RemoteSource
+        from draft.plugin_host.installation import install
+
+        package: Path | RemoteSource
+        if args.git is not None:
+            if args.ref is None or args.registry is not None:
+                raise DraftError("plugin.source_invalid")
+            package = RemoteSource.git(args.git, args.ref, args.subdir or "", cwd)
+        elif args.npm is not None:
+            if args.ref is not None or args.subdir is not None:
+                raise DraftError("plugin.source_invalid")
+            package = RemoteSource.npm(args.registry or DEFAULT_REGISTRY, args.npm)
+        else:
+            if any(value is not None for value in (args.ref, args.subdir, args.registry)):
+                raise DraftError("plugin.source_invalid")
+            package = cwd / args.package
+        return install(
+            root,
+            package,
+            cwd / args.publisher_key,
+            upgrade=args.upgrade,
+            request_id=args.install_id,
+            expected=args.expect_installed,
+        ), 0
+    if action == "install-receipt":
+        from draft.plugin_host.installation import inspect_install
+
+        receipt = inspect_install(root, args.install_id)
+        if not compact:
+            return receipt, 0
+        status = receipt["status"]
+        if status == "not_recorded":
+            raise DraftError("plugin.install_receipt_missing")
+        if status not in ("installed", "unconfirmed"):
+            raise DraftError("plugin.state_invalid")
+        payload = {
+            "install_id": args.install_id,
+            "status": status,
+            "source": receipt["source"],
+        }
+        if status == "installed":
+            payload.update(plugin_id=receipt["plugin_id"], digest=receipt["digest"])
+        return payload, 0
     if action == "commands":
         return {
             "result_type": "plugin_commands",
@@ -226,6 +273,15 @@ def run(
     if action in ("handoff-receipt", "recover-handoff"):
         from draft.plugin_host.handoff import inspect_handoff, recover_handoff
 
+        if compact:
+            if args.expect is not None:
+                raise DraftError("plugin.handoff_lookup_invalid")
+            handoff = inspect_handoff(root, args.trash_id, args.attempt)
+            return {
+                "trash_id": handoff.trash_id,
+                "attempt": handoff.attempt,
+                "status": handoff.status,
+            }, 0
         if action == "recover-handoff":
             return {
                 "result_type": "plugin_handoff_receipt",
@@ -308,6 +364,14 @@ def run(
             receipt = uninstallation.recover_uninstall(root, receipt.uninstall_id, identity)
         elif action == "uninstall-receipt":
             receipt = uninstallation.read_uninstall_receipt(root, args.uninstall_id)
+            if compact:
+                return {
+                    "uninstall_id": receipt.uninstall_id,
+                    "plugin_id": receipt.plugin_id,
+                    "status": "removed",
+                    "grant_cleanup": receipt.grant_cleanup,
+                    "cache_cleanup": receipt.cache_cleanup,
+                }, 0
         else:
             receipt = uninstallation.recover_uninstall(root, args.uninstall_id, identity)
         return {
