@@ -69,6 +69,10 @@ def test_batch_receipt_is_read_only_across_processes(tmp_path: Path, state: str)
         expected["reason"] = "insufficient_evidence"
     assert read.returncode == 0, read.stdout + read.stderr
     assert json.loads(read.stdout) == expected
+    total = result(tmp_path, "plugin", "receipt", METADATA_INVOCATION_ID, *scope, no_wasm=True)
+    assert total["status"] == ("completed" if state == "updated" else "unconfirmed")
+    assert total["effects"] == [{"kind": "metadata", **expected}]
+    assert "metadata_evidence" not in total
     for invocation, op in [(METADATA_INVOCATION_ID, "f" * 32), ("e" * 32, operation)]:
         missing = cli(tmp_path, "plugin", "metadata-receipt", invocation, op, *scope, no_wasm=True)
         assert missing.returncode != 0

@@ -96,6 +96,24 @@ def test_publication_receipt_remains_readable_after_uninstall(
         else:
             assert receipt["effects"][0]["status"] == "published"
             assert "publication_evidence" not in receipt
+    total = result(tmp_path, "plugin", "receipt", _INVOCATION, *scope[:-1], no_wasm=True)
+    expected = {
+        "kind": "publication",
+        "operation_id": original["effects"][0]["operation_id"],
+        "target": _TARGET,
+        "status": "unconfirmed" if interrupted else "published",
+    }
+    if interrupted:
+        expected["reason"] = "file_write_confirmed"
+    assert total == {
+        "invocation_id": _INVOCATION,
+        "plugin_id": original["plugin_id"],
+        "status": "unconfirmed" if interrupted else "completed",
+        "effects": [expected],
+    }
+    absent = cli(tmp_path, "plugin", "receipt", "b" * 32, *scope[:-1], no_wasm=True)
+    assert absent.returncode != 0
+    assert json.loads(absent.stdout) == {"error": {"code": "plugin.receipt_missing"}}
     missing = cli(tmp_path, "plugin", "receipt", "b" * 32, *scope, no_wasm=True)
     assert missing.returncode != 0
     error = json.loads(missing.stdout)

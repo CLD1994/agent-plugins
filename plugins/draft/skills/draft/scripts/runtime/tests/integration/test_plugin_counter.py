@@ -595,6 +595,7 @@ def test_wasm_capability_and_budget_limits(
         tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
     )["plugin_id"]
     enable(tmp_path, root, plugin_id)
+    invocation = uuid.uuid4().hex
     failed = cli(
         tmp_path,
         "plugin",
@@ -604,13 +605,21 @@ def test_wasm_capability_and_budget_limits(
         "--arguments",
         '{"topic":"pages","target":"pages/count.md"}',
         "--invocation-id",
-        uuid.uuid4().hex,
+        invocation,
         "--root",
         str(root),
         "--experimental",
     )
     assert failed.returncode == 3
     assert json.loads(failed.stdout)["error"] == error
+    receipt = result(tmp_path, "plugin", "receipt", invocation, "--root", str(root), no_wasm=True)
+    assert receipt == {
+        "invocation_id": invocation,
+        "plugin_id": plugin_id,
+        "status": "failed",
+        "effects": [],
+        "error": {"code": error},
+    }
     assert not (root / "pages/count.md").exists()
 
 

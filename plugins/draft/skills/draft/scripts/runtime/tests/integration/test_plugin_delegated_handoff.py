@@ -404,3 +404,5 @@ def test_new_trash_finds_only_authorized_older_due_item(
         no_wasm=True,
     )
     assert receipt["effects"] == [effect]
+    total = result(tmp_path, "plugin", "receipt", run["invocation_id"], *options, no_wasm=True)
+    assert total["effects"] == [effect]

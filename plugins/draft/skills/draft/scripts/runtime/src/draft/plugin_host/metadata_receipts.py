@@ -83,10 +83,10 @@ def read_metadata_receipt(wiki: Path, invocation: str, operation: str) -> dict[s
         else:
             status = _settled_status(wiki, admission.plugin, invocation, effect)
     registry.require_wiki_identity(wiki, identity)
-    return _metadata_batch_payload(effect, status)
+    return metadata_batch_payload(effect, status)
 
 
-def _metadata_batch_payload(
+def metadata_batch_payload(
     effect: MetadataEffectOutcome, status: EffectStatus
 ) -> dict[str, object]:
     payload: dict[str, object] = {
@@ -193,4 +193,4 @@ def recover_metadata_batch(wiki: Path, invocation: str, operation: str) -> dict[
     """显式恢复原批次，只返回该批次的结果。"""
     receipt = recover_metadata(wiki, invocation, operation)
     effect = _metadata_effect_for(receipt, operation)
-    return _metadata_batch_payload(effect, effect.status)
+    return metadata_batch_payload(effect, effect.status)

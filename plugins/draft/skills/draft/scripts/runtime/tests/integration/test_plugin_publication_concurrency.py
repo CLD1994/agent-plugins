@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import monotonic, sleep
 
+import pytest
+
 from tests.integration.plugin_support import cli, enable, manage, result
 from tests.integration.test_plugin_counter import counter as counter
 
@@ -117,8 +119,9 @@ host.execute_plan = pause_after_page_commit
     assert result(tmp_path, *recover, no_wasm=True) == finished
 
 
+@pytest.mark.parametrize("edited", [False, True], ids=["original-page", "external-edit"])
 def test_new_process_recovers_page_commit_after_publisher_exits(
-    tmp_path: Path, counter: tuple[Path, Path, str]
+    tmp_path: Path, counter: tuple[Path, Path, str], edited: bool
 ) -> None:
     root, _, plugin = counter
     enable(tmp_path, root, plugin)
@@ -147,6 +150,47 @@ host.execute_plan = stop_before_ownership
     assert before["publication_evidence"][0]["state"] == "file_write_confirmed"
     operation = before["effects"][0]["operation_id"]
     recover = ("plugin", "recover-publication", identifier, operation, *scope)
+    formal_query = ("plugin", "receipt", identifier, *scope[:-1])
+    formal_recover = recover[:-1]
+    if edited:
+        page.write_bytes(content + b"\nExternal edit retains the original publication marker.\n")
+        external = page.read_bytes()
+        legacy = cli(tmp_path, *recover, no_wasm=True)
+        assert legacy.returncode != 0, legacy.stdout + legacy.stderr
+        assert json.loads(legacy.stdout)["error"]["code"] == "operation.external_change"
+        refused = cli(tmp_path, *formal_recover, no_wasm=True)
+        assert refused.returncode != 0
+        assert json.loads(refused.stdout) == {"error": {"code": "operation.external_change"}}
+        assert page.read_bytes() == external
+        assert result(tmp_path, "plugin", "receipt", identifier, *scope, no_wasm=True) == before
+        return
+    formal = result(tmp_path, *formal_query, no_wasm=True)
+    assert formal == {
+        "invocation_id": identifier,
+        "plugin_id": plugin,
+        "status": "unconfirmed",
+        "effects": [
+            {
+                "kind": "publication",
+                "operation_id": operation,
+                "target": "pages/count.md",
+                "status": "unconfirmed",
+                "reason": "file_write_confirmed",
+            }
+        ],
+    }
+    wrong = cli(
+        tmp_path, "plugin", "recover-publication", identifier, "f" * 32, *scope[:-1], no_wasm=True
+    )
+    assert wrong.returncode != 0
+    assert json.loads(wrong.stdout) == {"error": {"code": "plugin.publication_effect_missing"}}
+    expected = {"operation_id": operation, "target": "pages/count.md", "status": "published"}
+    assert result(tmp_path, *formal_recover, no_wasm=True) == expected
+    assert result(tmp_path, *formal_recover, no_wasm=True) == expected
+    assert result(tmp_path, *formal_query, no_wasm=True) == {
+        **formal,
+        "effects": [{"kind": "publication", **expected}],
+    }
     recovered = result(tmp_path, *recover, no_wasm=True)
     assert recovered["status"] == "unconfirmed"
     assert recovered["effects"][0]["status"] == "published"

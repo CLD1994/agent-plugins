@@ -61,6 +61,8 @@ def add_commands(
             "install-receipt": "只读查证安装请求",
             "uninstall-receipt": "只读查证卸载请求",
             "handoff-receipt": "只读查证插件交接",
+            "receipt": "只读查证插件调用",
+            "recover-publication": "恢复一次派生页发布",
         }.get(name, f"实验插件入口：{name}")
         parser = subparsers.add_parser(name, parents=[shared], help=help_text)
         parser.add_argument("--root", help="隔离的已登记 Wiki")
@@ -146,13 +148,22 @@ def _inspect_builtin_trash_receipt(
     }
 
 
-_FORMAL_READ_RECEIPTS = frozenset({"install-receipt", "uninstall-receipt", "handoff-receipt"})
+_FORMAL_SWITCHABLE_OUTPUT = frozenset(
+    {
+        "install-receipt",
+        "uninstall-receipt",
+        "handoff-receipt",
+        "receipt",
+        "recover-metadata",
+        "recover-publication",
+    }
+)
 
 
 def uses_compact_plugin_output(args: argparse.Namespace) -> bool:
     action = args.plugin_command
     return action == "metadata-receipt" or (
-        not args.experimental and action in (*_FORMAL_READ_RECEIPTS, "recover-metadata")
+        not args.experimental and action in _FORMAL_SWITCHABLE_OUTPUT
     )
 
 
@@ -244,6 +255,10 @@ def run(
         from draft.plugin_host.publication_receipts import inspect_publications
 
         receipt = registry.read_receipt(root, args.invocation_id)
+        if compact:
+            from draft.plugin_host.receipt_output import invocation_receipt_payload
+
+            return invocation_receipt_payload(root, receipt), 0
         payload = asdict(receipt)
         evidence = inspect_publications(root, receipt)
         if evidence:
@@ -267,9 +282,17 @@ def run(
 
         return asdict(recover_metadata(root, args.invocation_id, args.operation_id)), 0
     if action == "recover-publication":
-        from draft.plugin_host.publication_receipts import recover_publication
+        from draft.plugin_host.publication_receipts import (
+            publication_effect_for,
+            recover_publication,
+        )
 
-        return asdict(recover_publication(root, args.invocation_id, args.operation_id)), 0
+        recovered = recover_publication(root, args.invocation_id, args.operation_id)
+        if compact:
+            from draft.plugin_host.receipt_output import publication_payload
+
+            return publication_payload(publication_effect_for(recovered, args.operation_id)), 0
+        return asdict(recovered), 0
     if action in ("handoff-receipt", "recover-handoff"):
         from draft.plugin_host.handoff import inspect_handoff, recover_handoff
 
