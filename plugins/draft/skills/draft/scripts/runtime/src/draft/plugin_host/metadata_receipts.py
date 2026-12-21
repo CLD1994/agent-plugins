@@ -83,6 +83,12 @@ def read_metadata_receipt(wiki: Path, invocation: str, operation: str) -> dict[s
         else:
             status = _settled_status(wiki, admission.plugin, invocation, effect)
     registry.require_wiki_identity(wiki, identity)
+    return _metadata_batch_payload(effect, status)
+
+
+def _metadata_batch_payload(
+    effect: MetadataEffectOutcome, status: EffectStatus
+) -> dict[str, object]:
     payload: dict[str, object] = {
         "operation_id": effect.operation_id,
         "targets": effect.targets,
@@ -150,6 +156,13 @@ def _prove_write_outcome(
     return _settled_status(wiki, receipt.plugin_id, receipt.invocation_id, effect)
 
 
+def _metadata_effect_for(receipt: InvocationOutcome, operation: str) -> MetadataEffectOutcome:
+    for effect in receipt.effects:
+        if isinstance(effect, MetadataEffectOutcome) and effect.operation_id == operation:
+            return effect
+    raise DraftError("plugin.metadata_effect_missing")
+
+
 def recover_metadata(wiki: Path, invocation: str, operation: str) -> InvocationOutcome:
     validate_operation_id(operation, code="plugin.metadata_effect_missing")
     identity = registry.wiki_identity(wiki)
@@ -160,16 +173,7 @@ def recover_metadata(wiki: Path, invocation: str, operation: str) -> InvocationO
         receipt = registry.read_receipt(wiki, invocation)
         if receipt.plugin_id != original.plugin_id or registry.wiki_identity(wiki) != identity:
             raise DraftError("plugin.state_invalid")
-        effect = next(
-            (
-                effect
-                for effect in receipt.effects
-                if isinstance(effect, MetadataEffectOutcome) and effect.operation_id == operation
-            ),
-            None,
-        )
-        if effect is None:
-            raise DraftError("plugin.metadata_effect_missing")
+        effect = _metadata_effect_for(receipt, operation)
         if effect.status is not EffectStatus.UNCONFIRMED:
             return receipt
         status = _prove_write_outcome(wiki, identity, receipt, effect)
@@ -183,3 +187,10 @@ def recover_metadata(wiki: Path, invocation: str, operation: str) -> InvocationO
             MetadataEffectOutcome(effect.targets, operation, status),
         )
     return registry.read_receipt(wiki, invocation)
+
+
+def recover_metadata_batch(wiki: Path, invocation: str, operation: str) -> dict[str, object]:
+    """显式恢复原批次，只返回该批次的结果。"""
+    receipt = recover_metadata(wiki, invocation, operation)
+    effect = _metadata_effect_for(receipt, operation)
+    return _metadata_batch_payload(effect, effect.status)

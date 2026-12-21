@@ -130,11 +130,18 @@ def add_commands(
             parser.add_argument("--invocation-id", required=True)
 
 
+def uses_batch_metadata_output(args: argparse.Namespace) -> bool:
+    return args.plugin_command == "metadata-receipt" or (
+        args.plugin_command == "recover-metadata" and not args.experimental
+    )
+
+
 def run(
     args: argparse.Namespace, cwd: Path, environ: Mapping[str, str]
 ) -> tuple[dict[str, object], int]:
     action = cast(str, args.plugin_command)
-    if action != "metadata-receipt" and not args.experimental:
+    batch_metadata = uses_batch_metadata_output(args)
+    if not batch_metadata and not args.experimental:
         raise DraftError("plugin.experimental_required")
     managed = select_managed_root(
         explicit=args.root,
@@ -143,12 +150,16 @@ def run(
         probe=FilesystemProbe(),
     )
     root = managed.path
-    if action == "metadata-receipt":
-        from draft.plugin_host.metadata_receipts import read_metadata_receipt
+    if batch_metadata:
+        from draft.plugin_host.metadata_receipts import (
+            read_metadata_receipt,
+            recover_metadata_batch,
+        )
 
         if managed.marker.page_protocol is not WikiPageProtocol.YAML:
             raise DraftError("plugin.page_protocol_unsupported", root)
-        return read_metadata_receipt(root, args.invocation_id, args.operation_id), 0
+        command = read_metadata_receipt if action == "metadata-receipt" else recover_metadata_batch
+        return command(root, args.invocation_id, args.operation_id), 0
     identity = registry.wiki_identity(root)
     if action == "install":
         plugin_id = registry.install(
