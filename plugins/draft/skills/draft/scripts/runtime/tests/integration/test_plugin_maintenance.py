@@ -739,7 +739,7 @@ def test_equal_candidate_still_rejects_changed_sources(
         ]
     )
     response = json.loads(capsys.readouterr().out)
-    assert code != 0 and response["error"] == "operation.external_change"
+    assert code != 0 and response["error"] == "plugin.sources_changed"
     assert response["effects"][0]["status"] == "rejected"
     assert (root / "pages/count.md").stat().st_mtime_ns == before
 
