@@ -8,7 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tests.integration.plugin_support import FIXTURE, cli, enable, manage, result
+import pytest
+
+from tests.integration.plugin_support import FIXTURE, cli, result
 
 
 def _pack(tmp: Path, version: str) -> Path:
@@ -26,7 +28,22 @@ def _pack(tmp: Path, version: str) -> Path:
     return package
 
 
-def _invoke(tmp: Path, root: Path, plugin: str, identifier: str, *extra: str):
+@pytest.fixture(params=("formal", "experimental"))
+def management_channel(request: pytest.FixtureRequest) -> tuple[str, ...]:
+    if request.param == "formal":
+        request.getfixturevalue("formal_plugin_packages")
+        return ()
+    return ("--experimental",)
+
+
+def _enable(tmp: Path, plugin: str, target: tuple[str, ...]) -> None:
+    result(tmp, "plugin", "enable", plugin, *target)
+    result(
+        tmp, "plugin", "grant", plugin, "--read", "pages", "--publish", "pages/count.md", *target
+    )
+
+
+def _invoke(tmp: Path, target: tuple[str, ...], plugin: str, identifier: str, *extra: str):
     return cli(
         tmp,
         "plugin",
@@ -37,15 +54,16 @@ def _invoke(tmp: Path, root: Path, plugin: str, identifier: str, *extra: str):
         '{"topic":"pages","target":"pages/count.md"}',
         "--invocation-id",
         identifier * 32,
-        "--root",
-        str(root),
-        "--experimental",
+        *target,
         *extra,
     )
 
 
-def test_takeover_is_bound_to_the_approved_bytes(tmp_path: Path) -> None:
+def test_takeover_is_bound_to_the_approved_bytes(
+    tmp_path: Path, management_channel: tuple[str, ...]
+) -> None:
     root = tmp_path / "wiki"
+    scope = ("--root", str(root), *management_channel)
     result(tmp_path, "init", str(root), "--experimental-yaml")
     result(
         tmp_path,
@@ -62,20 +80,26 @@ def test_takeover_is_bound_to_the_approved_bytes(tmp_path: Path) -> None:
     target = root / "pages/count.md"
     original = target.read_bytes()
     package = _pack(tmp_path, "0.1.0")
-    plugin = manage(
-        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    plugin = result(
+        tmp_path,
+        "plugin",
+        "install",
+        str(package),
+        "--publisher-key",
+        str(package / "publisher.pub"),
+        *scope,
     )["plugin_id"]
-    enable(tmp_path, root, plugin)
-    refused = _invoke(tmp_path, root, plugin, "1")
+    _enable(tmp_path, plugin, scope)
+    refused = _invoke(tmp_path, scope, plugin, "1")
     assert json.loads(refused.stdout)["error"] == "plugin.target_unowned"
     changed = _invoke(
-        tmp_path, root, plugin, "2", "--take-over", "pages/count.md", "--expect-sha256", "0" * 64
+        tmp_path, scope, plugin, "2", "--take-over", "pages/count.md", "--expect-sha256", "0" * 64
     )
     assert json.loads(changed.stdout)["error"] == "plugin.takeover_changed"
     assert target.read_bytes() == original
     approved = _invoke(
         tmp_path,
-        root,
+        scope,
         plugin,
         "3",
         "--take-over",
@@ -89,35 +113,38 @@ def test_takeover_is_bound_to_the_approved_bytes(tmp_path: Path) -> None:
     assert updated.split(b"---", 2)[1] == old_header
     assert b"# User note" in updated and updated != original
     different = _invoke(
-        tmp_path, root, plugin, "3", "--take-over", "pages/count.md", "--expect-sha256", "0" * 64
+        tmp_path, scope, plugin, "3", "--take-over", "pages/count.md", "--expect-sha256", "0" * 64
     )
     assert json.loads(different.stdout)["error"]["code"] == "plugin.invocation_conflict"
     assert target.read_bytes() == updated
 
 
-def test_approved_upgrade_keeps_scope_and_rollback_keeps_revocation(tmp_path: Path) -> None:
+def test_approved_upgrade_keeps_scope_and_rollback_keeps_revocation(
+    tmp_path: Path, management_channel: tuple[str, ...]
+) -> None:
     root = tmp_path / "wiki"
+    scope = ("--root", str(root), *management_channel)
     result(tmp_path, "init", str(root), "--experimental-yaml")
-    target = ("--root", str(root), "--experimental")
     old = _pack(tmp_path, "0.1.0")
     new = _pack(tmp_path, "0.1.1")
     old_args = (str(old), "--publisher-key", str(old / "publisher.pub"))
     new_args = (str(new), "--publisher-key", str(new / "publisher.pub"))
-    old_install = manage(tmp_path, root, "install", *old_args)
+    old_install = result(tmp_path, "plugin", "install", *old_args, *scope)
     plugin = old_install["plugin_id"]
-    enable(tmp_path, root, plugin)
-    explicit = cli(tmp_path, "plugin", "install", *new_args, *target)
+    _enable(tmp_path, plugin, scope)
+    explicit = cli(tmp_path, "plugin", "install", *new_args, *scope)
     assert json.loads(explicit.stdout)["error"]["code"] == "plugin.upgrade_unverified"
-    omitted = cli(tmp_path, "plugin", "install", *new_args, "--upgrade", *target)
+    omitted = cli(tmp_path, "plugin", "install", *new_args, "--upgrade", *scope)
     assert json.loads(omitted.stdout)["error"]["code"] == "plugin.source_invalid"
-    updated = manage(
+    updated = result(
         tmp_path,
-        root,
+        "plugin",
         "install",
         *new_args,
         "--upgrade",
         "--expect-installed",
         old_install["digest"],
+        *scope,
     )
     assert updated["plugin_id"] == plugin
     third = _pack(tmp_path, "0.1.2")
@@ -131,15 +158,22 @@ def test_approved_upgrade_keeps_scope_and_rollback_keeps_revocation(tmp_path: Pa
         "--upgrade",
         "--expect-installed",
         old_install["digest"],
-        *target,
+        *scope,
     )
     assert json.loads(stale.stdout)["error"]["code"] == "plugin.upgrade_unverified"
-    allowed = _invoke(tmp_path, root, plugin, "5")
+    allowed = _invoke(tmp_path, scope, plugin, "5")
     assert allowed.returncode == 0, allowed.stdout + allowed.stderr
-    manage(tmp_path, root, "revoke", plugin)
-    restored = manage(
-        tmp_path, root, "install", *old_args, "--upgrade", "--expect-installed", updated["digest"]
+    result(tmp_path, "plugin", "revoke", plugin, *scope)
+    restored = result(
+        tmp_path,
+        "plugin",
+        "install",
+        *old_args,
+        "--upgrade",
+        "--expect-installed",
+        updated["digest"],
+        *scope,
     )
     assert restored["plugin_id"] == plugin
-    denied = _invoke(tmp_path, root, plugin, "6")
+    denied = _invoke(tmp_path, scope, plugin, "6")
     assert json.loads(denied.stdout)["error"]["code"] == "plugin.permission_denied"
