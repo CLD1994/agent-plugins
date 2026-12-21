@@ -89,3 +89,10 @@ Parent: .scratch/draft-plugin-host/map.md
 - [ ] 在插件宿主集成测试中复用签名计数插件。旧包通过正常命令发布一页；另一隔离 Wiki 在核心保存页面之后、宿主记录归属之前结束旧进程。分别保留原调用 ID、操作 ID 和已保存内容。
 - [ ] 卸载后用候选包执行 `draft plugin receipt INVOCATION --root WIKI --experimental --json`。正常发布仍显示 `published`；第二笔同时显示效果 `unconfirmed` 和证据 `file_write_confirmed`，不能报告已完成发布。不存在的调用 ID 返回 `plugin.receipt_missing`，不附效果。
 - [ ] 禁止候选包加载 Wasmtime。核对查证前后派生页、核心操作记录、本机回执与授权均没有被修改。重复查证得到同样的结果。证据齐全不等于恢复权限，本步骤不启用插件，不改变 `recover-publication` 的受理条件。
+
+### 可独立实施：安装、卸载和交接的只读输出
+
+- [ ] 按[管理和交接的查证结果](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/stable-interface-review.md#安装卸载和插件交接的查证结果)为 `install-receipt`、`uninstall-receipt` 和 `handoff-receipt` 接入不带实验参数的 JSON 投影。统一复用根准入和精简错误外壳；只改查证分派及返回，不改恢复、卸载、安装和交接逻辑。已有带实验参数的调用和旧格式内置回执不变。
+- [ ] 在 `test_plugin_install_sources.py` 比较已登记、仅固定来源、无记录的结果；验证读取不会下载包、不启用或授予权限。在 `test_plugin_uninstall_receipt.py` 用中断及重装的现场区分已移除、清理未完和过时清理；确认查证不清除新授权。
+- [ ] 在 `test_plugin_delegated_handoff.py` 用隔离回收站验证已确认、已接收待收尾、证据不足及尝试编号不匹配。正式查询不回落到内置回执；用旧回执用例证明兼容入口仍可用，两个入口都不启动 Wasm 或系统回收助手。
+- [ ] 构建同一候选包运行相关测试，记录 CLI 可观察结果和覆盖范围。此项不冻结写入命令、Wasmtime 导入或正式发布门禁。
