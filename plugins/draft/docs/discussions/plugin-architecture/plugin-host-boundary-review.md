@@ -1,6 +1,6 @@
 # 插件宿主实验中发现的契约问题
 
-[插件事件架构讨论](plugin-event-architecture.md) · [实验 YAML 接口](../proposals/plugin-host-interface/specs/experimental-yaml.md)
+[插件事件架构讨论](plugin-architecture.md) · [实验 YAML 接口](../../proposals/plugin-host-interface/specs/experimental-yaml.md)
 
 本页逐项区分提案应承诺的行为、已实现的实验行为和实施计划中的验收。讨论中的建议不作为实施授权。
 

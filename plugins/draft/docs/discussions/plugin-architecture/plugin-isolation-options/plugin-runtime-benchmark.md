@@ -51,8 +51,6 @@ Python 3.12.16，AMD EPYC 云环境，Draft 固定版 `05ffa7f`。测试包装�
 
 Luau 比无缓存 Wasmtime 的端到端中位快约 16–21 ms；2 页 P95 并未随之降低。挂钩段约快 5–6 倍，差距主要在绑定和动态库加载（2.9 vs 14.9–15.3 ms），不是语言运算。Luau 挂钩包括 VM 销毁，Wasmtime 的同段不含显式销毁，两者完整进程退出均被计入端到端。小模块缓存节省编译/装载时间，没有稳定降低整条命令耗时。Luau 裁剪构建动态库为 1,230,448 字节，Wasmtime 通用随包动态库为 29,652,264 字节；不是同功能构建或完整产品安装体积。此结果不能推出 Luau 在复杂业务里更快、在 Windows ARM64 更快，或已经适合执行第三方代码。支持生产前先补 ARM64 工件与同任务验证，并将宿主调用、超时和授权路径纳入试验。
 
-[实验来源（固定 Git 版本）](https://github.com/CLD1994/agent-plugins/tree/23dc058911c46862d50e3307e7b1b68ae2012044/plugins/draft/docs/discussions/fixtures/plugin-runtime-luau)
-
 ## 选型结果
 
 蓝度在 2026-12-17 确认首版采用 Wasmtime；速度不再是区分 Wasmtime 与 Luau 的门槛。原生 Windows ARM64 暂不影响本轮选型。详情见[选型与后续验收](plugin-isolation-options.md)。本页的测试版本只提供性能证据，不是产品依赖锁定。

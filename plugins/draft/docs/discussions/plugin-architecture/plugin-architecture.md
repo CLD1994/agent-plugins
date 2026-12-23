@@ -1,20 +1,22 @@
-# Draft 插件架构
+# Draft 插件架构讨论
 
-[主讨论](../spec-review-2026-12-17/spec-review-2026-12-17.md#进一步展开的讨论) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
+[评审背景](../spec-review-2026-12-17.md#功能插件的公共边界) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
 
-本文记录 2026 年 12 月 18 日前后关于插件架构的讨论。
+本页记录第三方插件的公共架构、各项设计决定及其依据。交付范围与有效契约见[提案](../../proposals/plugin-host-interface/proposal.md)和[目标规格](../../proposals/plugin-host-interface/specs/plugin-host.md)。
 
-[本主题的调研与子讨论](index.md)
+[主题索引](index.md) · [命令注册对照](plugin-cli-registration-comparison.md)
 
 ## 为什么单独讨论
 
 蓝度明确提出要讨论整体事件驱动架构，包括 hook 生命周期及哪些接口开放给插件。回收和汇总应共用扩展边界，但不能因为某个插件需要一个行为，就把它提前固化成所有插件的公共协议。
 
-[现行交付规格](../../spec/delivery/plugin-and-entrypoints.md#责任边界)的 `SessionStart` 是宿主与 Draft 的接入事实；[运行时的现行接口](../../spec/runtime/interface.md)定义核心封闭请求。两者都不等于 Draft 功能插件接口。没有证据表明下面的功能插件框架已经实现。
+[现行交付规格](../../spec/delivery/plugin-and-entrypoints.md#责任边界)的 `SessionStart` 是宿主与 Draft 的接入事实；[运行时的现行接口](../../spec/runtime/interface.md)定义核心封闭请求。两者都不等于 Draft 功能插件接口。此处引用的是讨论开始时的核心规格，不是插件宿主的验收结论。
 
 ## 首版讨论收尾
 
-本次讨论确认了六类核心通知、四组宿主接口和数据归属，具体决定见下文。
+首版的六类核心通知、四组宿主接口和数据归属见上方提案及目标规格。这里保留决策依据，不替代现行规格。
+
+
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
@@ -204,7 +206,7 @@
 
 蓝度提出插件需要注册自身 CLI 接口，以便 Agent 不只等事件，还能主动调用具体功能。建议独立于事件订阅：插件在数据清单里静态声明命令及参数，宿主在不执行插件代码时检索和校验；Agent 显式调用时，通用路由通过 `插件 ID + 命令名` 匹配插件入口。命令运行仍使用同一启用、版本、授权、锁与回执边界，不因非事件触发而获得额外权限。
 
-[插件提案](https://github.com/CLD1994/agent-plugins/blob/891cd22c78a83b66fd22e47d0fd26fe8854e4d5a/plugins/draft/docs/proposals/plugin-host-interface/proposal.md)已将确认的规则、设计建议与待定 CLI 问题分开。蓝度确认首版固定 `draft plugin` 子树，不允许第三方向 Draft 根命令或已有核心子树注入名称；命令名与参数样例非定稿。
+[插件提案](../../proposals/plugin-host-interface/proposal.md)已将确认的规则、设计建议与待定 CLI 问题分开。蓝度确认首版固定 `draft plugin` 子树，不允许第三方向 Draft 根命令或已有核心子树注入名称；命令名与参数样例非定稿。
 
 ## 19:53 修正：按库与插件授予全部有效能力，事件按现状补办
 
@@ -212,7 +214,7 @@
 
 ## 20:34 决定：普通插件内嵌，只隔离阻塞动作
 
-蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](https://github.com/CLD1994/agent-plugins/blob/891cd22c78a83b66fd22e47d0fd26fe8854e4d5a/plugins/draft/docs/proposals/plugin-host-interface/design.md#端到端验收场景)覆盖命令、授权、保存、发布、补办、异常与回执。尚未实施。
+蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](../../proposals/plugin-host-interface/design.md#端到端验收场景)覆盖命令、授权、保存、发布、补办、异常与回执。尚未实施。
 
 ## 正式页面关系交给插件
 
@@ -318,11 +320,11 @@
 
 ## 首版正式插件只支持已登记的 YAML Wiki
 
-2026 年 12 月 19 日，蓝度确认首版正式入口只支持已登记、采用 YAML 页头的 Wiki。旧格式继续维护正文、链接和已有核心能力，不要求迁移，不由正式插件参与。若维护者要让旧库运行插件，另在副本核对并按独立流程迁移。公共命令和 Wasm 导入还要评审；本决定不等于冻结或批准发布。[提案](../proposals/plugin-host-interface/proposal.md#首版交付范围) · [接口评审清单](../proposals/plugin-host-interface/specs/stable-interface-review.md)
+2026 年 12 月 19 日，蓝度确认首版正式入口只支持已登记、采用 YAML 页头的 Wiki。旧格式继续维护正文、链接和已有核心能力，不要求迁移，不由正式插件参与。若维护者要让旧库运行插件，另在副本核对并按独立流程迁移。公共命令和 Wasm 导入还要评审；本决定不等于冻结或批准发布。[提案](../../proposals/plugin-host-interface/proposal.md#首版交付范围) · [接口评审清单](../../proposals/plugin-host-interface/specs/stable-interface-review.md)
 
 ## 首版支持三个安装来源
 
-2026 年 12 月 19 日，蓝度要求插件可从本地、Git 或 npm 安装。来源范围进入提案。预构建包、固定版本或提交、公钥信任、错误与回执是[安装设计评审](../proposals/plugin-host-interface/specs/package-sources-review.md)中的具体建议，不把建议当作已冻结的命令或运行时行为。[对抗评审](../proposals/plugin-host-interface/specs/adversarial-interface-review.md)
+2026 年 12 月 19 日，蓝度要求插件可从本地、Git 或 npm 安装。来源范围进入提案。预构建包、固定版本或提交、公钥信任、错误与回执是[安装设计评审](../../proposals/plugin-host-interface/specs/package-sources-review.md)中的具体建议，不把建议当作已冻结的命令或运行时行为。[对抗评审](../../proposals/plugin-host-interface/specs/adversarial-interface-review.md)
 
 ## Agent 的读取、查证与维护各有入口
 
@@ -330,6 +332,6 @@
 
 ### 按职责复查的发现
 
-- [回收维护](../proposals/event-driven-trash/specs/trash-maintenance.md)保留既有查询的触发资格。符合条件的查询仍可触发回收维护；Draft 分别报告查询结果和回收结果。预演、`draft check` 和 Agent 直接通过 shell 读取 Markdown 不触发回收。正式写入成功后的维护触发保持不变。验收分别检查这些入口及查询成功但回收失败或未确认的情况。
-- [公开接口清单](../proposals/plugin-host-interface/specs/stable-interface-review.md)中的批量页数上限，用同一命令读取或通过参数写配置。读取分支当前不保存上限，故不是隐藏的文件副作用；但读错写法会把观察变成配置变更。建议正式接口由通用配置入口显式区分读和写，不单设混用命令。验收时检查读取前后配置内容不变，非法设置不改原值，合法设置仅影响对应 Wiki。
+- [回收维护](../../proposals/event-driven-trash/specs/trash-maintenance.md)保留既有查询的触发资格。符合条件的查询仍可触发回收维护；Draft 分别报告查询结果和回收结果。预演、`draft check` 和 Agent 直接通过 shell 读取 Markdown 不触发回收。正式写入成功后的维护触发保持不变。验收分别检查这些入口及查询成功但回收失败或未确认的情况。
+- [公开接口清单](../../proposals/plugin-host-interface/specs/stable-interface-review.md)中的批量页数上限，用同一命令读取或通过参数写配置。读取分支当前不保存上限，故不是隐藏的文件副作用；但读错写法会把观察变成配置变更。建议正式接口由通用配置入口显式区分读和写，不单设混用命令。验收时检查读取前后配置内容不变，非法设置不改原值，合法设置仅影响对应 Wiki。
 - 回执查证、恢复各自独立，保留。三种来源归入同一个安装入口，仍只完成安装；来源读取、身份校验和登记是同一目标的内部步骤，不要求拆成多个公开命令，也不顺带启动插件或授权。

@@ -2,7 +2,7 @@
 
 ## 为什么改
 
-结论汇总根据页面及关系生成。来源变化后，如果必须由 Agent 手动重建，旧的汇总可能继续把失效结论当成现行结论。
+[目标规格](specs/conclusions-refresh.md) · [共享事件架构讨论](../../discussions/plugin-architecture/plugin-architecture.md) · [项目讨论](../../discussions/reactive-conclusions.md#结论汇总由插件响应维护) · [旧行为实测](../current-spec-migration/inventory.md#第二批基线验证结论汇总与查询副作用)
 
 ## 这次改什么
 

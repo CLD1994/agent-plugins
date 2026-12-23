@@ -1,6 +1,6 @@
 # 用关系与结论汇总参考插件验收宿主
 
-[提案](../proposal.md) · [插件公共规格](plugin-host.md) · [讨论与决定](../../../discussions/plugin-event-architecture.md#正式页面关系交给插件)
+[提案](../proposal.md) · [插件公共规格](plugin-host.md) · [讨论与决定](../../../discussions/plugin-architecture/plugin-architecture.md#正式页面关系交给插件)
 
 本页约定的是隔离 Wiki 中的参考插件行为，用来验收公共接口。正式关系插件的发布与生产 Wiki 迁移不属于本次宿主交付。
 
