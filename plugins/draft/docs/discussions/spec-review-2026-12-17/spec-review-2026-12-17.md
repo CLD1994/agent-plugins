@@ -14,7 +14,7 @@
 
 ### 重复登记
 
-首次 `draft adopt` 已完成但 Agent 未收到结果时，再次登记同一个正式根应返回「已登记，无变化」。现行规格已有此约定，旧实现却返回 `adopt.already_registered`。决定修复实现，而非降低规格要求；首次登记仍须完整检查，有待恢复操作或无法确认根身份时仍拒绝。见[基线实测](baseline-verification.md#重复登记)、[根生命周期](../../spec/draft/lifecycle.md)及[修复提案](../../proposals/adopt-no-change/proposal.md)。
+首次 `draft adopt` 已完成但 Agent 未收到结果时，再次登记同一个正式根应返回「已登记，无变化」。现行规格已有此约定，旧实现却返回 `adopt.already_registered`。决定修复实现，而非降低规格要求；首次登记仍须完整检查，有待恢复操作或无法确认根身份时仍拒绝。见[基线实测](baseline-verification.md#重复登记)、[根生命周期](../../spec/draft/lifecycle.md)及[实际修复](https://github.com/CLD1994/agent-plugins/commit/86ea5c24602364859c74e08b18ef2ca81c29fa32)。
 
 ### 空主题的自动收拢
 
@@ -34,15 +34,15 @@ B 的设计以资料 A 为依据，因此 B 依赖 A。发现 A 不足以支持 
 - 移除 A → X 的同时引入 A → Z（Z 不存在）：拒绝且不写入，即使错误数量、错误码和报错页面均未改变。
 - 移除 A → X 时，重复写入 C → Y 或修改无关内容：拒绝且不写入。
 
-诊断顺序和行号变化不算新增错误。验证既要确认没有新增违规，也要确认只改了本次允许修改的内容。见[基线实测](baseline-verification.md#第三批基线验证逐条关系修复)、[修复提案](../../proposals/repair-one-legacy-relation/proposal.md)与[目标规格](../../proposals/repair-one-legacy-relation/specs/legacy-relation-repair.md)。
+诊断顺序和行号变化不算新增错误。验证既要确认没有新增违规，也要确认只改了本次允许修改的内容。见[基线实测](baseline-verification.md#第三批基线验证逐条关系修复)、[逐条修复规格](../../spec/draft/query-check-and-output.md#逐条修复非法关系)与[实际修复](https://github.com/CLD1994/agent-plugins/commit/4bd5f9abae75d3acb3ac3570645df54bdaded52d)。
 
 ### 写入结果未确认
 
-旧 CLI 在写入前发生日志 I/O 错误，以及页面已改变但操作还未确认时，返回完全相同的 JSON。Agent 因此无法判断能否重试。确认区分可证实未写入与写入结果未确认；对于后者先按恢复指引查证实际结果，再决定是否重试。进程没有返回结果不能证明没有写入。见[故障实测](baseline-verification.md#第四批基线验证写入结果未确认)、[修复提案](../../proposals/write-outcome-certainty/proposal.md)及[目标规格](../../proposals/write-outcome-certainty/specs/write-outcome-certainty.md)。
+旧 CLI 在写入前发生日志 I/O 错误，以及页面已改变但操作还未确认时，返回完全相同的 JSON。Agent 因此无法判断能否重试。确认区分可证实未写入与写入结果未确认；对于后者先按恢复指引查证实际结果，再决定是否重试。进程没有返回结果不能证明没有写入。见[故障实测](baseline-verification.md#第四批基线验证写入结果未确认)、[写入结果规格](../../spec/runtime/errors-and-observability.md#受管页面写入失败的结果确定性)及[实际修复](https://github.com/CLD1994/agent-plugins/commit/5cc6eb547b70576fb9493c20dcadab19e2de8818)。
 
 ### 预演与回收交接
 
-受管 CLI 的有效预演与缺页预演都曾触发无关到期回收项的交接，违反所有预演不自动交接的现行约定。确认修复此入口，普通查询和正式执行的推进策略另行讨论。见[基线实测](baseline-verification.md#第五批基线验证受管预演与回收交接)、[修复提案](../../proposals/dry-run-no-trash-handoff/proposal.md)及[到期回收内容的推进](../event-driven-trash.md)。
+受管 CLI 的有效预演与缺页预演都曾触发无关到期回收项的交接，违反所有预演不自动交接的现行约定。确认修复此入口，普通查询和正式执行的推进策略另行讨论。见[基线实测](baseline-verification.md#第五批基线验证受管预演与回收交接)、[实际修复](https://github.com/CLD1994/agent-plugins/commit/0363a8bba7b172137b3dc1ae376675ebab7128d8)及[到期回收内容的推进](../event-driven-trash.md)。
 
 ## 进一步展开的讨论
 
@@ -53,4 +53,4 @@ B 的设计以资料 A 为依据，因此 B 依赖 A。发现 A 不足以支持 
 
 两项能力都需要扩展机制，因此又展开了[插件架构](../plugin-architecture/plugin-architecture.md)讨论。
 
-[基线对照](baseline-verification.md)保存实测证据；具体行为变更由对应提案及目标规格维护。
+[基线对照](baseline-verification.md)保存实测证据；已经核验的行为由对应现行规格维护，仍需推进的变更见相关提案。

@@ -277,17 +277,32 @@ frontmatter 键统一使用 `page.frontmatter_invalid`/`reason: unknown_key`。
 
 ### Check 门禁与副作用
 
-`adopt` 只能消费由[运行时公共接口](../runtime/interface.md#trashrestore查询通知与恢复输入)规定的无筛选、无分页 Check 请求取得的完整结果；只有 blockers 为空且完整诊断集合中不存在
+候选根首次登记的 `adopt` 只能消费由[运行时公共接口](../runtime/interface.md#trashrestore查询通知与恢复输入)规定的无筛选、无分页 Check 请求取得的完整结果；只有 blockers 为空且完整诊断集合中不存在
 `severity: error` 诊断才可通过。正式根的普通写必须先对完整计划的虚拟 after-state 运行同一
 无过滤、无分页 Check；只有无 blocker、结果完整且不存在 `severity: error` 诊断才允许领域
 提交。warning 不阻止 adopt 或正式根普通写。可认证的完整 after-state 仍含 error 诊断时使用
 `operation.check_failed`；Check 无法完整运行或闭包事实不能稳定取得时使用
-`runtime.closure_incomplete`。这两个错误的公共字段、`details` schema 和结果投影由[公共结果、错误与可观测性](../runtime/errors-and-observability.md#公共结果错误与可观测性)定义；过滤后的零 error、单页零 error、错误数量未增加或只修复部分事实都不能通过门禁。
+`runtime.closure_incomplete`。这两个错误的公共字段、`details` schema 和结果投影由[公共结果、错误与可观测性](../runtime/errors-and-observability.md#公共结果错误与可观测性)定义；过滤后的零 error、单页零 error、错误数量未增加或只修复部分事实都不能通过普通写入门禁。正式根重复登记不重新运行 Check，按[根生命周期](lifecycle.md#根生命周期)处理。
 
 Check、其他查询和错误都不返回自动生命周期字段。读操作不修改页面头部、正文、关系、导航、
 Trash active membership 或结论快照；runtime 可在私有认证边界维护 projection，但不会把
 routine lifecycle、索引维护或自动 recovery 作为公共 warning。fatal 或最终 scan 不稳定时
 只按公共结果与错误规则的公共错误投影返回，不带 projection。
+
+#### 逐条修复非法关系
+
+正式根存在旧关系错误时，仅对明确指定来源页面、主动关系类型和目标的 `relation remove` 请求允许以下例外。Draft 必须能够确认根和本次请求所需的页面事实，并且没有待恢复的操作。只允许移除被点名的非法关系及必须同步修改的反向关系和状态；普通写入仍须通过完整 Check。
+
+对照操作前和计划完成后的具体违规（包含同一违规的重复次数，而非仅看错误总数）；比较时使用违规类型、涉及的路径及具体错误详情，诊断顺序和行号的变化不算新增违规。
+
+| 情况 | 结果 |
+| --- | --- |
+| 仅删除已点名的非法关系，至少消除一项被点名的违规，无新增违规 | 允许该修复；其他已有违规不阻止本次操作，预演及执行结果在仍有错误时以 `remaining_errors` 报告剩余错误。 |
+| 请求删除合法关系，但存在其他未修复错误 | 不适用例外，按普通门禁拒绝。 |
+| 仍存在原违规且没有消除任何被点名的违规，或引入其他违规、重复写入无关错误、改变无关内容 | 拒绝，不写入。 |
+| 根、恢复状态、输入或完整诊断无法确认 | 按对应准入规则拒绝，不把未确定情况当成可修复。 |
+
+预演和执行采用同一准入与校验；提交和显式恢复均须复核同一修复的最终诊断，不能因进入恢复而扩大修改范围。
 
 ## 验证
 

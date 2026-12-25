@@ -2,7 +2,7 @@
 
 [主讨论](../spec-review-2026-12-17/spec-review-2026-12-17.md#评审发现的独立问题) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
 
-**当前状态（12 月 18 日）：首版核心通知、宿主接口范围、运行及授权边界已确认。** 已确定的交付行为见[提案](../../proposals/plugin-host-interface/proposal.md)和[目标规格](../../proposals/plugin-host-interface/specs/plugin-host.md)。本文先列本轮要决定的问题；下方保留各项决定的依据。尚未开始实现。
+本文记录 2026 年 12 月 18 日前后关于插件架构的讨论。后续评审和交付范围以[插件体系提案](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host/plugins/draft/docs/proposals/plugin-host-interface/proposal.md)为准。
 
 [本主题的调研与子讨论](index.md)
 
@@ -208,7 +208,7 @@
 
 蓝度提出插件需要注册自身 CLI 接口，以便 Agent 不只等事件，还能主动调用具体功能。建议独立于事件订阅：插件在数据清单里静态声明命令及参数，宿主在不执行插件代码时检索和校验；Agent 显式调用时，通用路由通过 `插件 ID + 命令名` 匹配插件入口。命令运行仍使用同一启用、版本、授权、锁与回执边界，不因非事件触发而获得额外权限。
 
-[插件提案](../../proposals/plugin-host-interface/proposal.md)已将确认的规则、设计建议与待定 CLI 问题分开。蓝度确认首版固定 `draft plugin` 子树，不允许第三方向 Draft 根命令或已有核心子树注入名称；命令名与参数样例非定稿。
+[插件提案](https://github.com/CLD1994/agent-plugins/blob/891cd22c78a83b66fd22e47d0fd26fe8854e4d5a/plugins/draft/docs/proposals/plugin-host-interface/proposal.md)已将确认的规则、设计建议与待定 CLI 问题分开。蓝度确认首版固定 `draft plugin` 子树，不允许第三方向 Draft 根命令或已有核心子树注入名称；命令名与参数样例非定稿。
 
 ## 19:53 修正：按库与插件授予全部有效能力，事件按现状补办
 
@@ -216,7 +216,7 @@
 
 ## 20:34 决定：普通插件内嵌，只隔离阻塞动作
 
-蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](../../proposals/plugin-host-interface/design.md#端到端验收场景)覆盖命令、授权、保存、发布、补办、异常与回执。尚未实施。
+蓝度确认首版常规插件按需内嵌 Wasmtime，不为每次调用启动进程。无法可靠限时的外部服务或平台调用由受控辅助进程隔离；停止等待不代表外部动作未发生，已确认主结果与未确认的外部效果分开。隔离遵循授权，不提供通用原生执行入口。[端到端验收走查](https://github.com/CLD1994/agent-plugins/blob/891cd22c78a83b66fd22e47d0fd26fe8854e4d5a/plugins/draft/docs/proposals/plugin-host-interface/design.md#端到端验收场景)覆盖命令、授权、保存、发布、补办、异常与回执。尚未实施。
 
 ## 正式页面关系交给插件
 

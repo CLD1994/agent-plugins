@@ -96,7 +96,7 @@ error 行返回，错误结果不使用 notification 成功成员。
 | --- | --- | --- | --- |
 | `initialize` | target、marker、descriptor、初始化现场 | 否 | 否 |
 | `perform`（不含 `adopt`）、`trash`、`restore` | marker、runtime、请求形状与所需局部/完整闭包 | 是 | 否 |
-| `perform(adopt)` | marker、runtime、完整 Check/闭包 | 否 | 否 |
+| `perform(adopt)` | 首次登记：marker、runtime、完整 Check/闭包；重复登记：确认同一个正式根、登记记录和已结清的恢复状态，不重新运行 Check | 否 | 否 |
 | 允许的 DryRun | request shape 与请求专属纯事实 | 否 | 否 |
 | `read(page|links|backlinks|relations|status|recoverable)` | 可完整稳定扫描的 root 事实 | 是 | 最终 scan 成功后 |
 | `read(check)` | 可完整稳定 scan 的 root/current/active 事实 | 否 | 最终 scan 成功后 |

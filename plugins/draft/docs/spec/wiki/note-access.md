@@ -1,4 +1,6 @@
-# 普通 Wiki 正文读取与搜索
+# 普通 Wiki 的读取与搜索
+
+普通 Wiki 是由 Markdown 文件及其相对链接组成的目录，不要求 Draft 登记，也不要求页面采用受管 Wiki 的页头或目录结构。所有 `draft wiki` 命令均显式指定 Wiki 根目录 ROOT。
 
 `draft wiki read ROOT NOTE [--json]` 读取单篇 UTF-8 Markdown。`draft wiki search ROOT TEXT [--note NOTE] [--json]` 在 Wiki 中搜索可见的 Markdown 文件；指定 `--note` 时，只搜索该笔记。搜索沿用普通 Wiki 链接检查的文件范围，忽略隐藏目录、符号链接和目录联接。不登记 Wiki，也不跟随正文里的链接。
 

@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | marker | 不存在、可认证 candidate、可认证 registered、不可认证 | 只有可认证 marker 才能授权根状态判断。 |
 | 根状态 | `candidate`、`registered` | 初始化只发布请求的目标状态；`adopt` 只允许 `candidate -> registered`，不得把 `registered` 退回 `candidate`。 |
-| Check | 完整且无 error、完整但有 error、不完整或不可认证 | 只有第一类可满足 `adopt` 的 Check 前置条件。 |
+| Check | 完整且无 error、完整但有 error、不完整或不可认证 | 只有第一类可满足候选根首次登记时的 Check 前置条件；重复登记不重新检查页面。 |
 | recovery overlay | 无、pending | pending 不改变根状态值，但阻止登记和业务写。 |
 
 Draft 是讨论空间；即使页面成为 `confirmed`、根成为 `registered`，都不把讨论内容
@@ -60,7 +60,7 @@ Draft 是讨论空间；即使页面成为 `confirmed`、根成为 `registered`�
 | 不可认证 marker 或根 | 任意 | 任意 | 初始化以外的动作 | 拒绝；零领域写，不把未知状态当作不存在。 |
 | `candidate` / 可认证 candidate marker | 完整且无 error | 无 | `adopt` | 在完整登记计划的原子提交点把 marker 从 `candidate` 改为 `registered`；不改页面字节、结论所有权或快照语义。 |
 | `candidate` / 可认证 candidate marker | 完整但有 error、不完整或不可认证 | 无 | `adopt` | 拒绝；零写，不改变 marker、页面或快照所有权。 |
-| `registered` / 可认证 registered marker | 任意可认证 Check | 无 | `adopt` | 选择领域 `no_change`；领域 after-state 无变化；保持 `registered`，不写 marker、页面或快照，不产生新 operation，不选择 candidate。公共结果按公共结果与错误规则投影。 |
+| `registered` / 可认证 registered marker | 根目录、登记记录和内部目录仍可确认属于同一个正式根；无独立准入阻碍；不要求重新运行 Check | 无 | `adopt` | 成功返回 `no_change`（已登记，无变化）；保持 `registered`，不写 marker、页面、结论快照或索引，不建立新登记操作。公共结果按公共结果与错误规则投影。 |
 
 `adopt` 的完整计划必须在提交前固定 marker 变更和其声明的领域 after-state。页面正文、
 页面头部信息、关系和必要导航是否属于某个其他入口的同一逻辑提交，由各入口 owner 定义；
@@ -68,11 +68,11 @@ Draft 是讨论空间；即使页面成为 `confirmed`、根成为 `registered`�
 
 ### 失败、零写与恢复
 
-- marker、Check 或 recovery 事实不能认证时，在写 marker 前失败，保持零领域写；初始化失败按初始化规则选择结果。
+- 不能确认本次操作所需的 marker、根目录、Check（仅首次登记）或恢复状态时，拒绝且保持零领域写；初始化失败按初始化规则选择结果。重复登记不得以无变化掩盖未完成的恢复或根目录变化。
 - 初始化或 adopt 的 marker/记录/目录耐久失败时，不返回初始化/登记成功；runtime 必须
   保留可诊断现场并以 recovery overlay 阻止后续业务写。本页不把该情形折叠为
   `candidate`、`registered` 或普通失败。
-- 重试只能在重新认证根状态、Check 和 overlay 后进行；attempt、摘要、记录字段、比较编码
+- 重试只能在重新认证根状态、恢复状态及本次操作要求的 Check 前置条件后进行；attempt、摘要、记录字段、比较编码
   和耐久顺序属于 runtime 私有实现，不是本页公共合同。
 
 ### 验证
@@ -80,7 +80,7 @@ Draft 是讨论空间；即使页面成为 `confirmed`、根成为 `registered`�
 - 验证初始化只消费初始化规则的唯一选择结果，不在生命周期重新分类现场、错误详情或清理动作。
 - 分别构造 candidate、registered、Check 门禁和 recovery overlay，验证表中每一行都有唯一结果。
 - 验证 registered 根上的 `adopt` 选择领域 `no_change`、after-state 无变化且零写，不产生新 operation，并按公共结果与错误规则投影；
-  验证 candidate 根上的 `adopt` 仍只在完整无 error Check 后推进到 registered。
+  分别验证直接初始化正式根和首次登记后再次登记的情况，包含登记后出现无关页面错误、未完成恢复及根目录被替换。验证 candidate 根上的 `adopt` 仍只在完整无 error Check 后推进到 registered。
 - 证明 `adopt` 成功前后页面字节与结论所有权不变；任一拒绝分区不写 marker 或页面。
 - 模拟提交后耐久不确定，验证普通入口被阻止且只有显式 recovery 被允许收敛。
 - 验证初始化的失败、重试和恢复现场均由初始化规则选择并保留；生命周期不调用恢复路径，也不返回

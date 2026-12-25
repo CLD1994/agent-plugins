@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | 普通写（不含 `adopt`）、`trash`、`restore` | 是 | 仅在准入和 pure preflight 成功后；之后必须最终重读/重验。 |
 | `read(page|links|backlinks|relations|status|recoverable)` | 是 | 需要写入时才尝试 root lock；锁忙时跳过自动写子阶段，仍可返回稳定查询。 |
-| `initialize`、`adopt`、`read(check)`、`recover()`、`maintain({})`、所有 DryRun | 否 | 不选择 candidate，不调用外部 handoff。 |
+| `initialize`、`adopt`、`read(check)`、`recover()`、`maintain({})`、所有 DryRun | 否 | 不选择 candidate，不调用外部 handoff。DryRun 无论返回计划还是错误，均不改变无关到期回收包及其日志；仍须遵守其他准入和恢复检查。 |
 
 一次 eligible invocation 最多选择一个 candidate，最多调用一次外部 handoff。schedule 与
 active authority 匹配且没有 due candidate、或 candidate 有有效 R 阻塞时，静默继续。schedule

@@ -2,6 +2,13 @@
 
 本页是 Draft 现行行为规格的入口。各规格定义使用者及集成程序可以依赖的行为。拟新增或调整的行为见对应[提案](../proposals/index.md)。
 
+## 普通 Markdown Wiki
+
+- [正文读取与搜索](wiki/note-access.md)
+- [链接检查与导航查询](wiki/links.md)
+- [创建、更新与追加](wiki/writes.md)
+- [单篇移页与恢复](wiki/move.md)
+
 ## 受管理的 Markdown Wiki
 
 - [根的创建、登记与生命周期](draft/lifecycle.md)
@@ -27,6 +34,5 @@
 
 ## 其他文档
 
-- [普通 Markdown Wiki 的变更提案](../proposals/index.md#普通-markdown-wiki)：目标规格及其验收尚须按提案完成同步。
 - [架构决策](../adr/index.md)解释设计取舍。
 - 在独立 Draft 工作区试用文档时，按[迁移参考](../../skills/draft/references/migration.md#迁移参考)构建候选根并检查复制后的链接；仓库中的原规格仍由上述入口维护。

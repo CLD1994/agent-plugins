@@ -65,8 +65,10 @@ Linux / Python 3.12，开发分支 `4bd5f9a` runtime。CLI 错误通道、事务
 | 有效的普通 backlinks 查询 | 退出 0，`query.backlinks` | 1 | 同上，正对照 |
 | 对不存在页面正式执行 `status set` | 退出 2，`page.not_found`，`write_outcome: not_written` | 1 | 同上；`not_written` 仅指本次请求的页面写入 |
 
-两种预演都与「不自动推进」的现行规格不符。仅在[预演修复](../../proposals/dry-run-no-trash-handoff/proposal.md)中纠正这一点。正式执行的拒绝顺序仍有差距，不把一次缺页实测当成对所有前置条件的结论。
+两种预演都与「不自动推进」的现行规格不符。[预演修复](https://github.com/CLD1994/agent-plugins/commit/0363a8bba7b172137b3dc1ae376675ebab7128d8)纠正这一点。正式执行的拒绝顺序仍有差距，不把一次缺页实测当成对所有前置条件的结论。
 
-## 2026 年 12 月 26 日复核
+## 2026 年 12 月 26 日父分支复核
 
-在父分支 `2519c6b9e790ca04d2d8fbaad2a318bfbaaf7b33` 源码上，使用已有 Linux Python 测试环境，通过 `PYTHONPATH` 导入本分支 runtime。普通 Markdown Wiki 集成测试 82 项通过；受管生命周期、逐条关系修复、写入结果、Check 运行时与 CLI 集成测试 175 项通过。此验证覆盖定向场景，不是完整回归、发布安装包验证或跨平台验收。见[提案入口](../../proposals/index.md)。
+以父分支 `891cd22c78a83b66fd22e47d0fd26fe8854e4d5a` 为基线；使用锁定源码所在的 Linux Python 测试环境，以 `PYTHONPATH` 导入该分支 runtime。核对了 13 个实现提交均为父分支祖先。普通 Markdown Wiki 的 96 项单元及集成测试通过；受管生命周期、逐条关系修复、写入结果、Check 运行时与 CLI 的 175 项集成测试通过，另有 2 个子测试通过。覆盖预演无写、同名链接身份、过期摘要、进程中断后的恢复、重复恢复、外部变化阻断，以及上述受管修复；不是完整回归、发布安装包验证或跨平台验收。
+
+尚未兑现的原有契约仍以现行规格为准，不能因这次定向验证而认定全部实现。例如，受管 Check 已从绑定根的运行时取得检查报告，但公开 CLI 目前仍返回旧 `result_type: "check"`，不同于[查询结果规格](../../spec/runtime/errors-and-observability.md#成功结果联合)约定的统一查询结果。重复登记的 `no_change` 也已实现，不过实际 CLI 仍使用 `result_type: "adopt"`，不等于完整统一操作结果已交付。正式写入当前仍可能在请求的前置条件验证之前推进无关回收项。新旧格式及剩余运行时差距后续按实际行为与原有约定评审，不把旧实现直接升级为规范。

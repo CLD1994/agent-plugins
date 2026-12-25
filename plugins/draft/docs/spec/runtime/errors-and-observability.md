@@ -28,11 +28,12 @@ staging、锁句柄、worker、manifest、progress、摘要和适配器回执不
 | `outcome` | `applied`、`no_change`、`would_apply`、`would_not_change` | 必需 |
 | `operation_id` | 小写 UUID v4 | 仅 `outcome: applied` |
 | `previous_operation_id` | 小写 UUID v4 | 仅 `applied` 且已识别直接前一逻辑操作 |
+| `remaining_errors` | 剩余错误诊断列表 | 仅按[逐条修复非法关系](../draft/query-check-and-output.md#逐条修复非法关系)的例外成功预演或提交、且仍有错误时；没有剩余错误则省略 |
 
 Execute 的 `applied` 表示请求的领域变更已在逻辑提交点完成；`no_change` 只用于领域 owner
 明确允许的幂等空操作，不创建 operation、记录或新 authority 版本。DryRun 只使用
 `would_apply` 或 `would_not_change`，也不创建它们。`previous_operation_id` 只指向直接前项，
-不是历史链。普通成功没有顶层告警、自动生命周期结果、路径列表或内部计划。
+不是历史链。除逐条修复非法关系所需的剩余错误外，普通成功没有顶层告警、自动生命周期结果、路径列表或内部计划。
 
 `InitOutcome` 恰含下列三个字段：
 
@@ -100,7 +101,7 @@ authority version。`completed`、`rolled_back`、`cleaned_up` 和 `already_sett
 
 ### 统一错误 envelope 与退出码
 
-所有失败结果都恰为：
+已由 Draft 处理的失败结果使用以下结构；受管页面写入失败按下一节增加条件性字段：
 
 ```text
 {
@@ -112,7 +113,9 @@ authority version。`completed`、`rolled_back`、`cleaned_up` 和 `already_sett
     suggestions?: string[],
     path?: RootPath,
     line?: positive integer
-  }
+  },
+  write_outcome?: "not_written" | "unconfirmed",
+  next_step?: "verify_or_recover"
 }
 ```
 
@@ -135,6 +138,20 @@ Check 完整且没有 `error` 诊断退出 0；有 `error` 诊断，或不完整
 查询的 `complete: false` 仍退出 0。一个修改请求只返回一个独立错误；其因果顺序为 request
 自身、根与 runtime 基础状态、必需路径的存在/管理状态/内容认证、命令资格、闭包完整性、
 关系图/目标碰撞/最终状态、正式根 Check 门禁。
+
+#### 受管页面写入失败的结果确定性
+
+仅适用于受管根的 `create`、`status set`、`relation add` 和 `relation remove` 由 Draft 处理并返回的 JSON 错误。保留原有错误码和退出码，不给查询、恢复、普通 Wiki 或成功结果增加这些字段。
+
+| 调用方可获得的证据 | 返回字段及下一步 |
+| --- | --- |
+| 前置条件拒绝，或者有确证本次请求的目标页面修改尚未越过写入边界 | `write_outcome: "not_written"`；原错误仍需处理，重新核对条件后才能决定是否重试。 |
+| 目标页面可能已修改，但命令未能交付确认结果 | `write_outcome: "unconfirmed"`、`next_step: "verify_or_recover"`；先检查是否存在待恢复操作，需要时执行 `draft recover`，再回读目标页面并决定是否重试。 |
+| 调用方未收到可信的完整结果，例如进程退出或回执丢失 | 不依赖缺失的 JSON 字段判断；按结果未确认处理，先查证或恢复，不能直接重放原请求。 |
+
+`not_written` 只表示本次请求的页面修改未越过写入边界，不表示命令没有产生操作日志、索引或既有的其他副作用。仅当 `write_outcome` 为 `unconfirmed` 时返回 `next_step`。写入边界之后的错误不得冒充确认未写入。
+
+验证时，在同一个页面写入命令的写入日志分配前后、页面发布前后注入同类 I/O 异常，分别核对错误结果和实际文件；模拟完成后丢失响应，再恢复与回读，验证不会因重复执行造成二次写入。
 
 ### 错误登记
 
