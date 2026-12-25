@@ -1,8 +1,8 @@
 # Draft 插件架构
 
-[主讨论](../spec-review-2026-12-17/spec-review-2026-12-17.md#评审发现的独立问题) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
+[主讨论](../spec-review-2026-12-17/spec-review-2026-12-17.md#进一步展开的讨论) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
 
-本文记录 2026 年 12 月 18 日前后关于插件架构的讨论。后续评审和交付范围以[插件体系提案](https://github.com/CLD1994/agent-plugins/blob/dot/draft-plugin-host/plugins/draft/docs/proposals/plugin-host-interface/proposal.md)为准。
+本文记录 2026 年 12 月 18 日前后关于插件架构的讨论。
 
 [本主题的调研与子讨论](index.md)
 
@@ -14,11 +14,7 @@
 
 ## 首版讨论收尾
 
-首版的六类核心通知、四组宿主接口和数据归属见上方提案及目标规格。这里保留决策依据，不替代现行规格。
-
-
-
-**接续：** 本轮确认接口范围，没有授权开始实现。若推进后续工作，以目标规格整理接口与验收计划。
+本次讨论确认了六类核心通知、四组宿主接口和数据归属，具体决定见下文。
 
 可借鉴的材料：[Terraform 如何固定插件版本和摘要](https://developer.hashicorp.com/terraform/language/files/dependency-lock)、[VS Code 如何区分设置与扩展存储](https://code.visualstudio.com/api/advanced-topics/remote-extensions)、[WordPress 如何区分停用和卸载](https://developer.wordpress.org/plugins/plugin-basics/uninstall-methods/)、[Terraform 的插件诊断](https://developer.hashicorp.com/terraform/plugin/framework/diagnostics)、[VS Code 的扩展测试](https://code.visualstudio.com/api/working-with-extensions/testing-extension)。
 
