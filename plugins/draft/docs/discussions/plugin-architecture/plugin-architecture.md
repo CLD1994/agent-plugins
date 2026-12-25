@@ -1,6 +1,6 @@
 # Draft 插件架构讨论
 
-[评审背景](../spec-review-2026-12-17.md#功能插件的公共边界) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
+[评审背景](../spec-review-2026-12-17/spec-review-2026-12-17.md#进一步展开的讨论) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
 
 本页记录第三方插件的公共架构、各项设计决定及其依据。交付范围与有效契约见[提案](../../proposals/plugin-host-interface/proposal.md)和[目标规格](../../proposals/plugin-host-interface/specs/plugin-host.md)。
 
