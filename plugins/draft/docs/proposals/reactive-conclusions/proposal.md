@@ -1,7 +1,19 @@
-# 让 Draft 结论汇总响应页面变更
+# 让 Draft 的结论汇总响应来源变化
 
-结论汇总是来源页面的派生文件。维护者启用后，应在来源发生变化时自动维护，且不让汇总失败撤销已经成功的页面操作。
+## 为什么改
 
-[目标规格](specs/conclusions-refresh.md) · [共享事件架构讨论](../../discussions/plugin-event-architecture.md) · [项目讨论](../../discussions/current-spec-review.md#结论汇总由插件响应维护) · [旧行为实测](../current-spec-migration/inventory.md#第二批基线验证结论汇总与查询副作用)
+结论汇总根据页面及关系生成。来源变化后，如果必须由 Agent 手动重建，旧的汇总可能继续把失效结论当成现行结论。
 
-本提案不把 `draft check` 改成汇总写回入口，不加入常驻监听，不更改回收交付或普通 Markdown 阅读器的行为。入口和失败输出仍待设计；尚未实现、未验收，也没有同步现行规格。
+## 这次改什么
+
+维护者启用后，由结论汇总插件响应来源变更；在明确请求最新汇总时核对来源并补齐。核心页面操作的成功不依赖汇总写回成功。不增加后台监听，不让 `draft check` 写回汇总。
+
+## 哪些规格需要新增或更新
+
+更新[结论快照](../../spec/draft/conclusions.md)和[查询、检查与输出](../../spec/draft/query-check-and-output.md)，目标行为见[结论汇总规格](specs/conclusions-refresh.md)。
+
+## 这次改动会影响什么
+
+维护者按需启用汇总；直接读取 Markdown 文件不会触发更新。明确请求最新汇总时，只有能确认已经保存的当前结果才返回。
+
+[讨论](../../discussions/reactive-conclusions.md) · [插件架构](../../discussions/plugin-architecture/plugin-architecture.md)

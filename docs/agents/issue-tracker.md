@@ -1,6 +1,6 @@
 # Issue tracker：轻量任务文档
 
-本仓库使用 `.scratch/` 下的本地 Markdown 管理变更规格、实施任务、Agent Brief（执行任务说明）和路线图。字段含义、生命周期及执行前检查统一遵循 [Feature spec 生命周期](../../plugins/draft/docs/spec/governance/feature-specs.md#feature-spec-生命周期)；本页提供文件布局、模板和操作步骤。
+本仓库使用 `.scratch/` 下的本地 Markdown 管理变更规格、实施任务、Agent Brief（执行任务说明）和路线图。字段含义、生命周期及执行前检查统一遵循 [Feature spec 生命周期](../../plugins/draft/docs/governance/feature-specs.md#feature-spec-生命周期)；本页提供文件布局、模板和操作步骤。Draft 的目标规格由其提案目录维护，实施任务及执行记录使用本页的 `.scratch` 布局。
 
 ## 文件约定
 
@@ -76,4 +76,4 @@ Blocked by:
 
 `Type`、`Labels` 可按需标注调查或执行用途。认领时在本次执行记录写明任务、执行者和工作位置；结束时记录结果。状态值和关闭条件由生命周期规格统一定义。
 
-历史材料的保留与清理遵循 [Feature spec 生命周期](../../plugins/draft/docs/spec/governance/feature-specs.md#feature-spec-生命周期)。需要重放某次判断时明确使用当时的记录及版本定位；当前执行核对当前适用的设计和授权。
+历史材料的保留与清理遵循 [Feature spec 生命周期](../../plugins/draft/docs/governance/feature-specs.md#feature-spec-生命周期)。需要重放某次判断时明确使用当时的记录及版本定位；当前执行核对当前适用的设计和授权。

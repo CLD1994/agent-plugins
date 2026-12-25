@@ -13,4 +13,4 @@
 
 例如：`topics/a.md` 链接 `../README.md#使用方法` 时，只判断 `README.md` 是否存在。若它不存在，报告 `topics/a.md` 上的那条链接；不会检查 HTTP 链接，也不会把代码块中的例子当真。
 
-来源：[用 Draft 维护普通 Markdown Wiki](../../../discussions/plain-markdown-wiki.md)。
+来源：[提案背景与范围](../proposal.md)。

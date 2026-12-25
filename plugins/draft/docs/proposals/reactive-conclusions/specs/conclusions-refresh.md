@@ -1,6 +1,6 @@
 # 结论汇总的启用与刷新
 
-依据：[项目讨论](../../../discussions/current-spec-review.md#结论汇总由插件响应维护)。
+依据：[项目讨论](../../../discussions/reactive-conclusions.md#结论汇总由插件响应维护)。
 
 维护者主动启用前，Draft 不自动生成汇总。启用后，结论插件维护 `conclusions.md`；页面和关系是结论的依据。该维护不改变来源页面，也不由 `draft check` 负责。
 

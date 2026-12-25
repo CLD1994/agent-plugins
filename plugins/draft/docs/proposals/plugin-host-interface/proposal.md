@@ -29,4 +29,4 @@ Draft 是 Agent 用来维护 Markdown Wiki 的命令行工具。保存正文、�
 
 本提案交付的是公共接口、运行机制和可重复的验收样本。正式关系插件的交付及生产 Wiki 迁移另行验收，不是宿主版本的发布前提。哪些页面纳入汇总，由[结论汇总提案](../reactive-conclusions/proposal.md)定义；什么时候交给操作系统回收站，由[回收推进提案](../event-driven-trash/proposal.md)定义。示例插件的成品交付、插件市场、后台守护进程、逐条重放历史通知、执行任意本机命令及原生 Windows ARM64 验收，均不在本次范围。
 
-[目标规格](specs/plugin-host.md) · [技术设计](design.md) · [讨论与决策记录](../../discussions/plugin-event-architecture.md)
+[目标规格](specs/plugin-host.md) · [技术设计](design.md) · [讨论与决策记录](../../discussions/plugin-architecture/plugin-architecture.md)

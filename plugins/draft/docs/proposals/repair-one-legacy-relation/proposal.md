@@ -1,10 +1,19 @@
-# 恢复正式 Wiki 逐条修复旧关系的能力
+# 正式 Wiki 的逐条非法关系修复
 
-正式根的健康检查在关系删除规划前就阻止了修复。已有两处错误时，维护者无法用原命令只删除点名的错误。继续使用 `draft relation remove`，保留其他写入的完整健康门槛；不改变候选根行为或根恢复准入。
+## 为什么改
 
-- [目标规格](specs/legacy-relation-repair.md)
-- [实现计划](implementation-plan.md)
+正式根的健康检查在关系删除规划前就阻止修复。已有两处错误时，Agent 无法用原命令只删除其中明确点名的一处。
 
-## 验证结果
+## 这次改什么
 
-Linux / Python 3.12，基于分支 `e5ac8a2` 的 runtime 文件构建。新增 9 项用例，包含缺失目标、自依赖、缺失镜像目标、普通写入、同数替换、重复错误、正常中断恢复及外部变更阻断。两个同数验证反例在校验入口测试，因为公开删除命令不接受额外的改动计划。Ruff lint 通过。非联网核心回归 **2,426 通过，另有 2 子测试通过，8 项联网用例未运行**；去除与本改动无关的格式变更后，对最终文件复跑了 77 项相关测试，结果全通过。未做 Windows 实测，不部署到个人 Wiki、不更新现行规格。
+继续使用 `draft relation remove`，允许只移除点名的既有错误且不新增其他错误。保留普通业务写入的完整健康门槛，不改变候选根行为或根恢复准入。
+
+## 哪些规格需要新增或更新
+
+更新[状态与关系](../../spec/draft/status-and-relations.md)、[页面编辑](../../spec/draft/page-edits.md)及[运行时准入](../../spec/runtime/admission-and-effects.md)相关契约，详见[逐条修复目标规格](specs/legacy-relation-repair.md)。
+
+## 这次改动会影响什么
+
+Agent 可以逐条修复已知关系错误，不需要先修完所有错误；其他旧诊断继续存在并可查。
+
+[讨论](../../discussions/repair-one-legacy-relation.md)

@@ -1,6 +1,6 @@
 # 重复登记
 
-[相关讨论](../../../discussions/current-spec-review.md#重试登记时现行规格与实现不一致) · [旧承诺](../../../spec/draft/lifecycle.md#根生命周期)
+[相关讨论](../../../discussions/adopt-no-change.md#重试登记时现行规格与实现不一致) · [旧承诺](../../../spec/draft/lifecycle.md#根生命周期)
 
 当调用方对同一个已确认的正式根再次运行 `draft adopt`，且不存在待恢复操作、根身份问题或其他独立的准入阻碍时，Draft 成功返回「已登记，无变化」。机器可读结果使用既有的 `no_change` 含义。此操作不写入页面、根状态、结论汇总或索引，不建立新的登记操作，也不重新执行首次登记所需的完整页面检查。
 

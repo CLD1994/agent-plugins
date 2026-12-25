@@ -1,7 +1,19 @@
 # 普通 Wiki 的移页预演
 
-移动普通 Markdown 之前，列出需要更新的入链和出链。避免链接看起来完好、实际上换了目标。首批只支持在明确的 Wiki 根内预演一篇 Markdown 的移动，不写回。待预演通过后再独立设计应用与恢复。
+## 为什么改
 
-[目标规格](specs/move-preview.md) · [讨论和实测](../../discussions/plain-wiki-move-preview.md)
+移动 Markdown 页面后，原链接可能指向另一篇同名笔记，即使扫描结果没有断链。Agent 需要在移动前知道哪些链接会改以及它们应继续指向什么。
 
-[实现计划与 CLI 入口](implementation-plan.md)
+## 这次改什么
+
+在明确 Wiki 根内预演单篇 Markdown 移动，列出入链和出链的改写，不写正文或索引。
+
+## 哪些规格需要新增或更新
+
+新增[移页预演规格](specs/move-preview.md)，不改变受管 Draft 的[结构操作规格](../../spec/draft/structure.md)。
+
+## 这次改动会影响什么
+
+Agent 可先检查移动的全部链接影响；真正写回由独立的[移页写回提案](../plain-wiki-move-apply/proposal.md)负责。
+
+[同名来源反例](../../discussions/plain-wiki-move-preview.md)

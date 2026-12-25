@@ -1,5 +1,17 @@
-# 给普通 Wiki 增加标题链接检查
+# 普通 Wiki 的标题链接检查
 
-在 `draft wiki check ROOT` 增加可选的 `--anchors`。将目标文件缺失、精确标题缺失与无法确定分开。默认扫描和输出不变。检查不修改标题、链接或索引，不尝试还原 GitHub、Obsidian 或其他渲染器的完整规则。
+## 为什么改
 
-[目标规格](specs/heading-anchors.md) · [实现计划](implementation-plan.md)
+文件存在并不表示链接指向的标题仍存在。Markdown 定义标题与链接语法，但没有统一约定标题如何映射为片段 ID；不能将某个渲染器的算法当成所有 Wiki 的约定。
+
+## 这次改什么
+
+为 `wiki check` 增加可选的 `--anchors`：按精确标题文本检查片段，区分缺失文件、缺失标题和无法验证的片段。不尝试模拟各渲染器。
+
+## 哪些规格需要新增或更新
+
+在[普通 Wiki 链接检查](../plain-wiki-check/specs/wiki-links.md)基础上新增[精确标题片段规格](specs/heading-anchors.md)。
+
+## 这次改动会影响什么
+
+默认检查结果和输出保持不变。采用精确标题文本约定的 Wiki 可主动启用检查；其他约定下不能把未验证片段当作断链。

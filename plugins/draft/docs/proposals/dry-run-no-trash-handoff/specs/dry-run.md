@@ -4,4 +4,4 @@
 
 普通查询继续按原规则推进符合条件的回收项。此处不约束普通执行在返回错误前是否曾完成无关维护，也不扩大对预演其他副作用的验收结论。
 
-[现行承诺](../../../spec/runtime/lifecycle-and-handoff.md#自动生命周期与交接) · [核验讨论](../../../discussions/current-spec-review.md#预演不该触发无关的回收交接)
+[现行承诺](../../../spec/runtime/lifecycle-and-handoff.md#自动生命周期与交接) · [核验讨论](../../../discussions/dry-run-no-trash-handoff.md#预演不该触发无关的回收交接)
