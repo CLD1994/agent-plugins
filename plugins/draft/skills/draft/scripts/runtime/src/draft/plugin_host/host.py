@@ -76,7 +76,6 @@ class HostSession:
         metadata_page_limit: int = DEFAULT_PAGES,
         available_plugins: tuple[InstalledPlugin, ...] = (),
         query_scope: str | None = None,
-        force_publication: bool = False,
     ):
         self.wiki = wiki.resolve()
         self.plugin = plugin
@@ -85,7 +84,6 @@ class HostSession:
         self.metadata_page_limit = metadata_page_limit
         self.available_plugins = available_plugins
         self.query_scope = query_scope
-        self.force_publication = force_publication
         self.query_output: bytes | None = None
         self.handoff_requested = False
         self.unverified_capability_query = False
@@ -451,8 +449,6 @@ class HostSession:
 
     def publish(self, target: str, content: bytes) -> int:
         current = self.authorize(Capability.PUBLISH)
-        if self.force_publication and self.unverified_capability_query:
-            raise DraftError("plugin.derived_unconfirmed")
         if len(self.effects) >= 16:
             raise DraftError("plugin.resource_limit")
         path = checked_path(self.wiki, target)
@@ -565,11 +561,7 @@ class HostSession:
                     assert existing is not None
                     return render_yaml_publication(path, content, existing, operation)
 
-                if (
-                    not self.force_publication
-                    and previous_id is not None
-                    and before.sha256 == sha256_bytes(render(previous_id))
-                ):
+                if previous_id is not None and before.sha256 == sha256_bytes(render(previous_id)):
                     assert before.sha256 is not None
                     previous = self.reuse_publication(
                         path,

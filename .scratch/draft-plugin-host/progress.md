@@ -127,9 +127,9 @@
 
 ## 提案复查后的整体验收
 
-已验证：用明确目标和原摘要才能接管未登记的派生页；同一调用 ID 更换接管摘要拒绝，原核心页头和标题保留。相同发布身份的包更新需要显式升级；原许可在仍适用时保留，安装旧包不恢复撤权。参考插件比较当前和上一份关系投影，正文变化仍触发通用更新，但不额外产生关系通知。
+任务 07–11 对应候选包已通过云端 Linux、WSL2 和项目 Dev Container 验收。[验收记录](acceptance-contract-2026-12-19.md)列出验证行为、候选摘要与环境结果；[提案分支的执行计划](https://github.com/CLD1994/agent-plugins/blob/cbc4ab8d12f9f11ac8a5791bcdb30f11053f44f9/.scratch/draft-plugin-host/map.md)为规则基准。
 
-最终待验证 wheel SHA-256 为 `3e607145866439b4f76adcdcdb22fb1e0b8f60ed2bd7793b771b441f617bead5`。Linux 安装包门禁、单元和静态初检已通过；全量非联网集成和 WSL2、Dev Container 待核对。不得根据本节提前关闭任务 11。
+未发布、未合并父分支、未更换现用安装。原生 Windows 插件运行、ARM64 和真实 Wiki 迁移不在本轮范围。
 
 ## 授权范围内的自动回收及交接效果
 

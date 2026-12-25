@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import uuid
@@ -273,6 +274,13 @@ def install_package(
     if runtime.abi is not abi:
         raise DraftError("plugin.interface_incompatible")
     plugin_id = f"ed25519:{hashlib.sha256(key).hexdigest()}/{manifest.name}"
+    result: dict[str, object] = {
+        "result_type": "plugin_install",
+        "status": "installed",
+        "plugin_id": plugin_id,
+        "digest": digest,
+        "source": source if source is not None else {"kind": "local"},
+    }
     with database(write=True) as db:
         assert db is not None
         require_wiki_identity(wiki, identity)

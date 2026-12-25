@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -184,35 +186,29 @@ def test_same_yaml_wiki_relation_write_query_and_summary_publish(
     assert "plugin_runs" not in lookup
     assert summary.stat().st_mtime_ns == current
 
-    def latest(identifier: str, *, no_wasm: bool = False):
-        return cli(
-            tmp_path,
-            "plugin",
-            "read-derived",
-            caller,
-            "query",
-            "pages/summary.md",
-            "--arguments",
-            "{}",
-            "--invocation-id",
-            identifier * 32,
-            *scope,
-            no_wasm=no_wasm,
-        )
-
-    up_to_date = latest("4", no_wasm=True)
-    assert up_to_date.returncode == 0, up_to_date.stdout + up_to_date.stderr
-    body = json.loads(up_to_date.stdout)
-    assert body["refreshed"] is False and "A challenges B." in body["content"]
-    assert "draft:publication" not in body["content"]
+    before = summary.read_bytes()
+    cat = shutil.which("cat")
+    if cat is not None:
+        shell_read = subprocess.run([cat, str(a), str(summary)], check=True, capture_output=True)
+        assert a.read_bytes() + before == shell_read.stdout
+    else:
+        assert b"A challenges B." in before
     assert summary.stat().st_mtime_ns == current
+    help_result = cli(tmp_path, "plugin", "--help", no_wasm=True)
+    assert help_result.returncode == 0, help_result.stdout + help_result.stderr
+    assert "read-derived" not in help_result.stdout
+
     a.write_bytes(a.read_bytes() + b"\nSource changed under the existing relationship.\n")
-    refreshed = latest("5")
+    refreshed = run("5")
     assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
-    body = json.loads(refreshed.stdout)
-    assert body["refreshed"] is True and "A challenges B." in body["content"]
-    assert summary.stat().st_mtime_ns != current
-    assert latest("6", no_wasm=True).returncode == 0
+    outcome = json.loads(refreshed.stdout)
+    assert "content" not in outcome
+    [effect] = outcome["effects"]
+    assert effect["path"] == "pages/summary.md"
+    assert effect["status"] in ("published", "unchanged")
+    receipt = result(tmp_path, "plugin", "receipt", "5" * 32, *scope, no_wasm=True)
+    assert receipt["effects"] == [effect]
+    assert b"A challenges B." in summary.read_bytes()
     original = summary.read_bytes()
     stale = run(
         "d",
@@ -233,28 +229,73 @@ HostSession.publish = changed_source
     assert stale.returncode != 0
     assert json.loads(stale.stdout)["error"] == "plugin.sources_changed"
     assert summary.read_bytes() == original
+    rejected_refresh = run(
+        "8",
+        guard=r"""
+from draft.plugin_host.host import HostSession
+
+publish = HostSession.publish
+
+def change_source_during_refresh(host, target, body):
+    with (host.wiki / "pages/a.md").open("ab") as source:
+        source.write(b"\nChanged again while generating.\n")
+    return publish(host, target, body)
+
+HostSession.publish = change_source_during_refresh
+""",
+    )
+    assert rejected_refresh.returncode != 0, rejected_refresh.stdout + rejected_refresh.stderr
+    assert rejected_refresh.stdout, rejected_refresh.stderr
+    rejected = json.loads(rejected_refresh.stdout)
+    assert rejected["error"] == "plugin.sources_changed"
+    assert "content" not in rejected
+    assert summary.read_bytes() == original
+    before_unchallenge = a.read_bytes()
+    a.write_bytes(before_unchallenge.replace(b'"challenges"', b'"resolved"'))
+    missing_receipt = run(
+        "9",
+        guard="""
+from draft.plugin_host import registry
+
+def fail_receipt(*args, **kwargs):
+    raise OSError("test: receipt could not be saved")
+
+registry.finish_call = fail_receipt
+""",
+    )
+    assert missing_receipt.returncode != 0, missing_receipt.stdout + missing_receipt.stderr
+    outcome = json.loads(missing_receipt.stdout)
+    assert outcome["error"] == "plugin.receipt_write_failed"
+    assert "content" not in outcome
+    assert summary.read_bytes() != original
+    assert "No objections." in summary.read_text()
+    [effect] = outcome["effects"]
+    assert effect["status"] == "published"
+    receipt = result(tmp_path, "plugin", "receipt", "9" * 32, *scope, no_wasm=True)
+    assert receipt["effects"] == [effect]
+    a.write_bytes(before_unchallenge)
+    original = summary.read_bytes()
     manage(tmp_path, root, "disable", provider)
     if allow_unavailable_base:
         fallback = run("e")
         assert fallback.returncode == 0, fallback.stdout + fallback.stderr
         assert "Base only." in summary.read_text()
         old_base = summary.read_bytes()
-        still_unavailable = latest("7")
-        assert still_unavailable.returncode != 0
+        still_unavailable = run("7")
+        assert still_unavailable.returncode == 0
         assert "content" not in json.loads(still_unavailable.stdout)
         assert summary.read_bytes() == old_base
         manage(tmp_path, root, "enable", provider)
-        resumed = latest("2")
+        resumed = run("2")
         assert resumed.returncode == 0, resumed.stdout + resumed.stderr
         restored = json.loads(resumed.stdout)
-        assert restored["refreshed"] is True
-        assert "A challenges B." in restored["content"]
+        assert "content" not in restored
+        assert restored["effects"][0]["status"] == "published"
+        assert "A challenges B." in summary.read_text()
         return
     failed = run("e")
     assert failed.returncode != 0 and summary.read_bytes() == original
-    rejected_latest = latest("7")
-    assert rejected_latest.returncode != 0
-    failure = json.loads(rejected_latest.stdout)
+    failure = json.loads(failed.stdout)
     assert "content" not in failure
     assert summary.read_bytes() == original
     manage(tmp_path, root, "disable", caller)

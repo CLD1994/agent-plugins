@@ -37,6 +37,7 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
     config.wasm_threads = False
     config.wasm_multi_memory = False
     failure: DraftError | None = None
+    entry_active = False
     with wasmtime.Engine(config) as engine, wasmtime.Store(engine) as store:
         store.set_fuel(FUEL)
         store.set_limits(
@@ -47,6 +48,15 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
             wasmtime.Module(engine, host.plugin.module) as module,
             wasmtime.Linker(engine) as linker,
         ):
+            entry_type = next(
+                (export.type for export in module.exports if export.name == "run"), None
+            )
+            if (
+                not isinstance(entry_type, wasmtime.FuncType)
+                or entry_type.params
+                or [str(item) for item in entry_type.results] != ["i32"]
+            ):
+                raise DraftError("plugin.abi_invalid")
 
             def memory(caller: wasmtime.Caller) -> wasmtime.Memory:
                 value = caller.get("memory")
@@ -162,6 +172,8 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
                 def guarded(caller: wasmtime.Caller, *args: int) -> int:
                     nonlocal failure
                     try:
+                        if not entry_active:
+                            raise DraftError("plugin.abi_invalid")
                         host.check_budget()
                         return action(caller, *args)
                     except DraftError as error:
@@ -262,9 +274,7 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
                 entry = instance.exports(store).get("run")
                 if not isinstance(entry, wasmtime.Func):
                     raise DraftError("plugin.abi_invalid")
-                signature = entry.type(store)
-                if signature.params or [str(item) for item in signature.results] != ["i32"]:
-                    raise DraftError("plugin.abi_invalid")
+                entry_active = True
                 if entry(store) != 0:
                     raise DraftError("plugin.guest_failed")
                 host.check_budget()
@@ -279,5 +289,6 @@ def _run_module(host: HostSession, cache: Path | None = None) -> None:
             except wasmtime.WasmtimeError as error:
                 raise DraftError("plugin.abi_invalid") from error
             finally:
+                entry_active = False
                 timer.cancel()
                 timer.join()

@@ -153,19 +153,23 @@ def verify_package(manifest: bytes, module: bytes, signature: bytes, key: bytes)
     return hashlib.sha256(payload).hexdigest()
 
 
-def read_package(directory: Path, key_path: Path) -> tuple[bytes, bytes, bytes, bytes]:
-    def bounded(path: Path, maximum: int) -> bytes:
-        if path.is_symlink() or not path.is_file():
-            raise DraftError("plugin.package_invalid")
+def read_package_file(path: Path, maximum: int) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise DraftError("plugin.package_invalid")
+    try:
         with path.open("rb") as stream:
             body = stream.read(maximum + 1)
-        if len(body) > maximum:
-            raise DraftError("plugin.package_invalid")
-        return body
+    except OSError as error:
+        raise DraftError("plugin.package_invalid") from error
+    if len(body) > maximum:
+        raise DraftError("plugin.package_invalid")
+    return body
 
+
+def read_package(directory: Path, key_path: Path) -> tuple[bytes, bytes, bytes, bytes]:
     return (
-        bounded(directory / "manifest.json", 65536),
-        bounded(directory / "module.wasm", MAX_MODULE),
-        bounded(directory / "signature.ed25519", 64),
-        bounded(key_path, 32),
+        read_package_file(directory / "manifest.json", 65536),
+        read_package_file(directory / "module.wasm", MAX_MODULE),
+        read_package_file(directory / "signature.ed25519", 64),
+        read_package_file(key_path, 32),
     )
