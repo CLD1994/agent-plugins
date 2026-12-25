@@ -16,4 +16,4 @@
 
 Agent 可以逐条修复已知关系错误，不需要先修完所有错误；其他旧诊断继续存在并可查。
 
-[讨论](../../discussions/repair-one-legacy-relation.md)
+[讨论](../../discussions/spec-review-2026-12-17/spec-review-2026-12-17.md#逐条修复非法关系)

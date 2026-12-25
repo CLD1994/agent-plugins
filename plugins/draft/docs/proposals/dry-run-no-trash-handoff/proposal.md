@@ -16,4 +16,4 @@
 
 Agent 可以预演操作而不顺带交接到期内容；正常查询和执行不需要调整。
 
-[讨论](../../discussions/dry-run-no-trash-handoff.md)
+[讨论](../../discussions/spec-review-2026-12-17/spec-review-2026-12-17.md#预演与回收交接)

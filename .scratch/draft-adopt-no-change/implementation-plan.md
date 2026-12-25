@@ -4,7 +4,7 @@
 
 **架构：** `lifecycle.adopt` 复用标记解析和现有恢复候选判定，已结清的正式根返回无变化。不调用自动推进、不取锁、不清理残留；读回确认根身份。CLI 保留首次登记的 JSON，只对重复登记返回 `outcome: "no_change"`。
 
-**参考：** [目标规格](../../plugins/draft/docs/proposals/adopt-no-change/specs/root-registration.md) · [决定与历史基线](../../plugins/draft/docs/discussions/adopt-no-change.md#重试登记时现行规格与实现不一致)
+**参考：** [目标规格](../../plugins/draft/docs/proposals/adopt-no-change/specs/root-registration.md) · [决定与历史基线](../../plugins/draft/docs/discussions/spec-review-2026-12-17/spec-review-2026-12-17.md#重复登记)
 
 ## 步骤
 

@@ -16,4 +16,4 @@
 
 Agent 在明确未写时可按错误原因决定是否重试，结果不明时先查证或恢复。目标写入未发生不等于整次命令没有其他副作用。
 
-[讨论](../../discussions/write-outcome-certainty.md)
+[讨论](../../discussions/spec-review-2026-12-17/spec-review-2026-12-17.md#写入结果未确认)

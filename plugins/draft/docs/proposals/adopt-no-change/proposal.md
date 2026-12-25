@@ -16,4 +16,4 @@
 
 调用者重试已完成的登记时可辨认无变化；不能确认根身份或现场未结清时仍须处理错误。
 
-[讨论与基线](../../discussions/adopt-no-change.md)
+[讨论与基线](../../discussions/spec-review-2026-12-17/spec-review-2026-12-17.md#重复登记)
