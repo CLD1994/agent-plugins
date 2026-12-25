@@ -2,7 +2,7 @@
 
 ## 资源身份与链接观察
 
-`D-RESOURCES` 定义链接事实的认证、目标分类、存在性观察和结构改写边界。资源身份是
+资源与链接规则定义链接事实的认证、目标分类、存在性观察和结构改写边界。资源身份是
 领域内部用于比较目标的值；独立的 `ResourceIdentity` 对象、索引布局、编码和 span
 存储不属于公共 ABI。查询通过扁平的链接项目公开已认证字段，资源 owner 不为 runtime
 或 `ReadOutcome` 另造对象。
@@ -124,7 +124,7 @@ runtime 保留 recovery 现场；重试重新读取闭包和 observation，不�
 
 ## 资源所有权
 
-`D-RESOURCE-OWNERSHIP` 定义页面子树、结构操作和 Trash/Restore 对物理节点的窄边界；它
+资源所有权规则定义页面子树、结构操作和 Trash/Restore 对物理节点的窄边界；它
 不把邻接关系变成页面所有权。
 
 ### 输入、输出与成员分类
@@ -134,16 +134,16 @@ runtime 保留 recovery 现场；重试重新读取闭包和 observation，不�
 - 输出只说明受管理 Markdown 的领域所有权、可证明的目录清理决定或拒绝；不输出附件
   清单、retained facts、计数、摘要或续读协议。
 - 页面子树只拥有受管理 Markdown。图片、附件、普通文件、未知节点和目录不会因物理
-  邻接转移到页面所有权；目录节点只有在 `D-MOVE` 已认证为 retained 的分区才原位保留。
+  邻接转移到页面所有权；目录节点只有在移页操作已认证为 retained 的分区才原位保留。
 
 | 物理事实 | 操作 | 领域结果与副作用 |
 | --- | --- | --- |
 | 受管理 Markdown 且 mapping 可证明 | 结构移动、Trash、Restore | 只处理该 Markdown 及已授权的页面头部、身份/摘要、关系和导航事实。 |
-| D-MOVE 已认证 retained 的非 Markdown、附件或可认证存在但类型未知节点 | 目录 move 或页面所有权操作 | 原位保留；不进入页面 package、mapping 或成功输出。 |
-| 非 Markdown、附件、无法分类节点作为 file source，或目录事实不可信 | D-MOVE source 分类 | 写前拒绝、零写；不得降级成 retained 或创建页面所有权。 |
-| candidate 根的 unmanaged Markdown | D-MOVE candidate 纳管分支且 mapping/闭包/parent/nav 可证明 | 只按同一 move mapping 取得页面所有权；不由本节补齐页面协议字段。 |
-| registered 根的 unmanaged source（directory 的 `file`/`prefix` target 也包括） | D-MOVE | 拒绝、零写；不得创建/改写页面、导航、catalog/head 或日志副作用。 |
-| root state unknown、mixed 或不可认证，或 mapping/链接闭包不可认证 | D-MOVE 结构/所有权路径 | 写前拒绝、零写并保留诊断；不得解释为 candidate、registered 或空集合。 |
+| 移页操作已认证 retained 的非 Markdown、附件或可认证存在但类型未知节点 | 目录 move 或页面所有权操作 | 原位保留；不进入页面 package、mapping 或成功输出。 |
+| 非 Markdown、附件、无法分类节点作为 file source，或目录事实不可信 | 移页操作 source 分类 | 写前拒绝、零写；不得降级成 retained 或创建页面所有权。 |
+| candidate 根的 unmanaged Markdown | 移页操作 candidate 纳管分支且 mapping/闭包/parent/nav 可证明 | 只按同一 move mapping 取得页面所有权；不由本节补齐页面协议字段。 |
+| registered 根的 unmanaged source（directory 的 `file`/`prefix` target 也包括） | 移页操作 | 拒绝、零写；不得创建/改写页面、导航、catalog/head 或日志副作用。 |
+| root state unknown、mixed 或不可认证，或 mapping/链接闭包不可认证 | 移页操作结构/所有权路径 | 写前拒绝、零写并保留诊断；不得解释为 candidate、registered 或空集合。 |
 | 目录可证明物理为空 | 结构或恢复后清理 | 可按已证明的结构清理规则移除目录；平台调用由 runtime 处理。 |
 | 目录非空，或存在 retained/unknown 节点 | 目录清理 | 保留目录；不能因页面已移动推断可删除。 |
 | 目录边界、节点分类或物理空性无法认证 | 目录 move 或清理 | 写前拒绝、零写并保留诊断；不得先移动页面再决定保留。 |
@@ -155,9 +155,9 @@ runtime 保留 recovery 现场；重试重新读取闭包和 observation，不�
 ### 恢复与验证边界
 
 所有权成功转换的提交点与触发它的结构或 Trash/Restore 逻辑操作相同，不能创建第二个可见
-operation。D-MOVE recovery 对 mapping/closure 只消费
-[D-MOVE snapshot S 语义载荷](structure.md#d-move-snapshot-s-语义载荷) 与 runtime
-[恢复门禁与漂移分类](../runtime/recovery.md#d-move-snapshot-s-恢复门禁与-q6-b-漂移分类)；
+operation。移页恢复 对 mapping/closure 只消费
+[移页快照 S 的内容](structure.md#移页快照-s-的内容) 与 runtime
+[恢复门禁与漂移分类](../runtime/recovery.md#移页快照-s-的恢复条件与来源变化分类)；
 本页不独立分类 snapshot 或选择 recovery action。提交后耐久性不确定时保留现场并等待
 显式 recovery；重试重新证明物理空目录和授权事实。
 

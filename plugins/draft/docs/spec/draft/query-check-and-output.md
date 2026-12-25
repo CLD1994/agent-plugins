@@ -2,7 +2,7 @@
 
 ## 查询行为合同
 
-`D-QUERY` 定义七类读操作在公共请求校验完成后的来源范围、结果集合和认证边界。页面与链接事实
+查询规则定义七类读操作在公共请求校验完成后的来源范围、结果集合和认证边界。页面与链接事实
 由 Draft 页面和资源 owner 认证；查询不把索引、缓存或 projection 变成权威来源。
 
 ### 请求的公共边界
@@ -11,7 +11,7 @@
 成员处理和 `runtime.request_invalid` 的唯一校验顺序，统一由[运行时公共接口的共用值与输入校验](../runtime/interface.md#共用值与输入校验)
 和[Trash、Restore、查询、通知与恢复输入](../runtime/interface.md#trashrestore查询通知与恢复输入)定义。根选择及其
 `--root`、`DRAFT_ROOT` 处理也由该 owner 定义。本页只描述经过公共校验的 query 如何取得
-领域事实、决定完整性并投影结果；以下七个 query 名称仅作为 D-QUERY 的领域行为标签。
+领域事实、决定完整性并投影结果；以下七个 query 名称仅作为查询规则的领域行为标签。
 
 本页不再次定义路径词法或目标值编码；`backlinks` 的目标身份和资源分类只在完成公共
 request 校验后，按资源 owner 的认证事实解释。
@@ -122,7 +122,7 @@ Check 诊断项不属于本节的非 Check query entry；其字段与完整性�
 
 查询错误的公共结果投影由[公共结果、错误与可观测性](../runtime/errors-and-observability.md#公共结果错误与可观测性)
 唯一拥有；本页不复制其公共字段。请求形状、公共字段和值域及校验顺序按[运行时公共接口](../runtime/interface.md#共用值与输入校验)
-处理。以下只登记 D-QUERY 读取领域事实后的错误触发、机器码和领域后果。
+处理。以下只登记查询规则读取领域事实后的错误触发、机器码和领域后果。
 
 | 触发事实 | code | 领域后果 |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ Check 诊断项不属于本节的非 Check query entry；其字段与完整性�
 | 游标损坏或无法认证 | `query.cursor_invalid` | 不在新 snapshot 上继续。 |
 | 游标属于其他根、查询、条件、来源范围、集合或分页请求 | `query.cursor_mismatch` | 不返回集合。 |
 | 游标固定的 snapshot 已变化 | `query.snapshot_expired` | 重新发起查询，不继续旧游标。 |
-| runtime 准入已经通过，但 D-QUERY 不能建立本次查询的完整结果范围且不能合法形成 blocker | `query.incomplete` | 不返回部分成功或空集合。 |
+| runtime 准入已经通过，但查询规则不能建立本次查询的完整结果范围且不能合法形成 blocker | `query.incomplete` | 不返回部分成功或空集合。 |
 | 显式或选定的 root 不能认证为合法的当前 Draft 根 | `runtime.root_invalid` | 不返回查询 projection。 |
 | Draft 私有 marker、runtime 或 authority 已稳定证明损坏或矛盾 | `runtime.corrupt` | 不返回查询 projection。 |
 | 已认证有效 recovery overlay 为 pending | `runtime.recovery_required` | 不返回查询 projection。 |
@@ -143,7 +143,7 @@ Check 诊断项不属于本节的非 Check query entry；其字段与完整性�
 的 blocker，不是上述 error。
 
 阻塞项的公共项目形状由[公共结果、错误与可观测性](../runtime/errors-and-observability.md#公共结果错误与可观测性)
-唯一拥有；本页只保留 D-QUERY 的 blocker 触发事实、code-specific details 和查询排序：
+唯一拥有；本页只保留查询规则的 blocker 触发事实、code-specific details 和查询排序：
 
 | blocker code | 触发事实与 details |
 | --- | --- |
@@ -155,7 +155,7 @@ Check 诊断项不属于本节的非 Check query entry；其字段与完整性�
 `details.target_kind`、`details.target`；完全相同项去重。`links` 和 `backlinks` 自身仍可
 返回完整项目，并将目标 observation 写为 `unavailable`；只有 Check 因无法判断是否应产生
 目标缺失诊断而返回不完整结果，且只返回 `query.target_unavailable` blockers，不返回诊断
-项目；公共结果字段按 R-ERRORS 投影。
+项目；公共结果字段按公共结果与错误规则投影。
 
 ## Check 诊断合同
 
@@ -287,7 +287,7 @@ frontmatter 键统一使用 `page.frontmatter_invalid`/`reason: unknown_key`。
 Check、其他查询和错误都不返回自动生命周期字段。读操作不修改页面头部、正文、关系、导航、
 Trash active membership 或结论快照；runtime 可在私有认证边界维护 projection，但不会把
 routine lifecycle、索引维护或自动 recovery 作为公共 warning。fatal 或最终 scan 不稳定时
-只按 R-ERRORS 的公共错误投影返回，不带 projection。
+只按公共结果与错误规则的公共错误投影返回，不带 projection。
 
 ## 验证
 
@@ -303,7 +303,7 @@ routine lifecycle、索引维护或自动 recovery 作为公共 warning。fatal 
   必有、suggestions 可靠时才有、上游错误抑制、重复诊断去重和 `adopt`/正式根 after-state
   门禁；验证未知 frontmatter 键统一落入 `page.frontmatter_invalid`。
 - 验证查询零领域副作用、recovery pending 不被读操作收敛；公共结果、错误和 CLI 输出按
-  [R-ERRORS](../runtime/errors-and-observability.md#公共结果错误与可观测性)核对。
+  [公共结果与错误规则](../runtime/errors-and-observability.md#公共结果错误与可观测性)核对。
 
 ## 来源
 

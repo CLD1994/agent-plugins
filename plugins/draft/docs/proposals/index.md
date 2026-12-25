@@ -36,10 +36,6 @@
 - [结论汇总](reactive-conclusions/proposal.md)
 - [到期回收维护](event-driven-trash/proposal.md)
 
-## 规格组织
-
-- [分离现行规格与待补齐目标](current-spec-migration/proposal.md)：核对历史规格、目标和实际验收，不通过整理文档改变命令行为。
-
 ## 实施记录
 
 以下计划及历史验证保留在 `.scratch`；未完成的验收项不能从已有实现提交自动勾选。

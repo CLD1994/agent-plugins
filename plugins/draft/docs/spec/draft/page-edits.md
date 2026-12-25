@@ -2,7 +2,7 @@
 
 ## 创建、状态与关系编辑
 
-`D-CREATE-EDIT` 覆盖 `create`、`status set`、`relation add` 和 `relation.remove` 的
+页面编辑规则覆盖 `create`、`status set`、`relation add` 和 `relation.remove` 的
 请求认证、计划和原子领域提交。它不定义 runtime 的 operation record、字段 ABI 或
 耐久实现。
 
@@ -13,7 +13,7 @@ owner 随路径、物理父和导航共同维护；`superseded_by` 与 `challeng
 
 ### 输入、输出与共同不变量
 
-- 输入分为已经通过 [R-INTERFACE 普通操作 request](../runtime/interface.md#普通操作-request)
+- 输入分为已经通过 [运行时接口普通操作 request](../runtime/interface.md#普通操作-request)
   公共校验的调用方字段，以及 root-bound Runtime 取得的事实。本页只规定四个操作进入领域
   计划后需要读取或推导的根状态、目标页面当前字节、页面头部信息、物理 parent、导航、
   关系闭包、结论事件边界和 recovery overlay。
@@ -28,7 +28,7 @@ owner 随路径、物理父和导航共同维护；`superseded_by` 与 `challeng
 
 本页涉及 `create`、`status_set`、`relation_add` 和 `relation_remove` 四个
 `OrdinaryRequest` 成员。字段、类型、基数、枚举、CLI 映射、路径词法、mode、通用参数、
-禁止组合以及单错误 request-invalid 校验顺序，均以 [R-INTERFACE 共用值与输入校验](../runtime/interface.md#共用值与输入校验)、
+禁止组合以及单错误 request-invalid 校验顺序，均以 [运行时接口共用值与输入校验](../runtime/interface.md#共用值与输入校验)、
 [普通操作 request](../runtime/interface.md#普通操作-request)和[mode、逻辑身份与私有边界](../runtime/interface.md#mode逻辑身份与私有边界)
 为唯一来源；本页不复制字段表。
 公共校验通过后，调用方仍不提供 parent、导航、当前状态、关系反向行、闭包、计划或 Check
@@ -86,7 +86,7 @@ owner 随路径、物理父和导航共同维护；`superseded_by` 与 `challeng
 `status_set` 的领域门禁先按上表认证 request、root/recovery、目标页面内容、关系和计划事实；
 candidate 根只需局部最终不变量，registered 根还需完整 after-state Check 无 blocker 且 error
 数为零。随后按照已通过
-R-INTERFACE 校验的 `note_change` 语义计算最终 `status` 与有效 `note`，再进入下面四行唯一
+运行时接口校验的 `note_change` 语义计算最终 `status` 与有效 `note`，再进入下面四行唯一
 分区。省略说明变更表示保留既有说明；合法设置后的同值说明，以及无说明时的合法清除，
 均属于相等分区，任一状态或说明不同则属于不等分区：
 
@@ -98,12 +98,12 @@ R-INTERFACE 校验的 `note_change` 语义计算最终 `status` 与有效 `note`
 | `status_set` | DryRun | 任一与当前页面不同 | 选择领域 `would_apply`；内部形成完整计划；零写。 |
 
 只有全部前置事实通过后才允许比较最终状态；任一事实非法、不完整或不可认证时，继续沿既有
-唯一错误路径处理，绝不能把拒绝降级为成功的无变化或预演结果；公共投影按 R-ERRORS 规则处理。
+唯一错误路径处理，绝不能把拒绝降级为成功的无变化或预演结果；公共投影按公共结果与错误规则规则处理。
 
 正式根门禁消费
 [Check 门禁与副作用](query-check-and-output.md#check-门禁与副作用) 的完整 after-state 结果；候选根只
 消费请求事实闭包。精确非法关系删除的窄例外同样由该门禁限定，不能推广为“错误不增加”或
-任意局部修复。每类入口写入的页面头部成员由 R-INTERFACE 的 request 约束和
+任意局部修复。每类入口写入的页面头部成员由运行时接口的 request 约束和
 [YAML 页面头部结构](status-and-relations.md#yaml-页面头部结构)共同定义；这不授权实现
 跳过状态、parent、关系和导航认证。
 
@@ -123,7 +123,7 @@ R-INTERFACE 校验的 `note_change` 语义计算最终 `status` 与有效 `note`
 | 正式根门禁 | 完整 after-state Check 有 error 且不是操作自身已分类的错误 | 选择 `operation.check_failed`；Check 无法完整运行仍使用 `runtime.closure_incomplete`；拒绝且零写。 |
 | 其他 | 没有已登记的安全分类 | 选择 `runtime.internal`；拒绝且零写，不拼接未认证异常原文。 |
 
-请求错误已经由 R-INTERFACE 在进入本表前选定。本领域按表中事实阶段从前到后求值；先命中的
+请求错误已经由运行时接口在进入本表前选定。本领域按表中事实阶段从前到后求值；先命中的
 领域事实选择相应机器码并保持零写。
 
 ### 提交、副作用、失败与恢复

@@ -43,7 +43,7 @@ pending。重复调用已经收敛的现场只返回 `already_settled`，不新�
 | 运行期 record/lock | 无 record；有效 record 且 live owner；有效 record 且无 live owner；损坏/无法认证 | 不抢占 live owner；不删除损坏 record、不猜 owner。 |
 | init 现场 | 无 marker；marker/runtime/descriptor 匹配且 cleanup remnant；已收敛 | 无 marker 初始化现场不属于 root-bound runtime；descriptor cleanup 只按精确清单处理。 |
 | authority 证据 | 完整变更前；完整 durable after；已认证但未完整的 after；矛盾/无法认证 | 先认证，再分类；不从 phase、mtime 或目录猜测。 |
-| D-MOVE eligibility snapshot | 由下方 `S` gate 分类 | 仅通用先验门禁已路由的 pending D-MOVE 进入该 gate。 |
+| 移页操作 eligibility snapshot | 由下方 `S` gate 分类 | 仅通用先验门禁已路由的 待恢复的移页操作进入该 gate。 |
 | 外部副作用 | 无；已授权未有可证明结果；durable accepted/receipt | 没有 durable accepted 不得推断接受、cleanup 或 purge。 |
 | staging | 精确授权 material；完整所有权闭包证明无主；证据不足；无法认证/矛盾 | 只有前两类可清理；后两类保留并报错。 |
 | progress | matching committed；完整 after authority 的唯一缺口；其他缺失；伪造/不匹配 | 只有唯一缺口可补写；其他缺失保留并报错。 |
@@ -63,16 +63,16 @@ state 收敛。完整 before authority 且可证明无外部副作用时，只�
 | ---: | --- | --- | --- |
 | 1 | schema 标识不可认证，或任一已读非 `S` 节点不可认证/明确矛盾 | `runtime.corrupt`，零写 | 停止；锁和 operation kind 都不能覆盖。 |
 | 2 | schema 可认证为旧/未知，其他已读非 `S` 节点无矛盾 | `runtime.schema_unsupported`，零写 | 零迁移、零双读、零 cleanup；不读取或合成 `S`。 |
-| 3 | supported v1、其他已读事实可认证、有效 record 有 live owner | `runtime.busy`，零写 | 不进入 D-MOVE gate。 |
-| 4 | supported v1、其他已读事实可认证、无 record 但 stable OS lock live | `runtime.busy`，零写 | 不进入 D-MOVE gate。 |
-| 5 | supported v1、有效 pending record 无 live owner，通用事实无矛盾且已取得 stable lock | 按 operation kind 路由 | pending D-MOVE 进入 `S` gate；其他 pending 进入通用证据表。 |
+| 3 | supported v1、其他已读事实可认证、有效 record 有 live owner | `runtime.busy`，零写 | 不进入移页操作 gate。 |
+| 4 | supported v1、其他已读事实可认证、无 record 但 stable OS lock live | `runtime.busy`，零写 | 不进入移页操作 gate。 |
+| 5 | supported v1、有效 pending record 无 live owner，通用事实无矛盾且已取得 stable lock | 按 operation kind 路由 | 待恢复的移页操作进入 `S` gate；其他 pending 进入通用证据表。 |
 | 6 | 其他已认证恢复现场 | 进入通用证据表 | 不额外要求 `S`。 |
 
-### D-MOVE snapshot S 恢复门禁与 Q6-B 漂移分类
+### 移页快照 S 的恢复条件与来源变化分类
 
-此 gate 只在通用先验门禁第 5 行已路由 pending `D-MOVE` 后求值；不再次判断 schema、其他
+此 gate 只在通用先验门禁第 5 行已路由 待恢复的移页操作后求值；不再次判断 schema、其他
 节点损坏、live owner 或 live lock。`S` 的领域载荷见
-[D-MOVE snapshot S 语义载荷](../draft/structure.md#d-move-snapshot-s-语义载荷)。
+[移页快照 S 的内容](../draft/structure.md#移页快照-s-的内容)。
 
 | `S` 的互斥状态 | gate 结果 | 后续 |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ state 收敛。完整 before authority 且可证明无外部副作用时，只�
 
 ### 证据优先恢复表
 
-下表只在通用先验门禁完成路由后求值：pending `D-MOVE` 必须先获得 `S` gate pass，其他现场
+下表只在通用先验门禁完成路由后求值：待恢复的移页操作必须先获得 `S` gate pass，其他现场
 直接进入。本表不重新选择 schema、corrupt、busy 或 `S` 的结果。可认证且无矛盾、但不足以证明
 安全动作的现场必须落入 `runtime.recovery_blocked`。
 

@@ -2,13 +2,13 @@
 
 ## 页面角色与导航
 
-`D-PAGES` 定义受管理页面的路径角色、物理父关系和可见导航。它消费结构操作已经
+页面与导航规则定义受管理页面的路径角色、物理父关系和可见导航。它消费结构操作已经
 认证的 before-to-after mapping，不在此页重新定义 mapping 或 runtime 提交算法。公开结果
 不提供 source/destination 路径列表；本页只定义页面角色、parent 和导航的一致性。
 
 ### 输入与输出
 
-- 输入分为已经通过 [R-INTERFACE 普通操作 request](../runtime/interface.md#普通操作-request)
+- 输入分为已经通过 [运行时接口普通操作 request](../runtime/interface.md#普通操作-request)
   公共校验的调用方字段，以及 root-bound Runtime 取得的事实。页面角色与导航只消费根状态、
   当前页面树、物理 parent、导航、managedness、目录成员分类和完整链接闭包；这些事实均由
   Runtime 读取或推导。`move` 的页面纳管还必须先通过[来源决策矩阵](structure.md#来源决策矩阵)
@@ -110,24 +110,24 @@ Markdown 链接、标题或导航项，也不得进入正文链接、反向链�
 | 合法根、叶或 hub | 可认证且三者一致 | 可写根且无 pending | 可纳入完整计划；在同一领域提交中更新路径、`parent` 和必要导航。成功投影由[公共结果、错误与可观测性](../runtime/errors-and-observability.md#公共结果错误与可观测性)提供。 |
 | 合法根、叶或 hub | 缺失、重复、错指或双表示 | 任意 | 拒绝；零写；按直接事实选择 `navigation.invalid`、`page.parent_invalid` 或 `page.role_invalid`。 |
 | `pages/index.md` | 任意 | 任意 | 拒绝、零写，并由 Check 报告 `page.role_invalid`（`reserved_path`）。 |
-| 未受管理 Markdown 进入页面命名空间 | mapping、父关系、导航与完整闭包均可证明，且满足 move 的 candidate 门槛 | 由 move 合同认证 | 只允许按 `D-MOVE` 的页面纳管分支提交；不凭路径自动补齐标题、页面头部信息、状态或关系。 |
+| 未受管理 Markdown 进入页面命名空间 | mapping、父关系、导航与完整闭包均可证明，且满足 move 的 candidate 门槛 | 由 move 合同认证 | 只允许按移页操作的页面纳管分支提交；不凭路径自动补齐标题、页面头部信息、状态或关系。 |
 | registered 根中的未受管理 source（包括 directory 的 `file`/`prefix` target） | 任意 | 已认证根但不满足 candidate 纳管 | 拒绝，零写；不得借页面角色或 parent/nav 规则创建所有权。 |
 | 非 Markdown、`.draft` 内节点或路径逃逸 | 任意 | 任意 | 不是页面输入；拒绝，零写；已认证页面角色错误复用 `page.role_invalid`，不可分类事实使用 `runtime.closure_incomplete`。 |
-| 文件 source 含附件/非 Markdown/无法分类节点，或目录 retained 节点未能认证 | 任意 | 任意 | 不是页面输入；按 `D-MOVE` 矩阵外门禁拒绝，零写；来源集合错误使用 `move.sources_not_movable`，不可稳定取得事实使用 `runtime.closure_incomplete`。 |
+| 文件 source 含附件/非 Markdown/无法分类节点，或目录 retained 节点未能认证 | 任意 | 任意 | 不是页面输入；按移页操作矩阵外门禁拒绝，零写；来源集合错误使用 `move.sources_not_movable`，不可稳定取得事实使用 `runtime.closure_incomplete`。 |
 | root state 为 unknown、mixed 或不可认证，或 mapping/链接闭包不可认证 | 任意 | 任意 | 写前拒绝，零写并保留诊断；不可稳定取得的范围使用 `runtime.closure_incomplete`，私有权威损坏使用 `runtime.corrupt`；不得把未知根、不完整闭包或 lower-bound mapping 解释为合法页面树。 |
 | 任一需要恢复的根 | 任意 | pending | `runtime.recovery_required`；阻止转换，保留现场，等待显式 recovery。 |
 
 提交点在所有受影响页面、关系和必要导航都已进入同一个完整计划之后；路径、parent、
 导航、入站/出站链接和自动 collapse（固定 after-path 为 `pages/topic/index.md ->
 pages/topic.md`）均消费同一 mapping，不能拆成多个可见成功。candidate 的
-Check 或协议欠账只表示可观察的现有事实，不反向拒绝已经满足 `D-MOVE` candidate
+Check 或协议欠账只表示可观察的现有事实，不反向拒绝已经满足移页操作 candidate
 纳管门槛的 Markdown；若欠账使 mapping、parent、nav 或闭包无法证明，则按上表写前失败。
 页面头部和正文都不得改变本节已经固定的导航小节、列表项和声明顺序。
 
-对 pending `D-MOVE`，页面 owner 只消费
-[D-MOVE snapshot S 语义载荷](structure.md#d-move-snapshot-s-语义载荷) 与 runtime recovery
+对 待恢复的移页操作，页面 owner 只消费
+[移页快照 S 的内容](structure.md#移页快照-s-的内容) 与 runtime recovery
 owner 的
-[D-MOVE snapshot S 恢复门禁与 Q6-B 漂移分类](../runtime/recovery.md#d-move-snapshot-s-恢复门禁与-q6-b-漂移分类)。
+[移页快照 S 的恢复条件与来源变化分类](../runtime/recovery.md#移页快照-s-的恢复条件与来源变化分类)。
 其他操作恢复中只完成部分写入的现场只消费
 [证据优先恢复表](../runtime/recovery.md#证据优先恢复表)。本页不独立分类 snapshot 或
 选择 recovery 结果。
@@ -145,7 +145,7 @@ owner 的
 ### 公共请求事实边界
 
 公共 request 的字段、类型、基数、枚举、CLI 映射、路径词法、mode、通用参数、禁止组合和
-request-invalid 校验顺序，直接由 [R-INTERFACE 共用值与输入校验](../runtime/interface.md#共用值与输入校验)、
+request-invalid 校验顺序，直接由 [运行时接口共用值与输入校验](../runtime/interface.md#共用值与输入校验)、
 [普通操作 request](../runtime/interface.md#普通操作-request)及[mode、逻辑身份与私有边界](../runtime/interface.md#mode逻辑身份与私有边界)
 唯一规定。页面角色与导航不是
 调用方可提交的独立字段；`create`、`move`、`promote`、`collapse` 的操作数在进入本领域后
@@ -174,7 +174,7 @@ request-invalid 校验顺序，直接由 [R-INTERFACE 共用值与输入校验](
 - 验证 candidate 页面纳管后仅获得路径角色，协议欠账仍可由 Check 观察；registered
   unmanaged source、目录成员 `mixed`/`unknown`/`unverifiable`、unknown/mixed/unverifiable
   root、非 Markdown/附件 source 和不完整闭包均验证写前拒绝零写。验证路径、parent、导航
-  和 collapse 均从一个 mapping 派生，并验证 D-MOVE 与 generic 非 D-MOVE 的 recovery decision
+  和 collapse 均从一个 mapping 派生，并验证移页操作与 其他操作 的 recovery decision
   都经上列 owner links，本页不保留独立分类。
 
 ## 来源

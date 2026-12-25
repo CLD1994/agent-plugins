@@ -22,9 +22,9 @@ intent、变更前/后 authority、staged regular file、进度与派生资料�
 的重试复用 id，任一值变化则建立新 id。仅当 runtime 已识别直接前项时，成功的 `applied`
 结果可附带同为 UUID v4 的 `previous_operation_id`；不公开 attempt、比较编码或完整历史。
 
-对 pending `D-MOVE`，authority owner 消费同一个 immutable eligibility snapshot `S`。其
-领域载荷由 [D-MOVE snapshot S 语义载荷](../draft/structure.md#d-move-snapshot-s-语义载荷)
-定义，恢复资格由 [D-MOVE snapshot S 恢复门禁与 Q6-B 漂移分类](recovery.md#d-move-snapshot-s-恢复门禁与-q6-b-漂移分类)
+对 待恢复的移页操作，authority owner 消费同一个 immutable eligibility snapshot `S`。其
+领域载荷由 [移页快照 S 的内容](../draft/structure.md#移页快照-s-的内容)
+定义，恢复资格由 [移页快照 S 的恢复条件与来源变化分类](recovery.md#移页快照-s-的恢复条件与来源变化分类)
 定义。`S` 的字段、编码、哈希和保存位置是 Draft 私有实现；本页不从它推导新的公开字段。
 
 ### 权威不变量
@@ -46,7 +46,7 @@ collapse 与恢复的内部单一来源，不产生公开路径列表。
 ### Authority 提交与恢复表
 
 下表适用于 active/head authority。每行都要求 owner、intent、变更前/后版本、staged digest
-精确匹配；按从上至下优先级只命中一行。pending `D-MOVE` 仅在 recovery owner 已完成通用
+精确匹配；按从上至下优先级只命中一行。待恢复的移页操作仅在 recovery owner 已完成通用
 先验门禁与 `S` gate 后使用此表，不重新分类 schema、lock 或 `S`。
 
 | 已认证持久事实与物理阶段 | authority 观察 | 唯一内部动作 | 对公开结果与恢复的约束 |

@@ -143,7 +143,7 @@ DryRun 和 notification 都不得隐式清理。
 - 在 marker 发布、recovery record 发布、每个 cleanup member、file fsync、unlink 与最终
   目录 fsync 注入失败，验证现场保留且只有显式 recover 可继续。
 - 验证 `created`、`resumed`、`already_initialized` 的三种输出和最终根状态可区分；成功结果
-  按 R-ERRORS 投影且不泄露内部 descriptor 或 cleanup。
+  按公共结果与错误规则投影且不泄露内部 descriptor 或 cleanup。
 
 ## 来源
 

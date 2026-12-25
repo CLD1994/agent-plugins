@@ -2,7 +2,7 @@
 
 ## 行为合同
 
-`D-TRASH-RESTORE` 定义受管理 Markdown 页面子树的回收包、活动成员资格、7 天恢复窗口
+回收与恢复规则定义受管理 Markdown 页面子树的回收包、活动成员资格、7 天恢复窗口
 和恢复冲突边界。runtime 的 receipt、handoff 适配器、durability record、锁和清理算法
 由 runtime owner 负责；本页只规定它们必须满足的领域前提和可观察结果。
 
@@ -52,7 +52,7 @@ Trash 不处理非 Markdown、附件、未知节点或未经授权的目录事�
 | 已读取事实明确违反页面、导航、关系或资源规则 | 复用已认证事实在 [Check 诊断 code 登记](query-check-and-output.md#诊断-code-登记) 中的 Check code；零写，不创建 package，不修改活动成员。 |
 | registered 根的计划 after-state 不能通过无过滤、无分页、完整 Check | 选择 `operation.check_failed`；零写。 |
 | candidate 根的请求闭包、关系/导航或 package after-state 无法完整稳定取得 | 选择 `runtime.closure_incomplete`；零写。已认证的领域违规已由上一行处理，candidate 不因闭包外的无关 error 被阻止。 |
-| 上述事实均可认证，目标是叶或 hub，且无 recovery pending | 内部形成完整 Trash 计划；Execute 选择领域 `applied`，在单一领域提交中写 package、生命周期记录并移出 active；DryRun 选择领域 `would_apply`，零副作用，公共结果按 R-ERRORS 投影。 |
+| 上述事实均可认证，目标是叶或 hub，且无 recovery pending | 内部形成完整 Trash 计划；Execute 选择领域 `applied`，在单一领域提交中写 package、生命周期记录并移出 active；DryRun 选择领域 `would_apply`，零副作用，公共结果按公共结果与错误规则投影。 |
 
 stale 的结论快照或可分类的链接观察本身不阻止 Trash；真正的 Check error 不能由“快照
 stale”描述绕过。任何 parent、导航或页面树事实不完整，或事实明确矛盾，均在创建回收包
@@ -70,10 +70,10 @@ Restore 依次区分请求和记录状态；公共请求校验已在进入本表
 | 请求/身份事实 | 领域结果、code 与副作用 |
 | --- | --- |
 | 没有可信保留记录或 package | 选择 `restore.not_found`；零写，保留可诊断事实。 |
-| 记录或 package 的身份、摘要、关系、导航或 authority 证据无法认证/互相矛盾 | 选择 `restore.corrupt`；零写并保留现场；公共投影按 [R-ERRORS 登记](../runtime/errors-and-observability.md#错误登记)处理。 |
+| 记录或 package 的身份、摘要、关系、导航或 authority 证据无法认证/互相矛盾 | 选择 `restore.corrupt`；零写并保留现场；公共投影按 [公共结果与错误规则登记](../runtime/errors-and-observability.md#错误登记)处理。 |
 | package 已完整成功恢复并消费，或仅剩 `consumed` 终态记录 | 选择 `restore.already_restored`；零写；不因之后经过到期时间改成 expired。 |
 | package 尚未恢复且 `as_of >= expires_at`，或仅剩 `expired` 终态记录 | 选择 `restore.expired`；零写；不恢复、不把过期折叠成 consumed，清理仍须 durable 授权。 |
-| 当前 root/after-state、目标占用或 reverse-collapse mapping 与记录不精确匹配 | 选择 `restore.conflict`；公共投影按 [R-ERRORS 登记](../runtime/errors-and-observability.md#错误登记)处理；零写；不覆盖、不猜测合并，保留 package。 |
+| 当前 root/after-state、目标占用或 reverse-collapse mapping 与记录不精确匹配 | 选择 `restore.conflict`；公共投影按 [公共结果与错误规则登记](../runtime/errors-and-observability.md#错误登记)处理；零写；不覆盖、不猜测合并，保留 package。 |
 | 运行时存在 pending 或耐久结果未收敛现场 | 选择 `runtime.recovery_required`；零写；不做新的 Restore 写，只有显式 `recover()` 可收敛。 |
 | package、after-state、时间、目标路径及完整 after-plan 均可认证 | Execute 选择领域 `applied`；在一个完整领域提交后恢复页面并加入 active；成功前不消费 package，成功后才可标记消费。 |
 

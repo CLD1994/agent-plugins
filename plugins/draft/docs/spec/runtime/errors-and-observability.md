@@ -3,8 +3,8 @@
 ## 公共结果、错误与可观测性
 
 本页是 runtime 公共结果、错误码、退出码和机器输出的唯一登记处。领域 owner 决定页面、
-关系、Trash 和查询事实；R-ERRORS 只拥有公共结果/错误外壳、公共字段边界、退出码和输出
-通道，非 Check 查询及 blocker 的排序归 D-QUERY，Check 排序归 P-DIAGNOSTICS。内部路径、
+关系、Trash 和查询事实；公共结果与错误规则只拥有公共结果/错误外壳、公共字段边界、退出码和输出
+通道，非 Check 查询及 blocker 的排序归查询规则，Check 排序归Check 诊断规则。内部路径、
 staging、锁句柄、worker、manifest、progress、摘要和适配器回执不在任何公开结果中。
 
 已公布字段名、字段类型、机器错误码和具有业务意义的数组顺序保持语义兼容；未来仅可新增
@@ -163,7 +163,7 @@ Check 诊断排序见[Check 诊断合同](../draft/query-check-and-output.md#che
 
 ### 初始化认证事实的公共 details 映射
 
-下表是 R-ERRORS 对初始化认证事实的唯一公共 `details` 映射。`component` 只能取上表已经
+下表是公共结果与错误规则对初始化认证事实的唯一公共 `details` 映射。`component` 只能取上表已经
 登记的值；`reason` 取与已认证损坏种类相符的一项，不新增枚举。初始化页只选择事实和
 machine code，并链接本表，不复制公共字段。
 

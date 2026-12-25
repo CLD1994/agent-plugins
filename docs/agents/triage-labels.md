@@ -1,6 +1,14 @@
 # 分诊操作
 
-本地任务的 `Status` 表示分诊阶段和需要谁参与。合法取值及含义统一见 [任务字段](../../plugins/draft/docs/governance/feature-specs.md#任务字段)，任务生命周期与执行前检查也由该设计规格定义。
+本地任务的 `Status` 表示分诊阶段和需要谁参与。
+
+| 状态 | 含义 |
+| --- | --- |
+| `needs-triage` | 等待评估。 |
+| `needs-info` | 需要补充信息。 |
+| `ready-for-agent` | 可由 Agent 实施，开始前仍须核对前置条件。 |
+| `ready-for-human` | 需要人类实施或决策。 |
+| `wontfix` | 已决定不处理。 |
 
 当 skill 要求应用分诊标签时，在对应 `.scratch` 任务头部更新一次 `Status`，把具体缺口或需要的决定写入正文；其他文档通过链接读取该任务。完成状态由 `Tracker-State` 和关闭记录表达。
 

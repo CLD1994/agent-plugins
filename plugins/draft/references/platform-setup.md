@@ -4,8 +4,8 @@
 
 ## 插件身份与适配边界
 
-- 公开插件身份和发布入口遵循 [P-IDENTITY：身份](../docs/spec/delivery/plugin-and-entrypoints.md#身份)。
-- root、bridge、binding 和 SessionStart 只作为宿主事实，经适配层认证后交给核心；路由边界和依赖方向遵循 [P-BOUNDARY：责任边界](../docs/spec/delivery/plugin-and-entrypoints.md#责任边界)。
+- 公开插件身份和发布入口遵循 [公开身份：身份](../docs/spec/delivery/plugin-and-entrypoints.md#身份)。
+- root、bridge、binding 和 SessionStart 只作为宿主事实，经适配层认证后交给核心；路由边界和依赖方向遵循 [适配层责任边界：责任边界](../docs/spec/delivery/plugin-and-entrypoints.md#责任边界)。
 - 宿主专属安装键、环境变量、bridge/binding 载荷、reset、解绑、重载和 cleanup 属于宿主实现或另行定义的集成协议，不属于 Draft 公共合同。本页不为这些协议选择字段、顺序或返回 envelope。
 
 适配层保留核心已认证的机器语义，不安排重试、不隐式调用 `recover()`，也不把错误投影成成功。宿主专属协议的认证和失败处理由宿主集成边界负责。

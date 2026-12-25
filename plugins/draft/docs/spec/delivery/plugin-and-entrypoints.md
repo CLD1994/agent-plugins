@@ -30,10 +30,10 @@
 
 ## 诊断投影
 
-`P-DIAGNOSTICS` 的 owner 是 [Check 诊断合同](../draft/query-check-and-output.md#check-诊断合同)。本页只是该合同的 delivery 消费者：它投影已认证诊断事实，不复制或重新定义 `Outcome`、`ReadOutcome`、`RecoveryOutcome`、错误码、字段 schema 或退出码。
+Check 诊断由[Check 诊断合同](../draft/query-check-and-output.md#check-诊断合同) 定义。交付入口负责转换已经认证的诊断事实，不复制或重新定义 `Outcome`、`ReadOutcome`、`RecoveryOutcome`、错误码、字段 schema 或退出码。
 
 ## 来源
 
-- `80508340458f393435ae67669656141ec411ba1b:docs/superpowers/specs/2026-07-30-draft-plugin-manifests-and-path-contract-design.md#公开交付身份`（P-IDENTITY；signed-Q30）
-- `80508340458f393435ae67669656141ec411ba1b:docs/superpowers/specs/2026-07-30-draft-self-contained-skill-runtime-design.md#责任边界`（P-BOUNDARY）
-- `80508340458f393435ae67669656141ec411ba1b:docs/superpowers/specs/2026-08-05-draft-core-plugin-separation-design.md#责任边界`（P-BOUNDARY）
+- `80508340458f393435ae67669656141ec411ba1b:docs/superpowers/specs/2026-07-30-draft-plugin-manifests-and-path-contract-design.md#公开交付身份`（signed-Q30）
+- `80508340458f393435ae67669656141ec411ba1b:docs/superpowers/specs/2026-07-30-draft-self-contained-skill-runtime-design.md#责任边界`
+- `80508340458f393435ae67669656141ec411ba1b:docs/superpowers/specs/2026-08-05-draft-core-plugin-separation-design.md#责任边界`

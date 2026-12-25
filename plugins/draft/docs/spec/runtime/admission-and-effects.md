@@ -77,16 +77,16 @@ handoff，也不隐式恢复。
 | candidate 的请求所需局部闭包完整 | `create`、`status_set`、`relation_add`、`relation_remove` | 可形成计划 | 其余 candidate 写不得借局部闭包通过。 |
 | candidate 的完整闭包请求不完整 | `generate_conclusions`、`move`、`promote`、`collapse`、链接改写、trash、restore、adopt | `runtime.closure_incomplete` | 零写。 |
 | registered 业务写的完整计划 after-state Check 不完整 | 相应写入或 DryRun | `runtime.closure_incomplete` | 零写。 |
-| registered 业务写的 after-state 完整 Check 有 error | 相应写入或 DryRun | `operation.check_failed` | 零写；公共错误投影由 R-ERRORS 负责。 |
+| registered 业务写的 after-state 完整 Check 有 error | 相应写入或 DryRun | `operation.check_failed` | 零写；公共错误投影由公共结果与错误规则负责。 |
 | registered 的 `relation_remove` 只删除已定位遗留非法关系，错误减少且 after 诊断无新增 error | Execute 或 DryRun | 允许窄修复计划 | 不授权其他字段或关系变化。 |
-| 闭包与领域门禁通过 | 允许 DryRun | 按 R-ERRORS 投影公共 DryRun 成功结果 | 不取锁、不发布 record、不运行自动工作、不维护索引。 |
+| 闭包与领域门禁通过 | 允许 DryRun | 按公共结果与错误规则投影公共 DryRun 成功结果 | 不取锁、不发布 record、不运行自动工作、不维护索引。 |
 | 闭包与领域门禁通过 | Execute、trash、restore | 允许执行 | 取得 stable lock，锁内重读并重算门禁后才发布 record。 |
 | maintain 的 index/authority 闭包与权限通过 | `maintain({})` | 允许维护 | 不改变 Draft 领域事实，仍遵守同一 record 耐久边界。 |
 | 稳定可认证事实 | read | 投影 `QueryOutcome` | 本身不取 OS lock、不发布 record；最终 scan 不稳定为 `runtime.external_change` 且无查询结果。 |
 | 无 record、无 cleanup remnant、无其他 pending | `recover()` | `RecoveryOutcome/already_settled` | 不例行发布 recovery record、不枚举终态记录、不产生业务写。 |
 
 `maintain({})` 有一个 notification 特例：如前述准入已通过、但只因 live record/lock 无法取得
-维护写机会，它仍返回 R-ERRORS 定义的最小 notification 成功结果，因为该信号已被接收；这不
+维护写机会，它仍返回公共结果与错误规则定义的最小 notification 成功结果，因为该信号已被接收；这不
 表示维护完成。stale record、pending、损坏、闭包不足、耐久失败和不安全外部变化仍按各自
 error 行返回，错误结果不使用 notification 成功成员。
 

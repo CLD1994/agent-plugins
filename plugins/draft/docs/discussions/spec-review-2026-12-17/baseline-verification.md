@@ -66,3 +66,7 @@ Linux / Python 3.12，开发分支 `4bd5f9a` runtime。CLI 错误通道、事务
 | 对不存在页面正式执行 `status set` | 退出 2，`page.not_found`，`write_outcome: not_written` | 1 | 同上；`not_written` 仅指本次请求的页面写入 |
 
 两种预演都与「不自动推进」的现行规格不符。仅在[预演修复](../../proposals/dry-run-no-trash-handoff/proposal.md)中纠正这一点。正式执行的拒绝顺序仍有差距，不把一次缺页实测当成对所有前置条件的结论。
+
+## 2026 年 12 月 26 日复核
+
+在父分支 `2519c6b9e790ca04d2d8fbaad2a318bfbaaf7b33` 源码上，使用已有 Linux Python 测试环境，通过 `PYTHONPATH` 导入本分支 runtime。普通 Markdown Wiki 集成测试 82 项通过；受管生命周期、逐条关系修复、写入结果、Check 运行时与 CLI 集成测试 175 项通过。此验证覆盖定向场景，不是完整回归、发布安装包验证或跨平台验收。见[提案入口](../../proposals/index.md)。

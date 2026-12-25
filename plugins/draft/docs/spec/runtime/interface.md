@@ -117,7 +117,7 @@ Draft 当前事实前拒绝。单个 source 的实际节点类型及其领域资
 [结构操作](../draft/structure.md#move)读取和判断。
 
 在所有 `sources` 成员已通过 `RootPath` 词法校验和重复检查、且 target 已完成上述静态
-`file | prefix` 分类后，R-INTERFACE 还使用规范化 request 字符串做跨字段 self-mapping
+`file | prefix` 分类后，运行时接口还使用规范化 request 字符串做跨字段 self-mapping
 检查。它不读取 root、文件系统或领域事实，也不形成领域 mapping：
 
 | target 类型 | 静态 after-root 公式 | self-mapping 判定 |

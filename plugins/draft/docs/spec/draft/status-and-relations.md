@@ -2,14 +2,14 @@
 
 ## 页面状态与关系
 
-`D-STATUS` 定义页面状态和正式关系的领域不变量。页面头部使用 YAML frontmatter，其
+状态与关系规则定义页面状态和正式关系的领域不变量。页面头部使用 YAML frontmatter，其
 外壳与正文边界由[页面头部与正文边界](pages-and-navigation.md#页面头部与正文边界)定义；
 字段和严格解析规则由本页定义。禁止的 `产出` 键见
 [结论快照](conclusions.md#页面头部键与输出边界)。
 
 ### 输入与输出
 
-- 输入分为已经通过 [R-INTERFACE 普通操作 request](../runtime/interface.md#普通操作-request)
+- 输入分为已经通过 [运行时接口普通操作 request](../runtime/interface.md#普通操作-request)
   公共校验的调用方字段，以及 root-bound Runtime 取得的事实。本页只规定状态/关系领域计划
   需要读取或推导的当前页面字节、当前状态、正式关系、关系端点、物理 parent、根状态、完整
   链接闭包和 recovery overlay。
@@ -24,7 +24,7 @@
 
 状态与关系入口使用 `status_set`、`relation_add` 和 `relation_remove` 三个
 `OrdinaryRequest` 成员。字段、类型、基数、枚举、CLI 映射、路径词法、mode、通用参数、
-禁止组合以及单错误 request-invalid 校验顺序，均以 [R-INTERFACE 共用值与输入校验](../runtime/interface.md#共用值与输入校验)、
+禁止组合以及单错误 request-invalid 校验顺序，均以 [运行时接口共用值与输入校验](../runtime/interface.md#共用值与输入校验)、
 [普通操作 request](../runtime/interface.md#普通操作-request)和[mode、逻辑身份与私有边界](../runtime/interface.md#mode逻辑身份与私有边界)
 为唯一来源；本页不复制字段表。
 公共校验通过后，调用方不提供当前页面状态、关系闭包、parent、反向关系、Check 结果或页面
@@ -60,7 +60,7 @@ relations:
 关系把新成员追加到相应页面列表末尾，删除关系保持其他成员的相对顺序。
 
 `parent` 和 `target` 是页面身份，不是 Markdown 链接或 URI；它们消费
-[R-INTERFACE 的 RootPath 与共用输入校验](../runtime/interface.md#共用值与输入校验)定义的路径
+[运行时接口的 RootPath 与共用输入校验](../runtime/interface.md#共用值与输入校验)定义的路径
 词法。页面角色与现存端点资格仍由[路径角色与不变量](pages-and-navigation.md#路径角色与不变量)
 及相应操作认证。
 
@@ -108,7 +108,7 @@ frontmatter 时使用稳定顺序 `status`、`note`、`parent`、`relations`；�
 ### 决策表、转换与提交
 
 `status_set` 只有在公共 request、root/recovery、目标页面、关系闭包和本领域最终不变量都已
-认证后，才按 R-INTERFACE 的 `note_change` 语义计算最终 `status` 与有效 `note`。candidate
+认证后，才按运行时接口的 `note_change` 语义计算最终 `status` 与有效 `note`。candidate
 根只需局部最终不变量；registered 根还需完整 after-state Check 无 blocker 且 error 数为零。
 相等性比较不得提前于这些门禁，也不得把不可认证事实解释为相等。省略说明变更表示保留既有
 说明；合法设置后的同值说明，以及无说明时的合法清除，均属于相等分区，任一状态或说明不同
@@ -154,7 +154,7 @@ frontmatter 时使用稳定顺序 `status`、`note`、`parent`、`relations`；�
 反向行。完整请求、DryRun/Execute 以及恢复覆盖层的共同门禁见
 [页面编辑](page-edits.md#创建状态与关系编辑)。
 
-`relation.remove` 可以清理涉及 `conclusions.md` 的已认证非法关系，并消费 R-INTERFACE
+`relation.remove` 可以清理涉及 `conclusions.md` 的已认证非法关系，并消费运行时接口
 已经校验的主动方向。成对关系只有一侧残留时，精确请求
 清理该残留；两侧都不存在时只有在两端页面头部均可认证后才是幂等零写。删除最后一条
 `supersedes` 的目标状态规则不因关系非法而放宽。candidate 根按请求事实闭包执行；
@@ -177,7 +177,7 @@ registered 根只按[Check 门禁与副作用](query-check-and-output.md#check-�
 实际删除最后一条 `supersedes` 而缺少合法 `target_status` 使用
 `relation.target_status_required`。
 
-请求字段、类型、枚举或组合错误按 [R-INTERFACE 共用值与输入校验](../runtime/interface.md#共用值与输入校验)
+请求字段、类型、枚举或组合错误按 [运行时接口共用值与输入校验](../runtime/interface.md#共用值与输入校验)
 使用 `runtime.request_invalid`；事实无法稳定取得使用
 `runtime.closure_incomplete`，私有权威损坏使用 `runtime.corrupt`，恢复覆盖层阻止使用
 `runtime.recovery_required`，正式根 after-state 门禁失败使用 `operation.check_failed`。
@@ -200,7 +200,7 @@ registered 根只按[Check 门禁与副作用](query-check-and-output.md#check-�
   `parent`、空 `relations`、关系成员缺键/多键、未知键和各层重复键。
 - 验证注释、锚点、别名、合并键、自定义类型标签、数字和布尔值均被拒绝；引号内相同
   字符仍作为普通字符串。验证所有诊断行号都映射到含 frontmatter 的原始文件。
-- 验证 `parent` 与关系 `target` 消费 R-INTERFACE 的 RootPath 规则，并覆盖页面角色、端点
+- 验证 `parent` 与关系 `target` 消费运行时接口的 RootPath 规则，并覆盖页面角色、端点
   和关系成员的合法/非法领域分区；验证 relation 添加只追加，删除不重排其他成员。
 - 对一次状态或关系写回，验证顶层键与关系成员键按固定顺序输出、缺失可选字段被省略，
   并且 frontmatter 结束行之后的字节逐字不变。

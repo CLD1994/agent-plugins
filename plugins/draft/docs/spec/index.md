@@ -1,6 +1,6 @@
 # Draft 当前规格
 
-本页是 Draft 现行行为规格的入口：规定使用者与集成程序可以依赖的行为。历史版本遗留的行为承诺需要和实际入口、验收证据核对；已经确认但尚未兑现的新增目标由对应[提案](../proposals/index.md)维护。实现或测试结果不能自行改变行为契约。
+本页是 Draft 现行行为规格的入口。各规格定义使用者及集成程序可以依赖的行为。拟新增或调整的行为见对应[提案](../proposals/index.md)。
 
 ## 受管理的 Markdown Wiki
 
@@ -28,5 +28,5 @@
 ## 其他文档
 
 - [普通 Markdown Wiki 的变更提案](../proposals/index.md#普通-markdown-wiki)：目标规格及其验收尚须按提案完成同步。
-- [架构决策](../adr/index.md)解释设计取舍；[规格维护约定](../governance/index.md)提供来源和治理规则。
+- [架构决策](../adr/index.md)解释设计取舍。
 - 在独立 Draft 工作区试用文档时，按[迁移参考](../../skills/draft/references/migration.md#迁移参考)构建候选根并检查复制后的链接；仓库中的原规格仍由上述入口维护。

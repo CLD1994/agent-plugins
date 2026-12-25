@@ -31,4 +31,4 @@
 - [受管根的登记](https://github.com/CLD1994/agent-plugins/blob/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill/13-managed-notebook-root/index.md) · [新建、接管和迁移的边界](https://github.com/CLD1994/agent-plugins/blob/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill/13-managed-notebook-root/13-2-init-adopt-migrate-boundaries.md)
 - [完整原始讨论目录](https://github.com/CLD1994/agent-plugins/tree/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill)
 
-如果需要追溯现有行为的来源、而没有找到原讨论，直接使用[行为合同登记](../governance/contract-register.md)列出的固定 Git 来源。没有证据的讨论经过保持未知。
+需要追溯行为的来源时，查阅对应[现行规格](../spec/index.md)的来源链接或 Git 历史。没有证据的讨论经过保持未知。
