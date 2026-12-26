@@ -787,8 +787,7 @@ def test_existing_cli_does_not_treat_reserved_yaml_root_as_legacy(
 
 
 def test_known_yaml_registration_cannot_fall_back_to_reading_legacy_pages(tmp_path: Path) -> None:
-    from draft.graph import WikiPageProtocol, marker_bytes, read_marker_snapshot
-    from draft.query import load_tolerant_view
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
 
     root = tmp_path / "yaml"
     initialize(root)
@@ -798,7 +797,46 @@ def test_known_yaml_registration_cannot_fall_back_to_reading_legacy_pages(tmp_pa
     before = snapshot_tree(root)
 
     with pytest.raises(DraftError) as error:
-        load_tolerant_view(root, marker_state=state)
+        load_graph(root, marker_state=state)
 
-    assert error.value.code == "format.unsupported"
+    assert error.value.code == "page.frontmatter_invalid"
     assert snapshot_tree(root) == before
+
+
+def test_yaml_graph_uses_header_relations_without_treating_them_as_body_links(
+    tmp_path: Path,
+) -> None:
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.vocabulary import RelationCode
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    (root / "index.md").write_text(
+        "---\nstatus: closed\nnote: 仅用于导航\n---\n# 入口\n\n"
+        "## 子主题\n\n- [甲](pages/a.md)\n- [乙](pages/b.md)\n",
+        encoding="utf-8",
+    )
+    (root / "pages/a.md").write_text(
+        "---\nstatus: proposed\nparent: index.md\n"
+        'note: "[不进入正文](omitted.md)"\nrelations:\n'
+        "  - type: depends_on\n    target: pages/b.md\n---\n# 甲\n",
+        encoding="utf-8",
+    )
+    (root / "pages/b.md").write_text(
+        "---\nstatus: proposed\nparent: index.md\n---\n# 乙\n", encoding="utf-8"
+    )
+    state = read_marker_snapshot(root, allow_yaml=True).state
+
+    graph = load_graph(root, marker_state=state)
+
+    assert graph.parents[Path("pages/a.md")] == Path("index.md")
+    assert graph.children[Path("index.md")] == (Path("pages/a.md"), Path("pages/b.md"))
+    assert graph.relations[RelationCode.DEPENDS_ON] == (
+        (Path("pages/a.md"), Path("pages/b.md"), 6),
+    )
+    assert graph.body_resources[Path("pages/a.md")] == ()
+    assert graph.inbound_links[Path("pages/b.md")][0][0] == Path("index.md")
+    assert len(graph.inbound_links[Path("pages/b.md")]) == 1

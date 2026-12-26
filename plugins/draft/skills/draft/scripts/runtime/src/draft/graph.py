@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from urllib.parse import unquote
 
 from draft.diagnostic_codes import CheckCode, LinkEscapeKind
@@ -31,6 +31,9 @@ from draft.resources import (
     resolve_page_resources,
 )
 from draft.vocabulary import ConclusionsState, RelationCode
+
+if TYPE_CHECKING:
+    from draft.frontmatter import FrontmatterMetadata
 
 
 def _sha256_hex(value: bytes) -> str:
@@ -160,9 +163,7 @@ def _expect_marker_string(value: object, marker: Path) -> str:
     return value
 
 
-def parse_marker_value(
-    decoded: object, marker: Path, *, allow_yaml: bool = False
-) -> MarkerState:
+def parse_marker_value(decoded: object, marker: Path, *, allow_yaml: bool = False) -> MarkerState:
     if not isinstance(decoded, dict):
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
     data = cast("dict[str, object]", decoded)
@@ -377,7 +378,11 @@ def _discover(
 
 
 def _load(
-    root: Path, conclusions_state: ConclusionsState | None, *, page_edits: Mapping[Path, str]
+    root: Path,
+    conclusions_state: ConclusionsState | None,
+    *,
+    protocol: WikiPageProtocol,
+    page_edits: Mapping[Path, str],
 ) -> LoadResult:
     issues: list[CheckIssue] = []
     managed_paths, discover_issues = _discover(root, conclusions_state)
@@ -385,6 +390,7 @@ def _load(
     managed_set = set(managed_paths)
 
     pages: dict[Path, PageDocument] = {}
+    yaml_metadata: dict[Path, FrontmatterMetadata] = {}
     for relative in managed_paths:
         try:
             # 解析与重写基于原始解码文本保留 \r\n：编码回 UTF-8 即磁盘原始字节，
@@ -394,7 +400,19 @@ def _load(
                 if relative in page_edits
                 else ((root / relative).read_bytes().decode("utf-8"))
             )
-            pages[relative] = parse_page(relative, text)
+            if protocol is WikiPageProtocol.YAML:
+                from draft.yaml_page_io import read_yaml_page
+
+                contents = read_yaml_page(relative, text)
+                if contents.metadata is None or contents.title is None:
+                    issues.extend(issue.as_check_issue() for issue in contents.diagnostics)
+                    continue
+                yaml_metadata[relative] = contents.metadata
+                pages[relative] = PageDocument(
+                    relative, contents.title, contents.metadata.status, (), contents.links, text
+                )
+            else:
+                pages[relative] = parse_page(relative, text)
         except (UnicodeDecodeError, OSError) as exc:
             issues.append(
                 CheckIssue(
@@ -497,12 +515,33 @@ def _load(
                 continue
             relation_edges[relation.code].append((source, target, relation.link.line))
             inbound.setdefault(target, []).append((source, relation.link))
+        if source in yaml_metadata:
+            header = yaml_metadata[source]
+            declared = [(item.code, item.target, item.line) for item in header.relations]
+            if header.parent is not None:
+                declared.append((RelationCode.PARENT, header.parent, header.parent_line or 1))
+            for label, target, line in declared:
+                if target not in managed_set:
+                    link_issues.append(
+                        error_issue(
+                            CheckCode.LINK_MISSING,
+                            source,
+                            line,
+                            target.as_posix(),
+                            target.as_posix(),
+                        )
+                    )
+                    continue
+                relation_edges[label].append((source, target, line))
     issues.extend(link_issues)
 
     parents: dict[Path, Path] = {}
     for source, page in pages.items():
         declared = [relation for relation in page.relations if relation.code is RelationCode.PARENT]
-        if len(declared) != 1:
+        if source in yaml_metadata:
+            if yaml_metadata[source].parent is None:
+                continue
+        elif len(declared) != 1:
             continue
         matches = [
             target
@@ -612,15 +651,9 @@ def load_graph_tolerant(
                     line=None,
                 )
             )
-    if state is not None and state.page_protocol is not WikiPageProtocol.BLOCKQUOTE:
-        return LoadResult(
-            graph=DraftGraph(resolved, {}, {}, {}, {}, {}),
-            issues=[error_issue(CheckCode.FORMAT_UNSUPPORTED, MARKER_PATH)],
-            resource_facts=[],
-            marker_state=state,
-        )
     conclusions_state = state.conclusions_state if state is not None else None
-    result = _load(resolved, conclusions_state, page_edits=page_edits or {})
+    protocol = state.page_protocol if state is not None else WikiPageProtocol.BLOCKQUOTE
+    result = _load(resolved, conclusions_state, protocol=protocol, page_edits=page_edits or {})
     return LoadResult(
         graph=result.graph,
         issues=[*marker_issues, *result.issues],
