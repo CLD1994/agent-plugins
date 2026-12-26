@@ -44,6 +44,12 @@ Agent 发起调用前保存调用 ID。用 `draft plugin receipt <调用 ID>` �
 
 ## 在同一 Wiki 查询能力并发布派生页
 
-签名包在清单声明使用或提供的能力，维护者再用 `grant --use NAME@MAJOR` 或 `grant --provide NAME@MAJOR` 授权。调用方经 `capability_query` 请求名称、主版本和相对页面范围。提供方只在双方许可的本次范围读取页面，不能写入或再查询别的插件；它经 `capability_result` 返回一份结果。`absent` 表示没有提供方；`unavailable`、`ambiguous` 和 `failed` 不代表数据为空；`ok` 的空值仍是一次成功的核验。这里尚未开放关系事件的发布与归并投递。
+签名包在清单声明使用或提供的能力，维护者再用 `grant --use NAME@MAJOR` 或 `grant --provide NAME@MAJOR` 授权。调用方经 `capability_query` 请求名称、主版本和相对页面范围。提供方只在双方许可的本次范围读取页面，不能写入或再查询别的插件；它经 `capability_result` 返回一份结果。`absent` 表示没有提供方；`unavailable`、`ambiguous` 和 `failed` 不代表数据为空；`ok` 的空值仍是一次成功的核验。域事件可由插件在处理确认通知时发布；受限的归并与补办见下节。
 
 获准发布的插件向 `publish` 提交以一级标题开头的 Markdown 正文。Draft 为新页生成合法页头及父导航；重建自有派生页时沿用该页的页头。插件不能通过候选正文替换页头或改归属。发布核对当前来源与能力提供方；查询之后页面依据变化时，不发布旧结果。
+
+## 发布并合并域事件
+
+插件在签名清单中用 `publishes_notices` 声明如 `relations.changed@1` 的事件，并须获准提供同名同版本能力。通过 `emit_notice` 只发布本次读过、获准且已有确认通知的页面；宿主补入原操作编号，不接受自填正文。订阅方在 `subscriptions` 使用事件名。核心通知的六种已知类型不变。
+
+Draft 先尝试能发布匹配事件的插件，再把核心通知和已成功发布的域事件合并投递给接收方。每个插件对同一写入只运行一次。确认没有域事件时不唤起只订阅域事件的插件；失败、中断或依赖循环时保留待办，不把未确认的事件交给后续插件。之后符合条件的命令按 Wiki 现状补办，不重放原通知。
