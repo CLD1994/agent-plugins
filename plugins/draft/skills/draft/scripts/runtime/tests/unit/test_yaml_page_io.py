@@ -96,3 +96,25 @@ def test_builds_yaml_page_with_literal_title_and_unchanged_body() -> None:
     assert data.metadata is not None and data.metadata.parent == Path("index.md")
     assert data.body is not None and data.body.endswith(body)
     assert [link.destination for link in data.links] == ["file.txt"]
+
+
+def test_status_edit_in_yaml_updates_state_and_keeps_body_bytes() -> None:
+    from draft.graph import WikiPageProtocol
+    from draft.page_metadata import replace_page_status
+
+    path = Path("pages/a.md")
+    text = (
+        "---\r\nstatus: proposed\r\nnote: 旧说明\r\nparent: index.md\r\n---\r\n# 标题\r\n正文  \n"
+    )
+    before = read_yaml_page(path, text)
+    edited = replace_page_status(WikiPageProtocol.YAML, path, text, StatusCode.PENDING, None)
+    after = read_yaml_page(path, edited)
+
+    assert after.body == before.body
+    assert after.metadata is not None
+    assert after.metadata.status == StatusValue(StatusCode.PENDING, "旧说明")
+    cleared = read_yaml_page(
+        path, replace_page_status(WikiPageProtocol.YAML, path, edited, StatusCode.PENDING, "")
+    )
+    assert cleared.metadata is not None and cleared.metadata.note is None
+    assert cleared.body == before.body
