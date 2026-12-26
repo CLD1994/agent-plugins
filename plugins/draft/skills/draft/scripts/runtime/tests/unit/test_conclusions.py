@@ -196,3 +196,48 @@ def test_yaml_conclusions_keeps_both_sections_when_there_are_no_members() -> Non
     )
     assert result.body == "# 结论汇总\n\n## 已确认结论\n\n## 受质疑结论\n\n"
     assert result.links == ()
+
+
+_YAML_SNAPSHOT = (
+    "---\r\nstatus: proposed\r\nparent: index.md\r\n---\r\n"
+    "# 结论汇总\r\n\r\n## 已确认结论\r\n\r\n"
+    "- [**结论**](pages/a.md)\r\n\r\n## 受质疑结论\r\n\r\n"
+    "- [结论](pages/a.md)\r\n  - [`来源`](pages/b.md)\r\n"
+)
+
+
+def test_yaml_conclusions_decodes_labels_and_locates_targets_in_original_file() -> None:
+    from draft.conclusions import parse_yaml_conclusions
+
+    snapshot = parse_yaml_conclusions(_YAML_SNAPSHOT, Path("/wiki"))
+    assert snapshot is not None
+    assert [(entry.label, entry.target) for entry in snapshot] == [
+        ("结论", Path("pages/a.md")),
+        ("结论", Path("pages/a.md")),
+        ("来源", Path("pages/b.md")),
+    ]
+    assert [
+        _YAML_SNAPSHOT[entry.destination_span.start : entry.destination_span.end]
+        for entry in snapshot
+    ] == ["pages/a.md", "pages/a.md", "pages/b.md"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("## 受质疑结论", "## 其他栏目"),
+        ("  - [`来源`]", "- [`来源`]"),
+        ("  - [`来源`]", "   - [`来源`]"),
+        ("[**结论**]", "[<b>结论</b>]"),
+        ("pages/b.md)", "pages/b.md#题目)"),
+        ("pages/b.md)", 'pages/b.md "标题")'),
+        ("pages/b.md)", "pages/b.md) 后缀"),
+        ("[结论](pages/a.md)", "![结论](pages/a.md)"),
+        ("status: proposed", "status: confirmed"),
+        ("parent: index.md", "parent: index.md\r\nnote: 示例"),
+    ],
+)
+def test_yaml_conclusions_refuses_unverified_source_spans(old: str, new: str) -> None:
+    from draft.conclusions import parse_yaml_conclusions
+
+    assert parse_yaml_conclusions(_YAML_SNAPSHOT.replace(old, new), Path("/wiki")) is None

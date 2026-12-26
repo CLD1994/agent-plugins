@@ -13,17 +13,23 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
+from markdown_it.tree import SyntaxTreeNode
+
+from draft.diagnostic_codes import CheckCode
 from draft.errors import DraftError
 from draft.graph import (
     CONCLUSIONS_PAGE,
     MARKER_PATH,
+    PAGES_DIR,
     ROOT_PAGE,
     DraftGraph,
     MarkerSnapshot,
     MarkerState,
     WikiPageProtocol,
     marker_bytes,
+    resolve_local_destination,
 )
+from draft.markdown import COMMONMARK, rewrite_link_destinations
 from draft.models import (
     FileMutation,
     MarkdownLink,
@@ -34,9 +40,10 @@ from draft.models import (
     PageDocument,
     RelationCode,
     ResultWarning,
+    SourceSpan,
     StatusCode,
 )
-from draft.operations import sha256_bytes
+from draft.operations import operation_protocol_metadata, sha256_bytes
 from draft.vocabulary import ConclusionsState, status_label
 
 
@@ -58,6 +65,8 @@ class ConclusionsView(Protocol):
 
 CONCLUSIONS_TITLE = "结论汇总"
 CONCLUSIONS_HEADING = "## 已确认结论"
+DISPUTED_HEADING = "## 受质疑结论"
+_LINE_BREAK = re.compile(r"\r\n?|\n")
 
 # 所有权状态由 vocabulary 权威定义；此处再导出方便生成器消费者统一导入。
 __all__ = [
@@ -230,6 +239,107 @@ def _conclusions_nav_links(index_text: str, root: Path) -> list[MarkdownLink]:
     return links
 
 
+@dataclass(frozen=True)
+class YamlConclusionsNavigation:
+    entries: tuple[tuple[MarkdownLink, SourceSpan], ...]
+    insertion: int
+    line_ending: str
+    section_exists: bool
+    canonical: bool
+
+
+def read_yaml_conclusions_navigation(text: str, root: Path) -> YamlConclusionsNavigation:
+    """定位根导航的保留项；栏目外的普通引用不参与生成或修复。"""
+    from draft.yaml_page_io import read_yaml_page
+
+    page = read_yaml_page(ROOT_PAGE, text)
+    if page.body is None:
+        raise DraftError(CheckCode.CONCLUSIONS_NAVIGATION_INVALID.value, ROOT_PAGE)
+    nodes = SyntaxTreeNode(COMMONMARK.parse(page.body, {})).children
+    headings = [
+        index
+        for index, node in enumerate(nodes)
+        if node.type == "heading" and node.tag == "h2" and node.children[0].content == "子主题"
+    ]
+    if len(headings) > 1:
+        raise DraftError(CheckCode.CONCLUSIONS_NAVIGATION_INVALID.value, ROOT_PAGE)
+    body_start = len(text) - len(page.body)
+    breaks = tuple(_LINE_BREAK.finditer(page.body))
+    eol = breaks[0].group() if breaks else "\n"
+    if not headings:
+        return YamlConclusionsNavigation((), len(text), eol, False, False)
+    (heading,) = headings
+    section: list[SyntaxTreeNode] = []
+    for node in nodes[heading + 1 :]:
+        if node.type == "heading" and node.tag in ("h1", "h2"):
+            break
+        section.append(node)
+    starts = (body_start, *(body_start + match.end() for match in breaks), len(text))
+    first_line = len(_LINE_BREAK.findall(text[:body_start])) + 1
+    heading_lines = nodes[heading].map
+    assert heading_lines is not None
+    last = section[-1].map if section else heading_lines
+    assert last is not None
+    entries: list[tuple[MarkdownLink, SourceSpan]] = []
+    links_by_line: dict[int, list[MarkdownLink]] = {}
+    for link in page.links:
+        links_by_line.setdefault(link.line - first_line, []).append(link)
+    for node in section:
+        if node.type not in ("bullet_list", "ordered_list"):
+            continue
+        for item in node.children:
+            if item.map is None:
+                continue
+            start, end = item.map
+            for link in (
+                link for line in range(start, end) for link in links_by_line.get(line, ())
+            ):
+                try:
+                    target, _anchor = resolve_local_destination(ROOT_PAGE, link.destination, root)
+                except DraftError:
+                    continue
+                if target != CONCLUSIONS_PAGE or link.is_image:
+                    continue
+                line = link.line - first_line
+                prefix = text[starts[line] : link.whole_span.start]
+                suffix = text[link.whole_span.end : starts[line + 1]]
+                if (
+                    line != start
+                    or not re.fullmatch(r"(?:[-+*]|[0-9]+[.)])[ \t]+", prefix)
+                    or suffix.strip()
+                    or len(item.children) != 1
+                ):
+                    raise DraftError(CheckCode.CONCLUSIONS_NAVIGATION_INVALID.value, ROOT_PAGE)
+                entries.append((link, SourceSpan(starts[line], starts[line + 1])))
+    insertion = starts[last[1]]
+    canonical = (
+        len(entries) == 1
+        and entries[0][1].end == insertion
+        and text[entries[0][1].start : insertion].rstrip("\r\n")
+        == f"- [{CONCLUSIONS_TITLE}]({CONCLUSIONS_PAGE.as_posix()})"
+    )
+    return YamlConclusionsNavigation(tuple(entries), insertion, eol, True, canonical)
+
+
+def _ensure_yaml_conclusions_nav(text: str, navigation: YamlConclusionsNavigation) -> str:
+    if navigation.canonical:
+        return text
+    eol = navigation.line_ending
+    entry = f"- [{CONCLUSIONS_TITLE}]({CONCLUSIONS_PAGE.as_posix()}){eol}"
+    edits: dict[SourceSpan, str] = {span: "" for _link, span in navigation.entries}
+    point = navigation.insertion
+    prefix = "" if text[:point].endswith(("\r", "\n")) else eol
+    if not navigation.section_exists:
+        prefix += f"{eol}## 子主题{eol}{eol}"
+    # 把追加点与最后一项删除合并，避免重叠跨度。
+    ending = next((span for span in edits if span.end == point), None)
+    if ending is not None:
+        edits[ending] = entry
+    else:
+        edits[SourceSpan(point, point)] = prefix + entry
+    return rewrite_link_destinations(text, edits)
+
+
 def _is_last_list_item(index_text: str, link: MarkdownLink, section_end: int) -> bool:
     """链接是小节内最后一个列表项；其后到小节结束不允许再有任何列表项。
 
@@ -358,9 +468,171 @@ def render_yaml_conclusions(graph: DraftGraph) -> str:
             disputed.extend(entry(path, indent="  ") for path in sorted(sources, key=Path.as_posix))
     confirmed_body = section(CONCLUSIONS_HEADING, [entry(path) for path in confirmed])
     separator = "\n" if confirmed else ""
-    body = "\n" + confirmed_body + separator + section("## 受质疑结论", disputed)
+    body = "\n" + confirmed_body + separator + section(DISPUTED_HEADING, disputed)
     metadata = FrontmatterMetadata(StatusValue(StatusCode.PROPOSED, None), ROOT_PAGE, ())
     return make_yaml_page(CONCLUSIONS_PAGE, metadata, CONCLUSIONS_TITLE, body)
+
+
+@dataclass(frozen=True)
+class ConclusionEntry:
+    target: Path
+    label: str
+    destination_span: SourceSpan
+
+
+def _read_conclusion_entry(
+    paragraph: SyntaxTreeNode,
+    link: MarkdownLink | None,
+    text: str,
+    root: Path,
+    *,
+    indent: str,
+    line_start: int,
+    line_end: int,
+) -> ConclusionEntry | None:
+    from draft.visible_text import VisibleTextError, decode_visible_text
+
+    if paragraph.type != "paragraph" or len(paragraph.children) != 1 or link is None:
+        return None
+    inline = paragraph.children[0]
+    tokens = inline.token.children if inline.token is not None else None
+    if (
+        not tokens
+        or tokens[0].type != "link_open"
+        or tokens[-1].type != "link_close"
+        or tokens[0].attrGet("title") is not None
+        or link.is_image
+        or link.reference_label is not None
+        or link.whole_span.start != line_start + len(indent) + 2
+        or link.whole_span.end != line_end
+        or text[line_start : link.whole_span.start] != f"{indent}- "
+        or not _entry_destination_ok(link.destination)
+        or "#" in link.destination
+        or text[link.destination_span.end : line_end] != ")"
+    ):
+        return None
+    label = decode_visible_text(tokens[1:-1])
+    if isinstance(label, VisibleTextError) or not label.strip():
+        return None
+    try:
+        target, anchor = resolve_local_destination(CONCLUSIONS_PAGE, link.destination, root)
+    except DraftError:
+        return None
+    if anchor is not None or PAGES_DIR not in target.parents or target.suffix != ".md":
+        return None
+    return ConclusionEntry(target, label, link.destination_span)
+
+
+def parse_yaml_conclusions(text: str, root: Path) -> tuple[ConclusionEntry, ...] | None:
+    """认证两个栏目和每个链接的位置，不要求快照与当前成员相同。"""
+    from draft.yaml_page_io import read_yaml_page
+
+    try:
+        page = read_yaml_page(CONCLUSIONS_PAGE, text)
+    except DraftError:
+        return None
+    if (
+        page.title != CONCLUSIONS_TITLE
+        or page.body is None
+        or page.metadata is None
+        or page.metadata.status.code is not StatusCode.PROPOSED
+        or page.metadata.note is not None
+        or page.metadata.parent != ROOT_PAGE
+        or page.metadata.relations
+    ):
+        return None
+    header = text[: len(text) - len(page.body)]
+    lines = _LINE_BREAK.split(header)
+    if len(lines) != 5 or not lines[1].startswith("status:") or not lines[2].startswith("parent:"):
+        return None
+    nodes = SyntaxTreeNode(COMMONMARK.parse(page.body, {})).children
+    breaks = tuple(_LINE_BREAK.finditer(page.body))
+    starts = (0, *(match.end() for match in breaks))
+    ends = (*(match.start() for match in breaks), len(page.body))
+    body_start = len(text) - len(page.body)
+    first_line = len(_LINE_BREAK.findall(text[:body_start])) + 1
+    links_by_line: dict[int, list[MarkdownLink]] = {}
+    for link in page.links:
+        links_by_line.setdefault(link.line, []).append(link)
+
+    def heading(node: SyntaxTreeNode, tag: str, spelling: str) -> bool:
+        return (
+            node.type == "heading"
+            and node.tag == tag
+            and node.map is not None
+            and node.map[1] == node.map[0] + 1
+            and page.body is not None
+            and page.body[starts[node.map[0]] : ends[node.map[0]]] == spelling
+        )
+
+    def read_item(node: SyntaxTreeNode, indent: str) -> ConclusionEntry | None:
+        if node.type != "list_item" or not node.children:
+            return None
+        paragraph = node.children[0]
+        if paragraph.map is None or paragraph.map[1] != paragraph.map[0] + 1:
+            return None
+        line = paragraph.map[0]
+        links = links_by_line.get(first_line + line, ())
+        return _read_conclusion_entry(
+            paragraph,
+            links[0] if len(links) == 1 else None,
+            text,
+            root,
+            indent=indent,
+            line_start=body_start + starts[line],
+            line_end=body_start + ends[line],
+        )
+
+    if len(nodes) < 3 or not heading(nodes[0], "h1", f"# {CONCLUSIONS_TITLE}"):
+        return None
+    position = 1
+    entries: list[ConclusionEntry] = []
+    for section in (CONCLUSIONS_HEADING, DISPUTED_HEADING):
+        if position >= len(nodes) or not heading(nodes[position], "h2", section):
+            return None
+        position += 1
+        if position >= len(nodes) or nodes[position].type != "bullet_list":
+            continue
+        for item in nodes[position].children:
+            entry = read_item(item, "")
+            if entry is None:
+                return None
+            entries.append(entry)
+            if section == CONCLUSIONS_HEADING:
+                if len(item.children) != 1:
+                    return None
+                continue
+            if len(item.children) != 2 or item.children[1].type != "bullet_list":
+                return None
+            for nested in item.children[1].children:
+                source = read_item(nested, "  ")
+                if source is None or len(nested.children) != 1:
+                    return None
+                entries.append(source)
+        position += 1
+    if position != len(nodes):
+        return None
+    return tuple(entries)
+
+
+def remap_yaml_conclusions(graph: DraftGraph, mapping: Mapping[Path, Path]) -> str:
+    """只调整经过认证的链接目标，保留已有快照的成员、标签和顺序。"""
+    from draft.paths import relative_markdown_destination
+
+    document = graph.pages.get(CONCLUSIONS_PAGE)
+    if document is None:
+        raise DraftError(CheckCode.CONCLUSIONS_SHAPE_INVALID.value, CONCLUSIONS_PAGE)
+    entries = parse_yaml_conclusions(document.text, graph.root)
+    if entries is None:
+        raise DraftError(CheckCode.CONCLUSIONS_SHAPE_INVALID.value, CONCLUSIONS_PAGE)
+    edits = {
+        entry.destination_span: relative_markdown_destination(
+            CONCLUSIONS_PAGE, mapping[entry.target], None
+        )
+        for entry in entries
+        if entry.target in mapping and mapping[entry.target] != entry.target
+    }
+    return rewrite_link_destinations(document.text, edits)
 
 
 def _render_conclusions_entry(page: Path, title: str) -> str:
@@ -417,23 +689,49 @@ def plan_generation(
     conclusions_state/root_state、marker mutation before、after bytes 与观察清单全部
     来自同一 snapshot，不重新读取 live marker。
     """
-    if marker.state.page_protocol is not WikiPageProtocol.BLOCKQUOTE:
-        from draft.diagnostic_codes import CheckCode
+    yaml = marker.state.page_protocol is WikiPageProtocol.YAML
+    yaml_graph = graph if yaml and isinstance(graph, DraftGraph) else None
+    navigation = None
+    if yaml:
+        if yaml_graph is None or yaml_graph.page_protocol is not WikiPageProtocol.YAML:
+            raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, graph.root / MARKER_PATH)
+        for path, header in yaml_graph.yaml_metadata.items():
+            if any(
+                path == CONCLUSIONS_PAGE or relation.target == CONCLUSIONS_PAGE
+                for relation in header.relations
+            ):
+                raise DraftError("relation.endpoint_invalid", path)
+        root_document = graph.pages.get(ROOT_PAGE)
+        if root_document is None:
+            raise DraftError("runtime.closure_incomplete", graph.root)
+        from draft.checker import check_graph
 
-        raise DraftError(CheckCode.FORMAT_UNSUPPORTED.value, graph.root / MARKER_PATH)
+        for issue in check_graph(yaml_graph).errors:
+            if issue.path == CONCLUSIONS_PAGE or (
+                issue.code == CheckCode.PARENT_NAVIGATION_MISSING.value
+                and issue.path == ROOT_PAGE
+                and issue.details == (CONCLUSIONS_PAGE.as_posix(),)
+            ):
+                continue
+            raise DraftError(
+                issue.code, issue.path or graph.root, details=issue.details, line=issue.line
+            )
+        navigation = read_yaml_conclusions_navigation(root_document.text, graph.root)
     state = marker.state.conclusions_state
     root_state = marker.state.root_state
     confirmed = _confirmed_pages(graph)
     if state is ConclusionsState.NOT_GENERATED:
         conclusions_path = graph.root / CONCLUSIONS_PAGE
+        if yaml and (conclusions_path.exists() or conclusions_path.is_symlink()):
+            raise DraftError("conclusions.conflict", conclusions_path)
         if CONCLUSIONS_PAGE in graph.pages or (
             conclusions_path.is_file() and not conclusions_path.is_symlink()
         ):
-            from draft.diagnostic_codes import CheckCode
-
             raise DraftError(
                 CheckCode.CONCLUSIONS_UNEXPECTED_FILE.value, graph.root / CONCLUSIONS_PAGE
             )
+        if navigation is not None and navigation.entries:
+            raise DraftError("conclusions.conflict", graph.root / ROOT_PAGE)
         if not confirmed:
             return GenerationPlan(
                 generated=False, reason=GenerationReason.NO_CONFIRMED_PAGES, operation=None
@@ -443,9 +741,17 @@ def plan_generation(
     index_text = index.text if index is not None else ""
     if index is not None:
         # 已生成时根导航结论链接缺失或错位必须修复；未生成时首次生成创建。
-        index_text = _ensure_conclusions_nav(index_text, graph.root)
+        index_text = (
+            _ensure_yaml_conclusions_nav(index_text, navigation)
+            if navigation is not None
+            else _ensure_conclusions_nav(index_text, graph.root)
+        )
 
-    rendered = _render_conclusions(graph, confirmed)
+    rendered = (
+        render_yaml_conclusions(yaml_graph)
+        if yaml_graph is not None
+        else _render_conclusions(graph, confirmed)
+    )
     previous_document = graph.pages.get(CONCLUSIONS_PAGE)
     conclusions_path = graph.root / CONCLUSIONS_PAGE
     # 优先使用已解析的页面文本；解析失败的损坏页回退到磁盘原文，保证可重写。
@@ -529,6 +835,7 @@ def plan_generation(
         root_state=root_state,
         observations=graph_observations(graph, marker=marker),
         effects=tuple(effects),
+        metadata=operation_protocol_metadata(marker.state.page_protocol),
     )
     return GenerationPlan(generated=True, reason=None, operation=plan)
 

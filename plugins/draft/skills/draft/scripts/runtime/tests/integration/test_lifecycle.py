@@ -1203,11 +1203,15 @@ def test_yaml_trash_restore_keeps_document_and_reverses_hub_remap(
         assert graph.body_resources[ref][0].link.destination == "group/index.md"
 
 
-def test_yaml_conclusions_render_preserves_membership_and_orders_challengers(
+def test_yaml_conclusions_publish_repair_and_move_in_one_protocol(
     tmp_path: Path,
 ) -> None:
-    from draft.conclusions import render_yaml_conclusions
+    from draft.checker import check_draft
+    from draft.conclusions import plan_generation, render_yaml_conclusions
     from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.observations import graph_observations
+    from draft.operations import execute_plan
+    from draft.structure import plan_move
     from draft.vocabulary import StatusCode
     from draft.yaml_page_io import read_yaml_page
 
@@ -1217,7 +1221,8 @@ def test_yaml_conclusions_render_preserves_membership_and_orders_challengers(
         marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
     )
     (root / "index.md").write_text(
-        "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n## 子主题\n"
+        "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n"
+        "## 子主题\n"
         "- [先确认](pages/first.md)\n- [结论](pages/result.md)\n"
         "- [来源甲](pages/a.md)\n- [来源乙](pages/b.md)\n",
         encoding="utf-8",
@@ -1261,3 +1266,102 @@ def test_yaml_conclusions_render_preserves_membership_and_orders_challengers(
         "  - [来源甲](pages/a.md)",
         "  - [来源乙](pages/b.md)",
     ]
+
+    first = plan_generation(graph, marker=marker).operation
+    assert first is not None
+    assert execute_plan(first).phase is OperationPhase.COMPLETED
+    marker = read_marker_snapshot(root, allow_yaml=True)
+    graph = load_graph(root, marker_state=marker.state)
+    product = root / "conclusions.md"
+    published = product.read_bytes()
+    assert published == render_yaml_conclusions(graph).encode()
+    assert (root / "index.md").read_text().endswith("- [结论汇总](conclusions.md)\n")
+    assert not check_draft(root, marker_state=marker.state).issues
+    assert plan_generation(graph, marker=marker).operation is None
+
+    # 损坏的旧制品不准参与结构写入，但拥有者仍能显式重建。
+    corrupt = published.replace(b"pages/b.md)", b"pages/b.md#bad)")
+    product.write_bytes(corrupt)
+    index = root / "index.md"
+    navigation = (
+        index.read_text()
+        .replace("## 子主题", "[正文仍可引用结论](conclusions.md)\n\n## 子主题")
+        .replace(
+            "- [结论汇总](conclusions.md)", "- [旧标签](./conclusions.md)\n- [重复](conclusions.md)"
+        )
+    )
+    index.write_text(navigation)
+    assert {"conclusions.shape_invalid", "conclusions.navigation_invalid"} <= {
+        issue.code for issue in check_draft(root, marker_state=marker.state).issues
+    }
+    graph = load_graph(root, marker_state=marker.state)
+    source = Path("pages/a.md")
+    target = Path("pages/a-renamed.md")
+    with pytest.raises(DraftError, match="conclusions.shape_invalid"):
+        plan_move(
+            graph,
+            source,
+            target,
+            marker=marker,
+            observations=graph_observations(graph, marker=marker),
+        )
+    assert product.read_bytes() == corrupt and (root / source).exists()
+    repaired = plan_generation(graph, marker=marker).operation
+    assert repaired is not None and execute_plan(repaired).phase is OperationPhase.COMPLETED
+    assert product.read_bytes() == published
+    assert "[正文仍可引用结论](conclusions.md)" in index.read_text()
+    assert index.read_text().splitlines().count("- [结论汇总](conclusions.md)") == 1
+    assert "- [旧标签]" not in index.read_text() and "- [重复]" not in index.read_text()
+
+    graph = load_graph(root, marker_state=marker.state)
+    moved = plan_move(
+        graph,
+        source,
+        target,
+        marker=marker,
+        observations=graph_observations(graph, marker=marker),
+    )
+    assert execute_plan(moved).phase is OperationPhase.COMPLETED
+    assert product.read_bytes() == published.replace(b"pages/a.md)", b"pages/a-renamed.md)")
+    assert not check_draft(root, marker_state=marker.state).issues
+
+
+@pytest.mark.parametrize("collision", ["file", "navigation", "none"])
+def test_yaml_first_conclusion_generation_does_not_claim_existing_content(
+    tmp_path: Path,
+    collision: str,
+) -> None:
+    from draft.conclusions import GenerationReason, plan_generation
+    from draft.graph import (
+        WikiPageProtocol,
+        load_graph_tolerant,
+        marker_bytes,
+        read_marker_snapshot,
+    )
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    marker_path = root / ".draft/draft.json"
+    marker_path.write_bytes(marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML))
+    index_path = root / "index.md"
+    index = "---\nstatus: closed\nnote: 导航\n---\n# 入口\n"
+    if collision == "navigation":
+        index += "\n## 子主题\n- [已有条目](conclusions.md)\n"
+    index_path.write_text(index)
+    product = root / "conclusions.md"
+    if collision == "file":
+        product.write_text("这是别人的页面。\n")
+
+    marker = read_marker_snapshot(root, allow_yaml=True)
+    graph = load_graph_tolerant(root, marker_state=marker.state).graph
+    if collision == "none":
+        result = plan_generation(graph, marker=marker)
+        assert result.reason is GenerationReason.NO_CONFIRMED_PAGES and result.operation is None
+    else:
+        with pytest.raises(DraftError, match="conclusions.conflict"):
+            plan_generation(graph, marker=marker)
+    assert index_path.read_text() == index
+    assert product.exists() == (collision == "file")
+    if product.exists():
+        assert product.read_text() == "这是别人的页面。\n"
+    assert marker_path.read_bytes() == marker.raw_bytes
