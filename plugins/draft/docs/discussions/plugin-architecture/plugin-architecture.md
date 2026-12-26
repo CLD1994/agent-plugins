@@ -322,7 +322,7 @@
 
 ## 首版支持三个安装来源
 
-蓝度要求插件可从本地、Git 或 npm 安装。三个来源只负责获取包，不能为插件建立信任或授予权限。npm 安装过程可能执行生命周期脚本，Git 仓库也可能只有源码；因此采用预构建签名包，固定来源后获取相同内容，不在使用者机器上构建。公钥必须由独立的可信来源提供。[安装与升级行为](../../proposals/plugin-host-interface/specs/plugins/management.md#插件包身份与安装) · [获取与登记设计](../../proposals/plugin-host-interface/design.md#安装包的获取与登记)
+蓝度要求插件可从本地、Git 或 npm 安装。三个来源只负责获取包，不能为插件建立信任或授予权限。npm 安装过程可能执行生命周期脚本，Git 仓库也可能只有源码；因此采用预构建签名包，固定来源后获取相同内容，不在使用者机器上构建。公钥必须由独立的可信来源提供。[安装与升级行为](../../proposals/plugin-host-interface/specs/plugins/installation.md#插件包身份与安装) · [获取与登记设计](../../proposals/plugin-host-interface/design.md#安装包的获取与登记)
 
 获取预算数字、来源 URL 的允许形式、本机配置的读写方式及命令参数等细节应在接口评审时结合实测验证，不从旧实现反推出新的公共承诺。
 

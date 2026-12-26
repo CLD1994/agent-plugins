@@ -15,7 +15,7 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/proposals/plugin-host-interface/specs/index.md
+  - plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md
   - plugins/draft/docs/proposals/plugin-host-interface/design.md
 Parent: .scratch/draft-plugin-host/map.md
 

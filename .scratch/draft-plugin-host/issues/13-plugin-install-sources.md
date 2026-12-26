@@ -2,12 +2,12 @@
 
 **目标：** 从三个来源获取同一类签名 Wasm 包，并保留可查证、可重复的安装结果。
 
-**参考：** [安装行为](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/management.md#插件包身份与安装) · [获取与登记设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#安装包的获取与登记) · [接口评审](12-stable-interface-review.md)
+**参考：** [安装行为](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md#插件包身份与安装) · [获取与登记设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#安装包的获取与登记) · [接口评审](12-stable-interface-review.md)
 
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/proposals/plugin-host-interface/specs/index.md
+  - plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md
 Parent: .scratch/draft-plugin-host/map.md
 
 - [ ] 安装一律获取已构建并签名的包，下载源不能授予权限或改变发布者信任；首次安装后保持停用，失败不应替换旧安装或扩大授权。Git 和 npm 不执行项目脚本、构建和依赖安装。按以下命令与验收实现来源适配，不增加包内执行。

@@ -36,7 +36,7 @@ Draft 从与 Wiki 及插件身份绑定的本机文件读取授权，在一次�
 
 ## 安装包的获取与登记
 
-安装程序分为来源读取、包验证和登记三个部分。[安装与升级](specs/plugins/management.md#插件包身份与安装)规定各来源的行为。
+安装程序分为来源读取、包验证和登记三个部分。[安装与升级](specs/plugins/installation.md#插件包身份与安装)规定各来源的行为。
 
 - 来源读取负责获得隔离的包快照。Git 使用本机 Git 读取指定提交中的预构建包，不检出执行、不递归取子模块；npm 直接从 registry 获取精确版本的发布归档并校验 SHA-512，不依赖 Node.js 或 npm。两条路径均不执行安装脚本或构建。来源读取不访问 Wasm 引擎，不修改 Wiki、插件登记或授权。
 - 包验证只使用固定字节和独立可信公钥，检查包结构、内容签名、完整身份及接口版本。仓库地址、外层包名和归档校验值都不能代替发布者身份。包内公钥本身不能建立信任。
@@ -164,7 +164,7 @@ Draft 用 Wasmtime 运行 Wasm 插件。普通插件只在有任务时加载，�
 
 | 用途 | 命令与关键参数 | 行为 |
 | --- | --- | --- |
-| 安装、显式升级 | `install PACKAGE --publisher-key KEY`；互斥来源 `--git URL --ref REV [--subdir DIR]`、`--npm NAME@VERSION [--registry URL]`，远端需 `--install-id ID32`，升级再传 `--upgrade --expect-installed SHA256` | 三种来源共用签名、身份与授权校验。结果包含核验后的包摘要、来源及安装 ID；安装不启用、不授权，升级不能扩大原授权。[安装与升级](specs/plugins/management.md#插件包身份与安装)。 |
+| 安装、显式升级 | `install PACKAGE --publisher-key KEY`；互斥来源 `--git URL --ref REV [--subdir DIR]`、`--npm NAME@VERSION [--registry URL]`，远端需 `--install-id ID32`，升级再传 `--upgrade --expect-installed SHA256` | 三种来源共用签名、身份与授权校验。结果包含核验后的包摘要、来源及安装 ID；安装不启用、不授权，升级不能扩大原授权。[安装与升级](specs/plugins/installation.md#插件包身份与安装)。 |
 | 命令发现、生命周期 | `commands`；`enable`、`disable` 加插件 ID；`inspect MANIFEST`；`uninstall ID [--uninstall-id ID32]` | 发现返回清单、参数与效果说明，不加载 Wasm；停用不撤权，卸载撤销执行资格但保留设置、派生页与查证证据。有请求 ID 的卸载可独立查证与恢复清理，旧操作不能影响重装后的授权。 |
 | 写入和撤销授权 | `grant ID` 配 `--read`、`--publish`、`--write-metadata`、`--settings`、`--use` 或 `--provide`；`revoke ID` | 授权是本机状态，变更只对下一条命令生效；`revoke` 当前清除该插件对该 Wiki 的授权，不是撤掉某个参数指定的一条。 |
 | 查找和选择能力 | `capabilities ID NAME@MAJOR --scope PATH`；`select-capability ID NAME@MAJOR --scope PATH` 加 `--provider ID` 或 `--clear` | 查找不运行 Wasm；区分可用、无提供方、歧义和不可用。只在请求与双方授权的交集内转交，不按安装顺序选。 |
