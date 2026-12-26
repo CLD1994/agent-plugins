@@ -16,6 +16,7 @@ from draft.observations import (
     ObservationManifest,
     directory_observation,
     file_observation,
+    markdown_tree_observation,
     marker_observation,
     merge_observations,
     missing_observation,
@@ -73,6 +74,21 @@ def test_verify_rejects_new_member_in_globally_observed_pages_tree() -> None:
     manifest = ObservationManifest(entries=(directory_observation(Path("pages"), ("a.md",)),))
     probe = FakeProbe({Path("pages"): directory_observation(Path("pages"), ("a.md", "hidden.md"))})
     assert verify_observations(probe, manifest) == (Path("pages"),)
+
+
+def test_markdown_search_and_full_directory_have_distinct_observations() -> None:
+    old = (("a.md", "file"), ("folder", "directory"))
+    new = (*old, ("diagram.svg", "file"))
+    full = directory_observation(PAGES, tuple(name for name, _ in old), old)
+    current = directory_observation(PAGES, tuple(name for name, _ in new), new)
+    search = markdown_tree_observation(PAGES, old)
+    probe = FakeProbe({PAGES: current})
+
+    assert verify_observations(probe, ObservationManifest((search,))) == ()
+    assert verify_observations(probe, ObservationManifest((full,))) == (PAGES,)
+    assert merge_observations(ObservationManifest((search,)), ObservationManifest((current,))) == (
+        ObservationManifest((current,))
+    )
 
 
 def test_verify_ignores_unobserved_file_change() -> None:

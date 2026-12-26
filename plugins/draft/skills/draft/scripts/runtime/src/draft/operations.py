@@ -2370,6 +2370,7 @@ def _journal_to_json(journal: Journal) -> bytes:
                 "sha256": observation.sha256,
                 "members": list(observation.members),
                 "member_types": [list(member) for member in observation.member_types],
+                **({"markdown_tree": True} if observation.markdown_tree else {}),
             }
             for observation in journal.observations.entries
         ],
@@ -2481,6 +2482,9 @@ def _parse_observations(data: object, journal_path: Path) -> ObservationManifest
         ):
             raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
         path = _validate_observation_path(_expect_str(item.get("path"), journal_path), journal_path)
+        markdown_tree = item.get("markdown_tree", False)
+        if not isinstance(markdown_tree, bool):
+            raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
         if path in seen:
             raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
         seen.add(path)
@@ -2493,6 +2497,7 @@ def _parse_observations(data: object, journal_path: Path) -> ObservationManifest
                 (cast("str", member[0]), cast("str", member[1]))
                 for member in cast("list[list[object]]", member_types_raw)
             ),
+            markdown_tree=markdown_tree,
         )
         if observation_shape_error(entry) is not None:
             raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
@@ -3113,6 +3118,10 @@ def _parse_journal(data: object, journal_path: Path) -> Journal:
         phase = OperationPhase(_expect_str(parsed.get("phase"), journal_path))
         root_state = RootState(_expect_str(parsed.get("root_state"), journal_path))
         observations = _parse_observations(parsed.get("observations"), journal_path)
+        if kind is not OperationKind.PLUGIN_PUBLISH and any(
+            entry.markdown_tree for entry in observations.entries
+        ):
+            raise DraftError(CheckCode.OPERATION_JOURNAL_CORRUPT.value, journal_path)
         mutations_raw = parsed.get("mutations")
         if not isinstance(mutations_raw, list):
             raise TypeError("mutations must be a list")
@@ -4483,6 +4492,10 @@ def execute_plan(plan: OperationPlan) -> OperationResult:
 def _execute_plan(plan: OperationPlan) -> OperationResult:
     root = resolve_draft_root(plan.root)
     _validate_plan_paths(plan)
+    if plan.kind is not OperationKind.PLUGIN_PUBLISH and any(
+        entry.markdown_tree for entry in plan.observations.entries
+    ):
+        raise DraftError(OPERATION_PLAN_INVALID, root)
     lock_id = read_lock(root)
     if lock_id is not None:
         raise DraftError(CheckCode.OPERATION_RECOVERY_REQUIRED.value, root / LOCK_RELATIVE)
@@ -5556,7 +5569,11 @@ def adjusted_observation_manifest(
                     | added.get(observation.path, set())
                 )
             )
-            adjusted.append(directory_observation(observation.path, expected))
+            adjusted.append(
+                directory_observation(
+                    observation.path, expected, markdown_tree=observation.markdown_tree
+                )
+            )
         elif observation.kind is EntryKind.MISSING and (
             observation.path in added or observation.path in created_dirs
         ):

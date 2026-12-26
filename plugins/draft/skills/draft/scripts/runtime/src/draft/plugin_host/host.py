@@ -17,8 +17,8 @@ from draft.observations import (
     FilesystemObservationProbe,
     Observation,
     ObservationManifest,
-    directory_observation,
     file_observation,
+    markdown_tree_observation,
     marker_observation,
     verify_observations,
 )
@@ -120,11 +120,7 @@ class HostSession:
                             pages.append(child)
                     else:
                         raise DraftError("plugin.query_invalid")
-            self.remember(
-                directory_observation(
-                    parent, tuple(name for name, _ in kinds), tuple(sorted(kinds))
-                )
-            )
+            self.remember(markdown_tree_observation(parent, tuple(kinds)))
         self.queries.append(tuple(sorted(pages)))
         if len(self.queries) > MAX_PAGES:
             raise DraftError("plugin.resource_limit")
