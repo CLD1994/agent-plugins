@@ -2,7 +2,7 @@
 
 **目标：** 从三个来源获取同一类签名 Wasm 包，并保留可查证、可重复的安装结果。
 
-**参考：** [安装设计评审](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md) · [对抗评审](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/adversarial-interface-review.md) · [接口评审](12-stable-interface-review.md)
+**参考：** [安装行为](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#安装与升级) · [获取与登记设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#安装包的获取与登记) · [接口评审](12-stable-interface-review.md)
 
 Status: ready-for-agent
 Tracker-State: open
@@ -24,3 +24,7 @@ Parent: .scratch/draft-plugin-host/map.md
 - [ ] Git 使用临时裸库及固定提交对象读三份普通文件，不检出、不构建。npm 读取精确版本元数据，用 SHA-512 验证同源归档；只解析归档内容，不运行包、不需要 Node.js。两路返回与本地安装相同的清单、Wasm、签名和独立公钥读入模型。
 - [ ] 给同一签名包分别建立本地目录、临时 Git 仓库和测试 registry。核对来源标识、共同的包身份和摘要、均初装停用。随后测试固定标签后请求中断、标签改指、无交付包的提交、归档不符、包换签名者、升级摘要变化及重复安装 ID。
 - [ ] 以真实的 `install-receipt` 查证已经提交的安装程序结果，不重新抓取或重跑安装；无确认回执时不猜测。旧本地安装形式仍可用。开发分支保留验证范围和 Linux/WSL2/Dev Container 候选包证据。
+
+## 既有候选的对照输入
+
+复跑既有来源测试时，使用 Git HTTPS 或本机仓库、精确 npm 版本及 HTTPS registry（隔离测试可使用环回 HTTP）。旧候选拒绝 URL 内凭据、查询参数及重定向；获取预算为 30 秒，Git 暂存监测上限 64 MiB，npm 另有下载及解包上限。以上是候选测试条件，最终预算与输入限制须按接口评审收口。用普通超限文件、无 Node.js/npm 环境、只含源码的提交、移动标签及独立签名公钥对照；失败后核对已安装内容、授权与原请求回执。

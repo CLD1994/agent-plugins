@@ -1,5 +1,7 @@
 # 单条系统回收与丢失回执查证
 
+本任务记录既有隔离候选的验证步骤，具体回收接口及输出不是公共宿主的目标契约。等待[公共操作机制及结果的决定](../../../plugins/draft/docs/discussions/plugin-architecture/plugin-architecture.md#公共接口与调用结果的职责2026-12-25)后，重新确定哪些步骤用于最终验收；本阶段不据此继续开发业务专用接口。
+
 > **给负责执行本任务的 Agent：** 逐项落实本任务。使用复选框跟踪各步骤。
 
 **目标：** 让隔离样本通过真实系统回收并可在丢失响应后查证。
@@ -13,7 +15,7 @@
 
 ---
 
-Status: ready-for-agent
+Status: needs-info
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/runtime/admission-and-effects.md

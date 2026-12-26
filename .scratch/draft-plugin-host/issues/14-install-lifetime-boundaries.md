@@ -16,7 +16,7 @@ Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md
-  - plugins/draft/docs/proposals/plugin-host-interface/specs/package-sources-review.md
+  - plugins/draft/docs/proposals/plugin-host-interface/design.md
 Parent: .scratch/draft-plugin-host/map.md
 
 ### 14A：把安装绑定到原目标与获准旧版本

@@ -2,13 +2,13 @@
 
 > **给负责执行本计划的 Agent：** 逐项落实本计划。使用子任务中的复选框跟踪各步骤。
 
-**目标：** 独立交付 Draft 的公共插件宿主，用经公开入口安装的参考插件验收四组接口，并验收受管理 Wiki 的统一 YAML 页头。
+**目标：** 独立交付 Draft 的公共插件宿主，用经公开入口安装的参考插件验收公共接口，并验收与页面协议相关的能力。
 
-**架构：** 核心确认写入后发布通用通知；宿主读取静态登记，按当前 Wiki 授权调度 Wasm。插件调用受限宿主操作；需要外部交接时，Draft 用受控辅助进程执行单条操作，保留可只读查证的回执。
+**架构：** 宿主按扩展点、命令与授权调度 Wasm。核心核验前置拒绝与修改请求，在确认写入后发布通用通知；插件经受限接口操作。对无法可靠限时的获准外部动作采用受控辅助进程，保留可只读查证的回执。
 
-**参考：** [提案](../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [参考插件验收](../../plugins/draft/docs/proposals/plugin-host-interface/specs/relations-and-summary.md)
+**参考：** [提案](../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [命令接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md) · [Wasm 接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/wasm-call-contract.md)
 
-Status: ready-for-agent
+Status: needs-info
 Tracker-State: open
 
 ## 全局约束
@@ -18,10 +18,14 @@ Tracker-State: open
 - 每项开发告一段落时，检查是否改变使用资格、文件格式、可观察结果、失败恢复或验收范围。共同约束改在提案分支，按上一条合入后再继续相关开发；实测结果和阶段状态只写入开发分支。若变化需要先决定行为，暂停依赖它的实现。评审时一起核对代码、文档和证据，不把实验通过当成正式支持。
 - 第三方参考插件只走公开清单、命令、通知和接口，不导入 Draft 私有模块。无匹配时不加载引擎，查命令和回执不启动维护。
 - 插件按本次命令启动时读取的本机 Wiki 授权运行。先将静态配置与独立调用记录分开，再废除页面提交期间占用跨 Wiki 共享登记写事务的实现；用隔离文件和多进程场景验证。不开放通用 WASI、任意本机路径、网络或启动任意命令。插件间查询只允许一层。
-- 写锁只覆盖需要串行核对和写入的阶段；不跨插件计算或外部等待。已有正文保存、插件运行及单项效果分开查证。
-- 不交付业务插件成品，以统一 YAML 页头验收受管理 Wiki。现用 Wiki 由维护者另行手动迁移；不替换现有核心结果。参考插件只在隔离样本启用；同一个回收条目不能被两条维护路径重复提交。
+- 写锁只覆盖需要串行核对和写入的阶段；不跨插件计算或外部等待。核心命令默认返回本次请求所需的结果；额外效果与运行证据可独立查证。
+- 不交付业务插件成品，以统一 YAML 页头验收受管理 Wiki。Wiki 格式不因安装插件而自动转换；不替换现有核心结果。参考插件只在隔离样本启用；使用已存在的隔离测试样本验证外部操作与重复执行的边界。
 
 ---
+
+## 进入最终实施的前置条件
+
+先在[插件架构讨论](../../plugins/draft/docs/discussions/plugin-architecture/plugin-architecture.md)及[扩展点讨论](../../plugins/draft/docs/discussions/plugin-architecture/plugin-hook-lifecycle.md)收口普通 Wiki 的插件准入、通用外部操作机制、前置 Hook 点位及拒绝、修改、调度和异常处理、主动命令与诊断输出。确认后更新目标规格和设计，再调整下列任务的实现与验收步骤；当前候选的实验接口和既有测试记录只作为可复用的基线，不作为上述未决定行为的依据。
 
 ## 交付顺序
 
@@ -31,15 +35,16 @@ Tracker-State: open
 | [验证六类变更通知与插件启停](issues/02-lifecycle-notices.md) | 触发、停用、重装、撤销的公开行为 | 01 |
 | [一次写入两页插件字段](issues/03-metadata-batch.md) | 成对更新、并发保留及中断恢复 | 01、[统一隔离 Wiki 页头读写 A](prerequisites.md#a-统一隔离-wiki-的页头读写) |
 | [按能力查询关系并生成汇总](issues/04-relation-query.md) | 可选关系增强与查证语义 | 02、03 |
-| [单条系统回收与丢失回执查证](issues/05-trash-handoff.md) | 真实适配器成功及故障回执 | 02；可与 03 并行分析，不并写公共调度或结果模块 |
+| [外部动作候选验证](issues/05-trash-handoff.md) | 复用真实回收适配器的历史验收，公共外部接口待定 | 02；公共接口确认后重定验收 |
 | [基础同包门禁](issues/06-release-gate.md) | 复用普通 Wiki、旧关系与基础插件验收 | 01–05 |
 | [整条命令的授权与时间边界](issues/07-command-boundary.md) | 授权变更只影响下一条命令；命令预算耗尽后只保留待办 | 02 |
 | [统一 YAML Wiki 读取与设置](issues/08-yaml-read-surface.md) | 同一受管 Wiki 可按范围枚举、读取页面及链接、读普通设置 | 03、07 |
-| [读取已核实的最新汇总](issues/09-current-summary.md) | 一条主动请求对应已核实、刷新并确认、失败三类结果 | 04、07、08 |
-| [自动寻找回收条目和回报效果](issues/10-trash-discovery-and-effects.md) | 同一核心命令能单独报告新回收和旧条目交接的结果 | 05、07 |
+| [发布与查证派生结果](issues/09-current-summary.md) | 显式更新、独立回执、直接读取文件 | 04、07、08 |
+| [外部动作调度候选验证](issues/10-trash-discovery-and-effects.md) | 检查查证与恢复、重复执行及默认输出边界 | 05、07；公共接口和结果契约确认后重定验收 |
 | [核对其他首版行为与三环境整体验收](issues/11-contract-release-gate.md) | 授权接管、兼容升级、关系负例和同包整体验收 | 06–10 |
-| [评审并验收首版正式插件接口](issues/12-stable-interface-review.md) | 只在已登记 YAML Wiki 开放正式插件；冻结前完成接口评审和正反例 | 11；最终验收依赖 13 |
+| [评审并验收首版正式插件接口](issues/12-stable-interface-review.md) | 按 Wiki 准入、能力页面协议、扩展点及输出契约完成评审和正反例 | 11；最终验收依赖 13 |
 | [支持本地、Git 和 npm 安装](issues/13-plugin-install-sources.md) | 三来源同包、同签名身份，下载和失败不会改变原安装与授权 | 12 的接口评审阶段 |
+| [安装与卸载边界](issues/14-install-lifetime-boundaries.md) | 目标身份、版本替换与恢复 | 13 |
 
 实际完成项、安装包验收证据和下一步由负责实施的分支维护；本页只维护任务组织和完成条件。
 
@@ -57,11 +62,26 @@ Tracker-State: open
 - **从异常到结果：** 当关系查询证据失效、派生页失败或回收超时时，原页面成功保持独立。查证已发而无回执的回收动作不能再次调用系统接口。分别验写入前拒绝、部分落盘及已完成但输出丢失。
 - **从样本到发布：** 06 使用已经定位摘要的同一安装包：受管理 Wiki 验证统一页头与参考插件，普通 Markdown Wiki 验证正文和链接；没有跑过的适配器或平台不得标为通过。
 
-## 正式接口冻结前的评审
+## 独立交付的验收
+
+使用计划发布的同一安装包和干净环境，参考插件不导入 Draft 私有模块。测试不得依赖任何独立业务插件先发布。
+
+| 场景 | 可观察的结果 |
+| --- | --- |
+| 两个插件显示名相同；未授权的 Wiki；名称为预览但获准写入的命令 | 短名歧义不运行任何插件；完整身份只启动指定插件；拒绝越权操作；名称不改变授权。 |
+| 计数器读取主题后加入符合查询条件的新页；仅改不相干页面作对照 | 拒绝依赖已变化的发布；无关变化不作废。未确认发布继续查原操作。 |
+| 原插件正在运行时同一 Wiki 出现新触发；另一 Wiki 同时调用 | 同一插件不同时运行两份，其他 Wiki 不受阻；按现状补办而不重放通知。 |
+| 前置拒绝或修改、后置通知与核心操作 | 核心写入前取得前置结果并核验；后置只有在确认后运行。点位和异常行为按评审确定的契约验证。 |
+| 多页字段部分写入中断、发布后回复丢失、外部动作超时 | 不以部分落盘或缺少回执判断全部成功或未执行；按原操作只读查证，恢复不重跑插件。核心默认输出不混入无关插件动作。 |
+| 关系能力缺席、查证为空、有关系、查询失败及依赖失效 | 参考汇总可在能力缺席时生成基础结果，已核实的空结果不与查询失败混用。 |
+| 三来源同包、换发布者、已安装内容被替换 | 固定签名内容决定身份；未确认信任或升级时不改变旧包和授权。 |
+| 不依赖页头的插件与需要字段协议的插件 | 分别验证普通 Markdown 操作和字段专用入口；不得靠 YAML 准入为全体插件提供保障。普通未登记 Wiki 的范围按确认后的契约验证。 |
+
+## 公共接口的评审
 
 [任务 14：安装来源预算与卸载中断](issues/14-install-lifetime-boundaries.md)在正式冻结之前关闭已确认的生命周期问题。
 
-- [首版支持的 Wiki](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#首版支持的-wiki)是已确定的产品边界。实验入口在隔离库中可用，不代表正式 CLI 和 Wasm 接口已经冻结。按[接口评审清单](../../plugins/draft/docs/proposals/plugin-host-interface/specs/stable-interface-review.md)核对对外承诺。
+- 按[Wiki 与插件能力的适用范围](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#wiki-与插件能力的适用范围)及[命令接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md)复核公开行为。对照旧候选的持久回执，确认各项兼容查询不启动原插件。
 - 配置字段的具体编码、能力选择的承载格式、回执字段名和运行时预算数字由任务设计并在接口冻结前评审。若改变可观察行为，先回到目标规格讨论，不由测试夹具或执行者自行选择。
 - 在同一个 Wiki 禁用插件只停用该插件后续运行，Draft 核心操作仍可用。
 

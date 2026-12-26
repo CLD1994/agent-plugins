@@ -1,12 +1,14 @@
 # 自动找到可交接的回收条目并报告效果
 
+本任务记录既有隔离候选的验证步骤，具体回收接口及输出不是公共宿主的目标契约。等待[公共操作机制及结果的决定](../../../plugins/draft/docs/discussions/plugin-architecture/plugin-architecture.md#公共接口与调用结果的职责2026-12-25)后，重新确定哪些步骤用于最终验收；本阶段不据此继续开发业务专用接口。
+
 > **给负责执行本计划的 Agent：** 使用复选框跟踪验收。
 
 **目标：** 插件在获准页面范围发现符合条件的回收条目，按单项入口交接。Agent 可按本次调用或原条目核对交接效果，且不重试未知效果。
 
 **架构：** 扩充 `plugin_host/handoff.py`、`runner.py`、`contracts.py` 与回执入口。以 Wiki、授权路径、到期证据和现有尝试状态筛选候选。先持久保存可发现的尝试标识，再允许辅助进程开始；插件执行状态、核心写入与交接效果独立报告。
 
-**参考：** [外部动作与回执](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#外部动作怎样查证以系统回收-b-为例) · [实施计划](../map.md)
+**参考：** [外部动作与回执](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#外部动作的执行与查证) · [实施计划](../map.md)
 
 ## 维护启用与入口
 
@@ -17,6 +19,9 @@
 - `trash_candidates(max_items, out_ptr, capacity)` 返回 UTF-8 JSON 数组，包含 `trash_id` 与 `path`。最多返回 1–128 项，只包含到期、未认领且可读、可交接的条目。先按允许交接时间、再按条目 ID 排序，由插件决定选哪一项。
 - 调用结果中的单项交接包含 `kind: trash_handoff`、`trash_id`、`attempt` 与 `status`。原调用回执凭持久关联重读该项进展。先保存关联再允许辅助进程开始；原调用结束与交接结果分开。
 - 复验旧自动入口是否抢先提交了测试样本；只做一份真实系统交接，并且能读回 A 的核心回收结果及 B 的交接效果。另加一条成功查询，不制造历史页面事件也能触发维护。
+
+Status: needs-info
+Tracker-State: open
 
 ## 全局约束
 

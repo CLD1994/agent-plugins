@@ -33,7 +33,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 1. **字段与来源。** 页头预留 `plugins`，先以完整插件 ID 区分所有者，再按该插件的字段名称定位记录。单个字段使用 JSON 兼容值；独立的 `{"$page": "pages/a.md"}` 是页面引用，普通同值字符串不是引用。引用的目标使用一行规范双引号标量。隔离 YAML 样本要验证字段从原文认证，移页、升降格和回收后的恢复随结构映射更新该标量；普通同名备注和其他字段应保留。
 2. **两页写入与授权。** 从实际授权的读取记录提取字段依据。只读了页头时，提交用写锁内当前正文，不覆盖人的无关正文改动；完整页面读取仍绑定整页。任一页超出本次授权，或字段归属、目标页面或读取依据变化时，整批在写入第一页前拒绝。页面提交与恢复使用同一笔核心事务；插件调用状态和批次回执单独保存，按同一操作 ID 关联，不另写一次页面。
-3. **标记随结构操作移动。** 复用当前结构计划的映射，只改经过认证的引用目标位置。插件停用也要改标记过的引用，普通文字与其他字段保留。先隔离验收，最后再替 YAML Wiki 开启对应的插件入口。
+3. **标记随结构操作移动。** 复用当前结构计划的映射，只改经过认证的引用目标位置。插件停用也要改标记过的引用，普通文字与其他字段保留。先隔离验收，最终按字段操作所需页面协议接入。
 
 ## 文件
 
@@ -43,7 +43,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ## 接口与调用约定
 
-以[隔离 YAML Wiki 的插件实验接口](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)为当前调用依据。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
+接口以[目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#派生输出与冲突)和[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/wasm-call-contract.md)为依据。复跑既有隔离候选时，可查[该版本的实验调用说明](https://github.com/CLD1994/agent-plugins/blob/441e4cba99a5a60c995878c10182060c626619f1/plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
 
 ### 批量写入的执行路径
 
@@ -56,7 +56,7 @@ Parent: .scratch/draft-plugin-host/map.md
 | 问题 | 需要确定或验证什么 |
 | --- | --- |
 | 批量限制 | 每次调用最多提交一批。页数上限按 Wiki 配置；实施时确定默认值和可配范围，并保留宿主的独立运行预算。 |
-| 批量回执 | 以[中断状态表](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#批量写入在中断后如何结案)为准。 |
+| 批量回执 | 以[中断状态表](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#批量写入回执)为准。 |
 | 跨 Wiki 并发 | 在 A 暂停页面提交时，B 必须能用同一安装包完成独立插件写入并取得匹配回执。检查 B 的核心写入，不用更长的数据库等待时间掩盖共享锁。 |
 
 ## 步骤与验收

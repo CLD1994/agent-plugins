@@ -15,4 +15,4 @@ Agent 需要更新汇总时，显式调用结论插件。插件检查当前页�
 - 外部更改已确认页面，不发 Draft 通知；下一次显式调用必须据当前来源生成。确认发布后用 shell 读取，并验证直接读取不运行插件。
 - `draft check` 不负责写回汇总。用户既有的索引维护及其他查询的回收行为不在本规格内改变。
 
-启用、调用和查证采用[插件宿主接口](../../plugin-host-interface/specs/stable-interface-review.md)。
+启用、调用和查证采用[插件宿主接口](../../plugin-host-interface/specs/plugin-cli.md)。
