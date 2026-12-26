@@ -4,9 +4,11 @@ version = "0.3.0"
 description = "Deterministic runtime for recursive discussion drafts."
 requires-python = ">=3.12,<3.15"
 dependencies = [
+    "cryptography>=46.0.7,<47",
     "markdown-it-py>=4.2,<4.3",
     "ruamel.yaml>=0.18,<0.19",
     "Send2Trash>=2.1,<2.2",
+    "wasmtime>=51,<52",
 ]
 
 [project.scripts]

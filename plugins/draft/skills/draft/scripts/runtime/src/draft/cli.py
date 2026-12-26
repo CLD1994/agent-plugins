@@ -80,6 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     inspect.add_argument("manifest", type=Path, metavar="MANIFEST", help="插件 JSON 清单")
 
+    from draft.plugin_host.cli import add_commands
+
+    add_commands(plugin_commands, shared)
+
     wiki = subparsers.add_parser("wiki", parents=[shared], help="维护普通 Markdown Wiki")
     wiki_commands = wiki.add_subparsers(dest="wiki_command", required=True)
     wiki_check = wiki_commands.add_parser(
@@ -1563,6 +1567,21 @@ def main(
     cwd = Path(os.getcwd()) if get_cwd is None else get_cwd()
     if command == "plugin" and args.plugin_command == "inspect":
         return _run_plugin_inspect(cwd / cast(Path, args.manifest), json_mode=json_mode)
+    if command == "plugin":
+        import sqlite3
+
+        from draft.plugin_host.cli import run
+
+        try:
+            payload, code = run(args, cwd, env)
+        except DraftError as error:
+            _emit_error(error, json_mode)
+            return _exit_for_error(error)
+        except (OSError, sqlite3.Error):
+            _emit_error(DraftError("plugin.host_io_failed"), json_mode)
+            return _EXIT_RUNTIME
+        _emit(payload, json_mode, json.dumps(payload, ensure_ascii=False))
+        return code
     if command == "wiki":
         wiki_root = cwd / cast(Path, args.directory)
         if args.wiki_command == "reachability":
@@ -1637,7 +1656,9 @@ def main(
             _emit_error(error, json_mode)
             return _exit_for_error(error)
         return code
-    with observe_page_write(report_page_outcome):
+    from draft.confirmed_changes import collect_confirmed_changes
+
+    with observe_page_write(report_page_outcome), collect_confirmed_changes() as changes:
         try:
             payload, human, code = _dispatch(args, root=root, now=captured_now)
         except DraftError as error:
@@ -1650,6 +1671,13 @@ def main(
                 write_outcome=page_write_outcome(),
             )
             return _EXIT_RUNTIME
+    if root is not None and changes:
+        from draft.plugin_host.cli import after_changes
+
+        runs = after_changes(root, tuple(asdict(change) for change in changes))
+        if runs:
+            payload["plugin_runs"] = runs
+            human += "\n插件结果：" + json.dumps(runs, ensure_ascii=False)
     # 成功 JSON 不重复 ok: true（规格 §14）；check 与错误信封各自显式携带 ok。
     _emit(payload, json_mode, human)
     return code

@@ -486,8 +486,8 @@ def test_runtime_distribution_online_then_offline(distribution_copy: Path, tmp_p
         assert not (root / "conclusions.md").exists()
         assert (root / ".draft").exists()
 
-    # uv 缓存中没有 bindings/、hook.jsonl、.draft/
-    cache_bindings = list(cache_dir.rglob("bindings"))
+    # 检查 Draft 会话记录；依赖库也可能有名为 bindings 的源码目录。
+    cache_bindings = list(cache_dir.rglob("bindings/*.json"))
     cache_logs = list(cache_dir.rglob("hook.jsonl"))
     cache_draft = list(cache_dir.rglob(".draft"))
     assert not cache_bindings, f"bindings in cache: {cache_bindings}"
