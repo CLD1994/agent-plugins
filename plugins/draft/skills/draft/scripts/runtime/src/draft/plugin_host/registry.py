@@ -26,7 +26,9 @@ from draft.plugin_host.contracts import (
     InstalledPlugin,
     InvocationOutcome,
     InvocationRequest,
+    MetadataEffectOutcome,
     RunStatus,
+    RuntimeDeclaration,
 )
 from draft.plugin_host.manifest import parse_manifest
 from draft.plugin_host.package import read_package, read_runtime, verify_package
@@ -43,6 +45,10 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE TABLE IF NOT EXISTS effects (
  wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
  target TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
+ PRIMARY KEY (wiki, invocation, position));
+CREATE TABLE IF NOT EXISTS metadata_effects (
+ wiki TEXT NOT NULL, invocation TEXT NOT NULL, position INTEGER NOT NULL,
+ targets TEXT NOT NULL, operation TEXT NOT NULL, status TEXT NOT NULL, error TEXT,
  PRIMARY KEY (wiki, invocation, position));
 CREATE TABLE IF NOT EXISTS ownership (
  wiki TEXT NOT NULL, target TEXT NOT NULL, plugin TEXT NOT NULL, operation TEXT NOT NULL,
@@ -73,12 +79,26 @@ CREATE TABLE IF NOT EXISTS capability_selections (
 def wiki_identity(wiki: Path) -> str:
     root = wiki.resolve(strict=True)
     state = read_marker(root)
-    if state.page_protocol is WikiPageProtocol.YAML:
+    if state.page_protocol is WikiPageProtocol.YAML and not state.yaml_cli_enabled:
         raise DraftError("plugin.page_protocol_unsupported", root)
     if state.root_state is not RootState.REGISTERED:
         raise DraftError("plugin.root_scope_unverified")
     info = root.stat()
-    return hashlib.sha256(f"{root}\0{info.st_dev}\0{info.st_ino}".encode()).hexdigest()
+    scope = f"{root}\0{info.st_dev}\0{info.st_ino}"
+    if state.page_protocol is WikiPageProtocol.YAML:
+        scope += "\0yaml"
+    return hashlib.sha256(scope.encode()).hexdigest()
+
+
+def require_package_protocol(wiki: Path, runtime: RuntimeDeclaration) -> None:
+    if read_marker(wiki).page_protocol is WikiPageProtocol.YAML and (
+        set(runtime.capabilities) != {Capability.READ, Capability.WRITE_METADATA}
+        or runtime.subscriptions
+        or runtime.notification_command is not None
+        or runtime.uses
+        or runtime.provides
+    ):
+        raise DraftError("plugin.page_protocol_unsupported", wiki)
 
 
 def state_directory() -> Path:
@@ -207,6 +227,7 @@ def select_plugin(
         raise DraftError("plugin.not_installed")
     if len(matches) != 1:
         raise DraftError("plugin.ambiguous", details=tuple(plugin.plugin_id for plugin in matches))
+    require_package_protocol(wiki, matches[0].runtime)
     return matches[0]
 
 
@@ -223,7 +244,7 @@ def install(wiki: Path, directory: Path, key_path: Path) -> str:
     raw, module, signature, key = read_package(directory, key_path)
     digest = verify_package(raw, module, signature, key)
     manifest = parse_manifest(raw)
-    read_runtime(raw, manifest)
+    require_package_protocol(wiki, read_runtime(raw, manifest))
     plugin_id = f"ed25519:{hashlib.sha256(key).hexdigest()}/{manifest.name}"
     with database(write=True) as db:
         assert db is not None
@@ -462,8 +483,18 @@ def require_confirmed_effects(wiki: Path, plugin_id: str) -> None:
                 (wiki_identity(wiki), plugin_id, EffectStatus.UNCONFIRMED),
             )
         )
+        if has_table(db, "metadata_effects"):
+            unresolved += tuple(
+                str(row["invocation"])
+                for row in db.execute(
+                    "SELECT DISTINCT c.invocation FROM calls c JOIN metadata_effects e "
+                    "ON c.wiki=e.wiki AND c.invocation=e.invocation "
+                    "WHERE c.wiki=? AND c.plugin=? AND e.status=?",
+                    (wiki_identity(wiki), plugin_id, EffectStatus.UNCONFIRMED),
+                )
+            )
         if unresolved:
-            raise DraftError("plugin.recovery_required", details=unresolved)
+            raise DraftError("plugin.recovery_required", details=tuple(sorted(set(unresolved))))
 
 
 def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
@@ -474,17 +505,29 @@ def read_receipt(wiki: Path, invocation_id: str) -> InvocationOutcome:
         row = db.execute("SELECT * FROM calls WHERE wiki=? AND invocation=?", key).fetchone()
         if row is None:
             raise DraftError("plugin.receipt_missing")
-        effects = tuple(
-            EffectOutcome(
+        by_position: dict[int, EffectOutcome | MetadataEffectOutcome] = {
+            int(item["position"]): EffectOutcome(
                 cast(str, item["target"]),
                 cast(str, item["operation"]),
                 EffectStatus(item["status"]),
                 cast(str | None, item["error"]),
             )
+            for item in db.execute("SELECT * FROM effects WHERE wiki=? AND invocation=?", key)
+        }
+        if has_table(db, "metadata_effects"):
             for item in db.execute(
-                "SELECT * FROM effects WHERE wiki=? AND invocation=? ORDER BY position", key
-            )
-        )
+                "SELECT * FROM metadata_effects WHERE wiki=? AND invocation=?", key
+            ):
+                position = int(item["position"])
+                if position in by_position:
+                    raise DraftError("plugin.state_invalid")
+                by_position[position] = MetadataEffectOutcome(
+                    tuple(cast(list[str], json.loads(item["targets"]))),
+                    cast(str, item["operation"]),
+                    EffectStatus(item["status"]),
+                    cast(str | None, item["error"]),
+                )
+        effects = tuple(by_position[position] for position in sorted(by_position))
         if row["result"] is None:
             return InvocationOutcome(
                 cast(str, row["plugin"]), invocation_id, RunStatus.UNCONFIRMED, effects

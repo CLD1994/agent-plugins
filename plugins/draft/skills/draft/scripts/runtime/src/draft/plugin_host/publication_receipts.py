@@ -42,7 +42,7 @@ def _matching_journal(
 def inspect_publications(wiki: Path, receipt: InvocationOutcome) -> list[dict[str, str]]:
     evidence: list[dict[str, str]] = []
     for effect in receipt.effects:
-        if effect.status is not EffectStatus.UNCONFIRMED:
+        if not isinstance(effect, EffectOutcome) or effect.status is not EffectStatus.UNCONFIRMED:
             continue
         state = "unconfirmed"
         journal = _matching_journal(wiki, receipt, effect)
@@ -64,7 +64,11 @@ def recover_publication(wiki: Path, invocation_id: str, operation_id: str) -> In
     with registry.database(write=True) as db:
         assert db is not None
         receipt = registry.read_receipt(wiki, invocation_id)
-        matched = [effect for effect in receipt.effects if effect.operation_id == operation_id]
+        matched = [
+            effect
+            for effect in receipt.effects
+            if isinstance(effect, EffectOutcome) and effect.operation_id == operation_id
+        ]
         if len(matched) != 1:
             raise DraftError("plugin.publication_effect_missing")
         effect = matched[0]
