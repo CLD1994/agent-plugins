@@ -14,17 +14,17 @@
 
 ### 重复登记
 
-首次 `draft adopt` 已完成但 Agent 未收到结果时，再次登记同一个正式根应返回「已登记，无变化」。现行规格已有此约定，旧实现却返回 `adopt.already_registered`。决定修复实现，而非降低规格要求；首次登记仍须完整检查，有待恢复操作或无法确认根身份时仍拒绝。见[基线实测](baseline-verification.md#重复登记)、[根生命周期](../../spec/draft/lifecycle.md)及[实际修复](https://github.com/CLD1994/agent-plugins/commit/86ea5c24602364859c74e08b18ef2ca81c29fa32)。
+首次 `draft adopt` 已完成但 Agent 未收到结果时，再次登记同一个正式根应返回「已登记，无变化」。现行规格已有此约定，旧实现却返回 `adopt.already_registered`。决定修复实现，而非降低规格要求；首次登记仍须完整检查，有待恢复操作或无法确认根身份时仍拒绝。见[基线实测](baseline-verification.md#重复登记)、[根生命周期](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/draft/lifecycle.md)及[实际修复](https://github.com/CLD1994/agent-plugins/commit/86ea5c24602364859c74e08b18ef2ca81c29fa32)。
 
 ### 空主题的自动收拢
 
 结构操作只自动收拢本次操作造成的空主题，不顺手整理原本就为空的主题。收拢应保留正文、维护指向原页面的链接，并在预演中列出影响。不能只凭物理目录消失判断父主题已无子页，也不能只用断链数验证链接仍指向原目标。
 
-确认保留正式根的检查门槛：如果「测试」在操作前已经为空，即使要移动的是「部署」的子页，预演和执行也应因 `hub.empty` 拒绝，不写文件、不替用户收拢「测试」。维护者先独立修复旧错误，再重试移页。候选根的行为不变。见[结构规格](../../spec/draft/structure.md)、[实测对照](baseline-verification.md#第一批基线验证登记恢复与结构操作)和[早期自动收拢的取舍](https://github.com/CLD1994/agent-plugins/blob/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill/12-10-empty-hub-collapse.md)。
+确认保留正式根的检查门槛：如果「测试」在操作前已经为空，即使要移动的是「部署」的子页，预演和执行也应因 `hub.empty` 拒绝，不写文件、不替用户收拢「测试」。维护者先独立修复旧错误，再重试移页。候选根的行为不变。见[结构规格](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/draft/structure.md)、[实测对照](baseline-verification.md#第一批基线验证登记恢复与结构操作)和[早期自动收拢的取舍](https://github.com/CLD1994/agent-plugins/blob/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill/12-10-empty-hub-collapse.md)。
 
 ### 依据与质疑的关系语义
 
-B 的设计以资料 A 为依据，因此 B 依赖 A。发现 A 不足以支持 B 时，应以记录发现和理由的讨论 C 质疑 B，而不是把 A 当成质疑的发起方。这次核对明确了三者的职责，不决定多种主动关系组合成环时的处理方式。见[状态与关系规格](../../spec/draft/status-and-relations.md)及[早期关系类型讨论](https://github.com/CLD1994/agent-plugins/blob/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill/04-relationship-types.md)。
+B 的设计以资料 A 为依据，因此 B 依赖 A。发现 A 不足以支持 B 时，应以记录发现和理由的讨论 C 质疑 B，而不是把 A 当成质疑的发起方。这次核对明确了三者的职责，不决定多种主动关系组合成环时的处理方式。见[状态与关系规格](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/draft/status-and-relations.md)及[早期关系类型讨论](https://github.com/CLD1994/agent-plugins/blob/462459aefc6cb14fe264754ba52f4b51ee04642a/docs/discussion/2026-07-18-recursive-discussion-notebook-skill/04-relationship-types.md)。
 
 ### 逐条修复非法关系
 
@@ -34,11 +34,11 @@ B 的设计以资料 A 为依据，因此 B 依赖 A。发现 A 不足以支持 
 - 移除 A → X 的同时引入 A → Z（Z 不存在）：拒绝且不写入，即使错误数量、错误码和报错页面均未改变。
 - 移除 A → X 时，重复写入 C → Y 或修改无关内容：拒绝且不写入。
 
-诊断顺序和行号变化不算新增错误。验证既要确认没有新增违规，也要确认只改了本次允许修改的内容。见[基线实测](baseline-verification.md#第三批基线验证逐条关系修复)、[逐条修复规格](../../spec/draft/query-check-and-output.md#逐条修复非法关系)与[实际修复](https://github.com/CLD1994/agent-plugins/commit/4bd5f9abae75d3acb3ac3570645df54bdaded52d)。
+诊断顺序和行号变化不算新增错误。验证既要确认没有新增违规，也要确认只改了本次允许修改的内容。见[基线实测](baseline-verification.md#第三批基线验证逐条关系修复)、[逐条修复规格](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/draft/query-check-and-output.md#逐条修复非法关系)与[实际修复](https://github.com/CLD1994/agent-plugins/commit/4bd5f9abae75d3acb3ac3570645df54bdaded52d)。
 
 ### 写入结果未确认
 
-旧 CLI 在写入前发生日志 I/O 错误，以及页面已改变但操作还未确认时，返回完全相同的 JSON。Agent 因此无法判断能否重试。确认区分可证实未写入与写入结果未确认；对于后者先按恢复指引查证实际结果，再决定是否重试。进程没有返回结果不能证明没有写入。见[故障实测](baseline-verification.md#第四批基线验证写入结果未确认)、[写入结果规格](../../spec/runtime/errors-and-observability.md#受管页面写入失败的结果确定性)及[实际修复](https://github.com/CLD1994/agent-plugins/commit/5cc6eb547b70576fb9493c20dcadab19e2de8818)。
+旧 CLI 在写入前发生日志 I/O 错误，以及页面已改变但操作还未确认时，返回完全相同的 JSON。Agent 因此无法判断能否重试。确认区分可证实未写入与写入结果未确认；对于后者先按恢复指引查证实际结果，再决定是否重试。进程没有返回结果不能证明没有写入。见[故障实测](baseline-verification.md#第四批基线验证写入结果未确认)、[写入结果规格](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/runtime/errors-and-observability.md#受管页面写入失败的结果确定性)及[实际修复](https://github.com/CLD1994/agent-plugins/commit/5cc6eb547b70576fb9493c20dcadab19e2de8818)。
 
 ### 预演与回收交接
 

@@ -3,9 +3,9 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/results.md
+  - plugins/draft/docs/spec/operations/recovery.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 读取、预演和文件变更通知在另一个进程写入同一根目录时仍遵守各自的只读边界。读取不因为无法写入而伪造结果；预演不写持久状态；通知在忙碌时只返回允许的最小成功结果，并正确映射机器错误和命令行接口退出状态。

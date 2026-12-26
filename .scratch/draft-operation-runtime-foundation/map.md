@@ -3,13 +3,12 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/spec/delivery.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/wiki.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/trash/retention.md
+  - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-operation-runtime-foundation/spec.md
 Labels: wayfinder:map
 

@@ -16,7 +16,7 @@ Linux，固定基线 `122ddb21`，从锁定依赖安装后运行。登记与恢�
 
 ### 重复登记
 
-在隔离 Linux 环境以 `122ddb21` 和锁定依赖运行公开 CLI：候选根首次 `draft adopt --json` 退出 0；对该根再次登记，或对直接初始化为正式根的目录执行登记，均退出 2 并返回 `adopt.already_registered`。两次错误调用前后的目录清单和文件 SHA-256 一致。该结果证明旧实现与[生命周期规格](../../spec/draft/lifecycle.md)不符；[对应决定](spec-review-2026-12-17.md#重复登记)保留首次登记的检查要求。
+在隔离 Linux 环境以 `122ddb21` 和锁定依赖运行公开 CLI：候选根首次 `draft adopt --json` 退出 0；对该根再次登记，或对直接初始化为正式根的目录执行登记，均退出 2 并返回 `adopt.already_registered`。两次错误调用前后的目录清单和文件 SHA-256 一致。该结果证明旧实现与[生命周期规格](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/draft/lifecycle.md)不符；[对应决定](spec-review-2026-12-17.md#重复登记)保留首次登记的检查要求。
 
 ## 第二批基线验证：结论汇总与查询副作用
 
@@ -71,4 +71,4 @@ Linux / Python 3.12，开发分支 `4bd5f9a` runtime。CLI 错误通道、事务
 
 以父分支 `891cd22c78a83b66fd22e47d0fd26fe8854e4d5a` 为基线；使用锁定源码所在的 Linux Python 测试环境，以 `PYTHONPATH` 导入该分支 runtime。核对了 13 个实现提交均为父分支祖先。普通 Markdown Wiki 的 96 项单元及集成测试通过；受管生命周期、逐条关系修复、写入结果、Check 运行时与 CLI 的 175 项集成测试通过，另有 2 个子测试通过。覆盖预演无写、同名链接身份、过期摘要、进程中断后的恢复、重复恢复、外部变化阻断，以及上述受管修复；不是完整回归、发布安装包验证或跨平台验收。
 
-尚未兑现的原有契约仍以现行规格为准，不能因这次定向验证而认定全部实现。例如，受管 Check 已从绑定根的运行时取得检查报告，但公开 CLI 目前仍返回旧 `result_type: "check"`，不同于[查询结果规格](../../spec/runtime/errors-and-observability.md#成功结果联合)约定的统一查询结果。重复登记的 `no_change` 也已实现，不过实际 CLI 仍使用 `result_type: "adopt"`，不等于完整统一操作结果已交付。正式写入当前仍可能在请求的前置条件验证之前推进无关回收项。新旧格式及剩余运行时差距后续按实际行为与原有约定评审，不把旧实现直接升级为规范。
+尚未兑现的原有契约仍以现行规格为准，不能因这次定向验证而认定全部实现。例如，受管 Check 已从绑定根的运行时取得检查报告，但公开 CLI 目前仍返回旧 `result_type: "check"`，不同于[查询结果规格](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/runtime/errors-and-observability.md#成功结果联合)约定的统一查询结果。重复登记的 `no_change` 也已实现，不过实际 CLI 仍使用 `result_type: "adopt"`，不等于完整统一操作结果已交付。正式写入当前仍可能在请求的前置条件验证之前推进无关回收项。新旧格式及剩余运行时差距后续按实际行为与原有约定评审，不把旧实现直接升级为规范。

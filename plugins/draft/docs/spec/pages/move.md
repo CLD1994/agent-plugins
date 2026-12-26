@@ -139,6 +139,25 @@ Draft 据此统一处理以下内容：
 
 恢复完成后，如果调用方需要再次发起移动，Draft 必须根据当前 Wiki 重新判断源文件、目标、链接和需要更新的其他内容。不能仅因请求的路径与先前相同，就认为是已经完成的操作。
 
+## 错误选择
+
+受管移页通过公共准入后，按下表阶段依次选择首个已经确认的领域错误；请求字段之间的自身映射错误在读取 Wiki 前拒绝。每项拒绝均不写入页面。
+
+| 事实 | 领域 code 选择与零写边界 |
+| --- | --- |
+| 移页操作已认证的 directory source 配 `file` target | 选择 `move.target_incompatible`；在 source 实际类型认证后、可写计划形成前拒绝，Execute 与 DryRun 均零写；所有 directory + `file` 矩阵分区使用同一结果。 |
+| mapping 必须不含 after path 等于自身 before path 的 self-mapping | 由 请求检查在领域读取前使用规范化 source/target 字符串静态拒绝并零写；移页操作不把它重新分类为 mapping 阶段领域错误。 |
+| source 集合包含非 Markdown、混合文件/目录、多个目录、混合 managedness 或没有可移动 Markdown | 选择 `move.sources_not_movable`；各来源事实对应的 reason 由 公共错误码投影；拒绝且零写。 |
+| source 已存在但未受管理，且命令要求受管理页面 | 选择 `operation.path_not_managed`；拒绝且零写；candidate 仅在矩阵允许的纳管分支进入计划。 |
+| 必需 source/target/page 不存在 | 选择 `operation.path_not_found`；拒绝且零写。 |
+| 目标路径被其他对象占用，或 promote 将吸收未选择页面 | 选择 `operation.path_conflict`；拒绝且零写。 |
+| promote 的页面不是叶，或 sibling 不属于共同 parent | 选择 `promote.candidate_not_leaf` 或 `promote.parent_mismatch`；拒绝且零写。 |
+| collapse 目标是根/非 hub，或 hub 仍有受管理子页面 | 选择 `collapse.target_not_collapsible` 或 `collapse.hub_not_empty`；root/not_hub 的事实分区按 公共错误码投影；拒绝且零写。 |
+| 已认证内容违反页面、parent、导航、关系规则，或违反结论制品窄改写所需的固定形状与原文位置约束 | 复用已认证事实在 检查诊断 中的 Check code；结论制品按结论汇总规则认证，不重算快照语义；正式根完整 after-state 仍有 error 时选择 `operation.check_failed`；拒绝且零写。 |
+| 闭包、mapping、span、目录物理边界或 after-tree 无法完整稳定取得 | 选择 `runtime.closure_incomplete`；拒绝且零写，不得从 lower-bound 或缓存事实继续。 |
+| recovery pending、snapshot/authority 不可认证、耐久结果不确定或私有权威损坏 | 复用 `runtime.recovery_required`、`runtime.external_change`、`runtime.durability_failed` 或 `runtime.corrupt`；拒绝且零写，不产生结构成功提交。 |
+
+
 ## 验收场景
 
 - 对普通 Wiki 单篇移页，验证入链和出链均保持原目标，尤其是存在同名依据的情况。验证预演不改变文件，目标占用、链接无法验证和根外链接受影响时拒绝。

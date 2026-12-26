@@ -10,7 +10,7 @@
 
 ## 哪些规格需要新增或更新
 
-更新[生命周期与交接](../../spec/runtime/lifecycle-and-handoff.md#自动生命周期与交接)、[回收与恢复](../../spec/draft/trash-and-restore.md)相关契约，详见[回收维护目标规格](specs/trash-maintenance.md)。
+更新[生命周期与交接](../../spec/trash/retention.md)、[回收与恢复](../../spec/trash/index.md)相关契约，详见[回收维护目标规格](specs/trash-maintenance.md)。
 
 ## 这次改动会影响什么
 

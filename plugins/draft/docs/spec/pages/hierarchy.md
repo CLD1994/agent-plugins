@@ -146,6 +146,35 @@ Draft 先确定所有移动文件原来的路径和移动后的路径，再根�
 
 预演只检查这些改动能否完成，不写入文件。实际执行时，Draft 将文件移动、上级页面信息、导航、链接改写以及必要的自动收拢作为一次完整操作处理。不能确认全部改动时，拒绝执行；如果保存过程中发生中断或结果无法确认，不报告部分成功，保留可用于恢复的记录。恢复之后如需重试，应重新核对当前文件、同级关系、导航及实际需要的路径变更。
 
+## 层级变更错误选择
+
+升格和收拢通过公共请求及准入检查后，按表从上到下选择第一项成立的事实；无序页面集合按规范路径处理。自动收拢与触发它的移页或升格共用一次操作及其错误结果。
+
+### 升格
+
+| 阶段与前置事实 | 唯一结果（零写） | 反例：即使后续事实也成立，仍只命中本行 |
+| --- | --- | --- |
+| 1. 必需路径：`page`、按规范路径排序的每个 `sibling`，或认证它们所需的既有 parent 路径不存在 | 选择 `operation.path_not_found`；同一无序集合按规范路径选择第一个缺失路径，零写 | `page` 已存在但已经认证为 hub，同时最小 sibling 路径不存在；不选择 `promote.candidate_not_leaf` |
+| 2. 管理状态：路径已存在，但命令要求受管理的 `page`、sibling 或必需 parent 未纳管 | 选择 `operation.path_not_managed`；candidate 和 registered 都只接受受管理的 promote 操作数，零写 | `page` 与其余 sibling 都存在且已纳管，但规范顺序第一的 sibling 存在且未纳管、其 after-path 还会碰撞；只选择 `operation.path_not_managed` |
+| 3. 直接内容认证：已读取的页面、parent 或导航明确违反规则 | 复用同一事实的 Check code；零写，不新增 `operation.content_invalid` | `page.frontmatter_invalid` 已认证，而链接闭包暂时不可取得；只选择 `page.frontmatter_invalid`，不选择 `runtime.closure_incomplete` |
+| 4. 命令资格：先检查 `page` 是否为叶；若不是，选择 `promote.candidate_not_leaf`。仅当它是叶时，才按 sibling 规范路径顺序检查共同 parent；首个不匹配选择 `promote.parent_mismatch` | 资格错误零写；不因 operand 输入排列改变选择顺序 | `page` 已认证为 hub，且新 hub 的一个目标路径已被占用；只选择 `promote.candidate_not_leaf`，不选择 `operation.path_conflict` |
+| 5. 计划事实：形成保名 mapping、parent/导航、链接或 after-state 所需事实在首次需要时无法完整稳定取得 | 选择 `runtime.closure_incomplete`；零写，mapping 不新增未知范围 | registered after-state 预计会有 Check error，但链接闭包无法稳定取得；只选择 `runtime.closure_incomplete`，不运行最终 Check |
+| 6. 碰撞或已认证的最终路径状态：未选择页面将被吸收、目标路径或 mapping after-path 被其他对象占用 | 选择 `operation.path_conflict`；零写 | mapping 已完整，某 after-path 被占用且 registered after-state 另有导航 error；只选择 `operation.path_conflict`，不提前选择 `operation.check_failed` |
+| 7. registered 完整 after-state Check：此前计划、mapping 和碰撞均已通过，且无过滤完整 Check 仍有 error | 选择 `operation.check_failed`；warning 不阻止，candidate 不因闭包外既有 error 阻止，零写 | registered mapping 已形成、无碰撞，完整 after-state Check 只认证出一个 `navigation.invalid`；只选择 `operation.check_failed` |
+
+### 收拢
+
+| 阶段与前置事实 | 唯一结果（零写） | 反例：即使后续事实也成立，仍只命中本行 |
+| --- | --- | --- |
+| 1. 必需路径：`hub`，以及形成既有 parent/导航事实首次需要的必需路径不存在 | 选择 `operation.path_not_found`；按规范路径选择第一个缺失路径，零写；未取得的角色或碰撞事实不参与选择 | `hub` 已认证为 hub 且仍有受管理子页面，但其必需 parent 路径缺失；不选择 `collapse.hub_not_empty` |
+| 2. 管理状态：路径已存在，但命令要求受管理的 `hub` 或必需 parent 未纳管 | 选择 `operation.path_not_managed`；零写 | `hub` 已存在但未纳管，同时其 collapse after-path 已被占用；只选择 `operation.path_not_managed` |
+| 3. 直接内容认证：已读取的目标、parent 或导航明确违反规则 | 复用同一事实的 Check code；零写；目标自身 `page.role_invalid`/`empty_non_root_hub` 是本操作要修复的合法 before-state，不在此阶段拒绝 | 目标导航已认证为 `navigation.invalid`，而链接闭包无法取得；只选择 `navigation.invalid`，不选择 `runtime.closure_incomplete` |
+| 4. 命令资格：先拒绝根或非 hub：`collapse.target_not_collapsible`；root/not_hub 的事实分区按 [公共结果与错误规则命令特有领域 code 登记](../operations/results.md#错误码)投影。仅当目标是非根 hub 时，才拒绝仍有受管理子页面的 `collapse.hub_not_empty` | 资格错误零写；非 Markdown、附件和其他 retained 节点不计为受管理子页面 | 目标是根页面且 after-path 已被占用；只选择 `collapse.target_not_collapsible`，不选择 `operation.path_conflict` |
+| 5. 计划事实：形成 hub-to-leaf mapping、parent/导航、链接、目录物理状态或 after-state 所需事实在首次需要时无法完整稳定取得 | 选择 `runtime.closure_incomplete`；零写。自动子阶段的 after-tree、候选集合或顺序不可认证时，整个触发操作同样选择此错误 | after-tree 候选集合不可认证，且若完整 after-state Check 可运行会有 `navigation.invalid`；只选择 `runtime.closure_incomplete`，不运行最终 Check |
+| 6. 碰撞或已认证的最终路径状态：collapse 派生 after-path 被其他对象或 retained 路径占用 | 选择 `operation.path_conflict`；零写 | 目标是可证明为空的非根 hub，`hub.md` 已被占用且 registered after-state 另有 error；只选择 `operation.path_conflict`，不选择 `operation.check_failed` |
+| 7. registered 完整 after-state Check：此前 mapping、目录边界和碰撞均已通过，且无过滤完整 Check 仍有 error | 选择 `operation.check_failed`；warning 不阻止，candidate 不因闭包外既有 error 阻止，零写 | registered 的空非根 hub 已完成 collapse mapping 且无碰撞，完整 after-state Check 认证出一个 `page.parent_invalid`；只选择 `operation.check_failed` |
+
+
 ## 验收场景
 
 - 验证首页、叶页面、枢纽页面、保留路径及同一主题的双重表示；首页没有子页面时仍保留“子主题”小节。

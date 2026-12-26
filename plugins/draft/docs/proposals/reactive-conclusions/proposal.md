@@ -10,7 +10,7 @@
 
 ## 哪些规格需要新增或更新
 
-更新[结论快照](../../spec/draft/conclusions.md)和[查询、检查与输出](../../spec/draft/query-check-and-output.md)，目标行为见[结论汇总规格](specs/conclusions-refresh.md)。
+更新[结论快照](../../spec/conclusions.md)和[查询、检查与输出](../../spec/operations/queries.md)，目标行为见[结论汇总规格](specs/conclusions-refresh.md)。
 
 ## 这次改动会影响什么
 

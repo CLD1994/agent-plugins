@@ -3,10 +3,10 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/wiki.md
+  - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 正常写入和显式恢复在接触同一根目录的临时材料、操作记录或业务内容前，使用同一把操作系统排他锁。另一个仍持锁的写入者或恢复者得到“当前正在使用”的结果，不能修改对方现场；调用返回前锁一定已经释放。
@@ -28,6 +28,6 @@ Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 - 当前直接持锁接缝的实施范围包括 `operations`、`link_index_maintenance`、`trash_lifecycle`
   和 `trash` 的取得、释放及异常退出路径，以及 `cli` 对这些 runtime 错误的退出码映射和相关测试；
   退出码遵循既有错误登记，业务恢复协议保持原合同。
-- 异常传播遵循[根锁清理与异常传播](../../../plugins/draft/docs/spec/runtime/admission-and-effects.md#根锁清理与异常传播)，
-  进程保障范围遵循[宿主进程边界](../../../plugins/draft/docs/spec/runtime/initialization-and-platform.md#宿主进程边界)。
+- 异常传播遵循[根锁清理与异常传播](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/runtime/admission-and-effects.md#根锁清理与异常传播)，
+  进程保障范围遵循[宿主进程边界](https://github.com/CLD1994/agent-plugins/blob/dd37f3eedfc15c0b73cb1bad5ec21858a4a7a4fa/plugins/draft/docs/spec/runtime/initialization-and-platform.md#宿主进程边界)。
   本票仍为未完成状态，锁原语候选和直接调用者的接缝需通过实施与独立评审。

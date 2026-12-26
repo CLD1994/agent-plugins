@@ -3,9 +3,11 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/draft/trash-and-restore.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/trash/remove.md
+  - plugins/draft/docs/spec/trash/restore.md
+  - plugins/draft/docs/spec/trash/retention.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 恢复（Restore）、回收区操作（Trash）和显式恢复只清理能够由持久证据准确证明属于本次操作的临时材料。活动写入者的现场、归属不明的现场和仅仅因为目录为空的现场都必须保留并给出可诊断结果。

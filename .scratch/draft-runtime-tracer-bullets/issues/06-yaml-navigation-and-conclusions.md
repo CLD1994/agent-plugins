@@ -3,10 +3,15 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/conclusions.md
-  - plugins/draft/docs/spec/draft/query-check-and-output.md
-  - plugins/draft/docs/spec/draft/resources-and-links.md
+  - plugins/draft/docs/spec/pages/format.md
+  - plugins/draft/docs/spec/pages/hierarchy.md
+  - plugins/draft/docs/spec/conclusions.md
+  - plugins/draft/docs/spec/pages/access.md
+  - plugins/draft/docs/spec/links/queries.md
+  - plugins/draft/docs/spec/check.md
+  - plugins/draft/docs/spec/operations/queries.md
+  - plugins/draft/docs/spec/links/references.md
+  - plugins/draft/docs/spec/links/resources.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 页面图、查询、检查、链接索引和结论读取都消费同一份已认证页面事实，不各自重新解释头部或正文。生成的结论文件按“独立制品”处理，不被误认为普通页面或物理父页。

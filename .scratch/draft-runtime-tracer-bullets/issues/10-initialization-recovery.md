@@ -3,9 +3,9 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
+  - plugins/draft/docs/spec/wiki.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/operations/execution.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 在人类确认的初始化边界内，先证明平台能力，再通过初始化专用门禁建立根目录标记；如果过程中断，后续初始化能够依据已认证材料安全继续或明确阻断，不猜测初始页面集合，也不让普通操作偷偷接管初始化现场。

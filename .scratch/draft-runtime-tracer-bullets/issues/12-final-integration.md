@@ -3,21 +3,27 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/interface.md
-  - plugins/draft/docs/spec/runtime/initialization-and-platform.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/page-edits.md
-  - plugins/draft/docs/spec/draft/structure.md
-  - plugins/draft/docs/spec/draft/resources-and-links.md
-  - plugins/draft/docs/spec/draft/conclusions.md
-  - plugins/draft/docs/spec/draft/trash-and-restore.md
-  - plugins/draft/docs/spec/draft/query-check-and-output.md
+  - plugins/draft/docs/spec/delivery.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/wiki.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/trash/retention.md
+  - plugins/draft/docs/spec/operations/results.md
+  - plugins/draft/docs/spec/pages/format.md
+  - plugins/draft/docs/spec/pages/hierarchy.md
+  - plugins/draft/docs/spec/pages/status.md
+  - plugins/draft/docs/spec/pages/relations.md
+  - plugins/draft/docs/spec/pages/editing.md
+  - plugins/draft/docs/spec/pages/move.md
+  - plugins/draft/docs/spec/links/references.md
+  - plugins/draft/docs/spec/links/resources.md
+  - plugins/draft/docs/spec/conclusions.md
+  - plugins/draft/docs/spec/trash/remove.md
+  - plugins/draft/docs/spec/trash/restore.md
+  - plugins/draft/docs/spec/pages/access.md
+  - plugins/draft/docs/spec/links/queries.md
+  - plugins/draft/docs/spec/check.md
+  - plugins/draft/docs/spec/operations/queries.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 把已通过评审的请求、读取、锁、恢复、YAML、初始化和首条普通操作切片组合成一条可审计的端到端链路，并证明不同入口没有第二套状态、错误或清理协议。

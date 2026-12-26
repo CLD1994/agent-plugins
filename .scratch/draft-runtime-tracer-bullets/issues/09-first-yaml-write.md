@@ -3,11 +3,12 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/page-edits.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/recovery.md
+  - plugins/draft/docs/spec/pages/editing.md
+  - plugins/draft/docs/spec/pages/status.md
+  - plugins/draft/docs/spec/pages/relations.md
+  - plugins/draft/docs/spec/pages/format.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/recovery.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 
 **交付目标：** 对人类确认的第一种页面业务操作，完成从请求校验、页面事实认证、预演计划、根锁内重新读取，到操作记录、页面和唯一事实来源耐久保存、授权清理、结果投影与显式恢复的完整路径。
