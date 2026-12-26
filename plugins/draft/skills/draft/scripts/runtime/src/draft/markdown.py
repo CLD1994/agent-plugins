@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -819,9 +819,15 @@ def escape_link_label(title: str) -> str:
     return title.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
 
 
-def append_parent_navigation(text: str, title: str, destination: str) -> str:
+def append_parent_navigation(
+    text: str,
+    title: str,
+    destination: str,
+    *,
+    encode_label: Callable[[str], str] = escape_link_label,
+) -> str:
     """Append '- [title](destination)' to an existing level-two 子主题 section, or create it."""
-    escaped = escape_link_label(title)
+    escaped = encode_label(title)
     entry = f"- [{escaped}]({destination})"
     lines = text.split("\n")
     heading_index = next(
@@ -845,14 +851,19 @@ def append_parent_navigation(text: str, title: str, destination: str) -> str:
 
 
 def insert_navigation_before_conclusions(
-    text: str, title: str, destination: str, *, conclusions_target: Path
+    text: str,
+    title: str,
+    destination: str,
+    *,
+    conclusions_target: Path,
+    encode_label: Callable[[str], str] = escape_link_label,
 ) -> str:
     """把新导航项插入到规范结论链接之前，使结论链接继续保持最后。
 
     结论链接通过解析后的目标识别，不搜索 ``conclusions.md`` 文本。结论链接
     必须是 ``## 子主题`` 小节中的最后一个列表项；找不到时不插入并保持原样。
     """
-    escaped = escape_link_label(title)
+    escaped = encode_label(title)
     entry = f"- [{escaped}]({destination})"
     lines = text.split("\n")
     heading_index = next(
@@ -873,11 +884,8 @@ def insert_navigation_before_conclusions(
             continue
         if not _LIST_ITEM.match(lines[index]):
             break
-        parsed = parse_page(
-            Path("__nav__.md"),
-            f"# x\n\n> 状态：`待讨论`\n\n{lines[index]}\n",
-        )
-        if any(_resolves_to(link.destination, conclusions_target) for link in parsed.links):
+        links = extract_body_links(lines[index])
+        if any(_resolves_to(link.destination, conclusions_target) for link in links):
             conclusion_line = index
             break
     if conclusion_line is None:
