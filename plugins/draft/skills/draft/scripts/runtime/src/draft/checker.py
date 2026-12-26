@@ -21,6 +21,7 @@ from draft.graph import (
     ROOT_PAGE,
     DraftGraph,
     MarkerState,
+    WikiPageProtocol,
     load_graph_tolerant,
     resolve_local_destination,
 )
@@ -285,11 +286,15 @@ def _check_parents(graph: DraftGraph) -> list[CheckIssue]:
         reachable.add(current)
         frontier.extend(graph.children.get(current, ()))
     for path in graph.pages:
+        if graph.page_protocol is WikiPageProtocol.YAML and path == CONCLUSIONS_PAGE:
+            continue  # 结论保留项不属于直接子页面。
         if path == ROOT_PAGE or path in reachable or path in cycle_members:
             continue
         issues.append(_error(CheckCode.PARENT_UNREACHABLE, path))
 
     for child, parent in sorted(graph.parents.items()):
+        if graph.page_protocol is WikiPageProtocol.YAML and child == CONCLUSIONS_PAGE:
+            continue  # 结论根导航与所有权由结论制品检查。
         if parent not in graph.pages:
             continue
         if child not in _body_links_to(graph, parent):
@@ -1255,7 +1260,6 @@ def _check_conclusions_product(
         parse_yaml_conclusions,
         read_yaml_conclusions_navigation,
     )
-    from draft.graph import WikiPageProtocol
 
     issues: list[CheckIssue] = []
     yaml = graph.page_protocol is WikiPageProtocol.YAML

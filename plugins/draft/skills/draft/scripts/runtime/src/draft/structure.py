@@ -27,7 +27,6 @@ from draft.link_index_maintenance import load_link_index_baseline, scan_link_ind
 from draft.markdown import (
     append_parent_navigation,
     canonical_parent_navigation,
-    escape_link_label,
     extract_body_links,
     insert_navigation_before_conclusions,
     navigation_removal_edits,
@@ -283,37 +282,24 @@ def _render_pages(
         for link in nav_removals.get(path, []):
             edits.update(navigation_removal_edits(page.text, link))
         text = rewrite_link_destinations(page.text, edits)
-        header_prefix = ""
-        encode_label = escape_link_label
         pending_navigation = nav_appends.get(path, [])
         if graph.page_protocol is WikiPageProtocol.YAML:
-            text = _remap_yaml_header(graph, path, final_path, text, expanded, parent)
-            if pending_navigation:
-                from draft.frontmatter import parse_frontmatter
-                from draft.visible_text import escape_visible_text
+            from draft.yaml_page_io import add_yaml_parent_navigation
 
-                authenticated = parse_frontmatter(text, final_path)
-                assert authenticated.is_valid and authenticated.body_start is not None
-                header_prefix, text = (
-                    text[: authenticated.body_start],
-                    text[authenticated.body_start :],
-                )
-                encode_label = escape_visible_text
-        for title, destination in pending_navigation:
-            if path == ROOT_PAGE:
-                # 根导航结论链接由生成器管理，必须保持最后（规格 §12.4）。
-                inserted = insert_navigation_before_conclusions(
-                    text,
-                    title,
-                    destination,
-                    conclusions_target=CONCLUSIONS_PAGE,
-                    encode_label=encode_label,
-                )
-                if inserted != text:
-                    text = inserted
-                    continue
-            text = append_parent_navigation(text, title, destination, encode_label=encode_label)
-        rendered[path] = header_prefix + text
+            text = _remap_yaml_header(graph, path, final_path, text, expanded, parent)
+            for title, destination in pending_navigation:
+                text = add_yaml_parent_navigation(final_path, text, title, destination)
+        else:
+            for title, destination in pending_navigation:
+                if path == ROOT_PAGE:
+                    inserted = insert_navigation_before_conclusions(
+                        text, title, destination, conclusions_target=CONCLUSIONS_PAGE
+                    )
+                    if inserted != text:
+                        text = inserted
+                        continue
+                text = append_parent_navigation(text, title, destination)
+        rendered[path] = text
     return rendered
 
 
