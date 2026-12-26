@@ -6,7 +6,7 @@
 
 **架构：** Wiki 准入与各能力的页面协议要求分别检查。前置与后置扩展点独立；查询与恢复分开，默认输出只表达本次请求。
 
-**参考：** [目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [命令接口](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md) · [任务 11](11-contract-release-gate.md)
+**参考：** [目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/index.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [命令接口](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#插件命令接口) · [任务 11](11-contract-release-gate.md)
 
 ## 全局约束
 
@@ -19,13 +19,13 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md
+  - plugins/draft/docs/proposals/plugin-host-interface/specs/index.md
   - plugins/draft/docs/proposals/plugin-host-interface/design.md
 Parent: .scratch/draft-plugin-host/map.md
 
 - [ ] 评审命令及参数、结果外壳、错误码、Wasm 导入与版本、包和回执的过渡规则；把确认结果收进接口契约。计划作者亲自对照提案、目标规格、技术设计和参考插件行为。
-- [ ] 确认[正式入口与旧回执的分工](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md#历史回执的查证)。将已确认的旧回执读取方式、哪些操作需要显式恢复、以及不再启动旧插件写成行为契约。验收用旧安装包生成的真实记录，对照已确认、未确认及没有回执三类结果。
-- [ ] 按[批量写入查证 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md#批量写入回执)分别验收：已写入返回批次与目标；证据不足返回未确认及原因；未找到回执返回查询错误，不推断写入状态。新旧磁盘记录通过同一输出契约查证，查询不修改原记录，不启动插件。
+- [ ] 确认[正式入口与旧回执的分工](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#查证与恢复)。将已确认的旧回执读取方式、哪些操作需要显式恢复、以及不再启动旧插件写成行为契约。验收用旧安装包生成的真实记录，对照已确认、未确认及没有回执三类结果。
+- [ ] 按[批量写入查证 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#批量字段更新回执)分别验收：已写入返回批次与目标；证据不足返回未确认及原因；未找到回执返回查询错误，不推断写入状态。新旧磁盘记录通过同一输出契约查证，查询不修改原记录，不启动插件。
 - [ ] 收口普通 Markdown Wiki 准入、字段协议检查和核心调度；用不依赖 YAML 的插件与字段写入插件作对照。具体未登记根的支持条件、Hook 点位与失败处理确定后再完善任务。帮助、查证及预演保持自身约定。
 - [ ] 对照现有两页字段、来源核查、查询有结果、已核实为空、无提供方、歧义、不可用或执行失败、超时及恢复用例。使用计划发布的同一份安装包在 Linux、WSL2 和 Dev Container 核对，记录新旧入口及候选摘要。另确认正式发布范围、合并及迁移各自是否获准。
 
@@ -91,7 +91,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ### 安装、卸载的只读输出
 
-- [ ] 按[安装和卸载回执](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md#安装和卸载回执)为 `install-receipt`和 `uninstall-receipt` 接入不带实验参数的 JSON 投影。统一复用根准入和精简错误外壳；只改查证分派及返回，不改恢复、卸载和安装逻辑。已有带实验参数的调用和旧格式内置回执不变。
+- [ ] 按[安装和卸载回执](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#安装与卸载回执)为 `install-receipt`和 `uninstall-receipt` 接入不带实验参数的 JSON 投影。统一复用根准入和精简错误外壳；只改查证分派及返回，不改恢复、卸载和安装逻辑。已有带实验参数的调用和旧格式内置回执不变。
 - [ ] 在 `test_plugin_install_sources.py` 比较已登记、仅固定来源、无记录的结果；验证读取不会下载包、不启用或授予权限。在 `test_plugin_uninstall_receipt.py` 用中断及重装的现场区分已移除、清理未完和过时清理；确认查证不清除新授权。
 - [ ] 构建同一候选包运行相关测试，记录 CLI 可观察结果和覆盖范围。此项不冻结写入命令、Wasmtime 导入或正式发布门禁。
 

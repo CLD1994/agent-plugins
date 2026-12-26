@@ -6,7 +6,7 @@
 
 **架构：** 在 `plugin_host/runner.py` 和 `host.py` 分离公共读取能力与页头专属写能力，统一复用 Wiki 权限、协议解析和来源观察。`registry.py` 以已声明并实际支持的能力核定组合，而非按“旧格式插件”屏蔽公共接口。Wasm 只能经授权的客体接口读取，不把本机设置混入 Wiki 内容。
 
-**参考：** [首版接口](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#插件可调用的接口) · [实施计划](../map.md)
+**参考：** [首版接口](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/execution.md#调用期间的宿主能力) · [实施计划](../map.md)
 
 ## 接口
 

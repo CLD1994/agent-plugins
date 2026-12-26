@@ -16,13 +16,14 @@
 Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/draft/pages-and-navigation.md
-  - plugins/draft/docs/spec/draft/status-and-relations.md
-  - plugins/draft/docs/spec/draft/structure.md
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/spec/pages/format.md
+  - plugins/draft/docs/spec/pages/hierarchy.md
+  - plugins/draft/docs/spec/pages/status.md
+  - plugins/draft/docs/spec/pages/relations.md
+  - plugins/draft/docs/spec/pages/move.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-plugin-host/map.md
 
 ## 依赖
@@ -43,7 +44,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ## 接口与调用约定
 
-接口以[目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#派生输出与冲突)和[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#wasm-调用接口)为依据。复跑既有隔离候选时，可查[该版本的实验调用说明](https://github.com/CLD1994/agent-plugins/blob/441e4cba99a5a60c995878c10182060c626619f1/plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
+接口以[目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/pages/editing.md)和[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#wasm-调用接口)为依据。复跑既有隔离候选时，可查[该版本的实验调用说明](https://github.com/CLD1994/agent-plugins/blob/441e4cba99a5a60c995878c10182060c626619f1/plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
 
 ### 批量写入的执行路径
 
@@ -56,7 +57,7 @@ Parent: .scratch/draft-plugin-host/map.md
 | 问题 | 需要确定或验证什么 |
 | --- | --- |
 | 批量限制 | 每次调用最多提交一批。页数上限按 Wiki 配置；实施时确定默认值和可配范围，并保留宿主的独立运行预算。 |
-| 批量回执 | 以[中断状态表](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#批量写入回执)为准。 |
+| 批量回执 | 以[中断状态表](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#批量字段更新回执)为准。 |
 | 跨 Wiki 并发 | 在 A 暂停页面提交时，B 必须能用同一安装包完成独立插件写入并取得匹配回执。检查 B 的核心写入，不用更长的数据库等待时间掩盖共享锁。 |
 
 ## 步骤与验收

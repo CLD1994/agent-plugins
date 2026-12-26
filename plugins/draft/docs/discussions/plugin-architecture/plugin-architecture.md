@@ -2,7 +2,7 @@
 
 [评审背景](../spec-review-2026-12-17/spec-review-2026-12-17.md#进一步展开的讨论) · [回收推进](../../proposals/event-driven-trash/proposal.md) · [结论汇总](../../proposals/reactive-conclusions/proposal.md)
 
-本页记录第三方插件的公共架构、各项设计决定及其依据。交付范围与有效契约见[提案](../../proposals/plugin-host-interface/proposal.md)和[目标规格](../../proposals/plugin-host-interface/specs/plugin-host.md)。
+本页记录第三方插件的公共架构、各项设计决定及其依据。交付范围与有效契约见[提案](../../proposals/plugin-host-interface/proposal.md)和[目标规格](../../proposals/plugin-host-interface/specs/index.md)。
 
 [主题索引](index.md) · [命令注册对照](plugin-cli-registration-comparison.md)
 
@@ -102,7 +102,7 @@
 
 ### 并发前提：Draft 写入与外部直接编辑
 
-蓝度先要求厘清并发模型，随后确认按本次依赖判定来源过期。协作写者与外部写者的保障边界仍需区分。现行核心已有[锁内重读、重新验证与提交约束](../../spec/runtime/admission-and-effects.md)。插件原型不另造业务锁，也不在插件计算、回调或等待 I/O 时持有业务写锁。建议 Draft 记录这次真实返回的字节版本和查询结果，插件交候选后，由核心取得同一库的写锁，重验来源与目标，再决定是否写回。两个 Draft 实例交错时，后完成的旧候选不能覆盖已写入的新结果；若另一个实例已产出同一有效结果，可识别为已完成，不必重复写。版本证据由宿主生成和保管，不让插件自证。
+蓝度先要求厘清并发模型，随后确认按本次依赖判定来源过期。协作写者与外部写者的保障边界仍需区分。现行核心已有[锁内重读、重新验证与提交约束](../../spec/operations/execution.md)。插件原型不另造业务锁，也不在插件计算、回调或等待 I/O 时持有业务写锁。建议 Draft 记录这次真实返回的字节版本和查询结果，插件交候选后，由核心取得同一库的写锁，重验来源与目标，再决定是否写回。两个 Draft 实例交错时，后完成的旧候选不能覆盖已写入的新结果；若另一个实例已产出同一有效结果，可识别为已完成，不必重复写。版本证据由宿主生成和保管，不让插件自证。
 
 外部编辑器不参加 Draft 的锁。Draft 可按授权重新检查正文及查询范围、检测冲突，但外部保存可能落在最终校验和发布之间。Linux [建议锁](https://man7.org/linux/man-pages/man2/flock.2.html)不会约束不使用它的编辑器，[原子替换](https://man7.org/linux/man-pages/man2/rename.2.html)也不是同一时刻提交多份源文件和汇总的事务。若系统必须提供严格的一致性，参与该承诺的修改必须走同一事务边界，或先提交到 Draft 管理的不可变版本；后一方案只能承诺该版本的新鲜度，不等于外部工作区最新。
 
@@ -220,7 +220,7 @@
 
 蓝度提出让「依赖」「质疑」「取代」等正式关系作为插件能力。普通 Markdown 链接仍由 Draft 处理；页面的父子结构与导航也不属于这类正式关系。本轮只确认讨论方向，没有变更现行规格。
 
-现行 [状态与关系](../../spec/draft/status-and-relations.md) 在页面头部保存 `relations`，由 Draft 维护关系类型、目标和成对关系。[查询和检查](../../spec/draft/query-check-and-output.md)依赖这些事实，[结论汇总](../../proposals/reactive-conclusions/specs/conclusions-refresh.md)也把关系作为输入。迁出前要明确现有数据如何保留、移页以后引用如何继续指向原页、未启用插件时核心检查如何处理，以及汇总插件怎样取得关系。首版公共接口不能把目前由核心产生的「页面关系变更」直接写成未来已确定的通知。
+现行 [状态与关系](../../spec/pages/relations.md) 在页面头部保存 `relations`，由 Draft 维护关系类型、目标和成对关系。[查询和检查](../../spec/operations/queries.md)依赖这些事实，[结论汇总](../../proposals/reactive-conclusions/specs/conclusions-refresh.md)也把关系作为输入。迁出前要明确现有数据如何保留、移页以后引用如何继续指向原页、未启用插件时核心检查如何处理，以及汇总插件怎样取得关系。首版公共接口不能把目前由核心产生的「页面关系变更」直接写成未来已确定的通知。
 
 ### 正式关系保存在 Markdown 页头
 
@@ -322,7 +322,7 @@
 
 ## 首版支持三个安装来源
 
-蓝度要求插件可从本地、Git 或 npm 安装。三个来源只负责获取包，不能为插件建立信任或授予权限。npm 安装过程可能执行生命周期脚本，Git 仓库也可能只有源码；因此采用预构建签名包，固定来源后获取相同内容，不在使用者机器上构建。公钥必须由独立的可信来源提供。[安装与升级行为](../../proposals/plugin-host-interface/specs/plugin-host.md#安装与升级) · [获取与登记设计](../../proposals/plugin-host-interface/design.md#安装包的获取与登记)
+蓝度要求插件可从本地、Git 或 npm 安装。三个来源只负责获取包，不能为插件建立信任或授予权限。npm 安装过程可能执行生命周期脚本，Git 仓库也可能只有源码；因此采用预构建签名包，固定来源后获取相同内容，不在使用者机器上构建。公钥必须由独立的可信来源提供。[安装与升级行为](../../proposals/plugin-host-interface/specs/plugins/management.md#插件包身份与安装) · [获取与登记设计](../../proposals/plugin-host-interface/design.md#安装包的获取与登记)
 
 获取预算数字、来源 URL 的允许形式、本机配置的读写方式及命令参数等细节应在接口评审时结合实测验证，不从旧实现反推出新的公共承诺。
 
@@ -333,7 +333,7 @@
 ### 按职责复查的发现
 
 - [回收维护](../../proposals/event-driven-trash/specs/trash-maintenance.md)保留既有查询的触发资格。符合条件的查询仍可触发回收维护；Draft 分别报告查询结果和回收结果。预演、`draft check` 和 Agent 直接通过 shell 读取 Markdown 不触发回收。正式写入成功后的维护触发保持不变。验收分别检查这些入口及查询成功但回收失败或未确认的情况。
-- [公开接口清单](../../proposals/plugin-host-interface/specs/plugin-cli.md)中的批量页数上限，用同一命令读取或通过参数写配置。读取分支当前不保存上限，故不是隐藏的文件副作用；但读错写法会把观察变成配置变更。建议正式接口由通用配置入口显式区分读和写，不单设混用命令。验收时检查读取前后配置内容不变，非法设置不改原值，合法设置仅影响对应 Wiki。
+- [公开接口清单](../../proposals/plugin-host-interface/design.md#插件命令接口)中的批量页数上限，用同一命令读取或通过参数写配置。读取分支当前不保存上限，故不是隐藏的文件副作用；但读错写法会把观察变成配置变更。建议正式接口由通用配置入口显式区分读和写，不单设混用命令。验收时检查读取前后配置内容不变，非法设置不改原值，合法设置仅影响对应 Wiki。
 - 回执查证、恢复各自独立，保留。三种来源归入同一个安装入口，仍只完成安装；来源读取、身份校验和登记是同一目标的内部步骤，不要求拆成多个公开命令，也不顺带启动插件或授权。
 
 ## 插件与 Wiki 页面格式的关系（2026-12-25）

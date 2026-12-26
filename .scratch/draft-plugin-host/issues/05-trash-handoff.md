@@ -18,11 +18,10 @@
 Status: needs-info
 Tracker-State: open
 Design-Refs:
-  - plugins/draft/docs/spec/runtime/admission-and-effects.md
-  - plugins/draft/docs/spec/runtime/authority-and-projections.md
-  - plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md
-  - plugins/draft/docs/spec/runtime/recovery.md
-  - plugins/draft/docs/spec/runtime/errors-and-observability.md
+  - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/recovery.md
+  - plugins/draft/docs/spec/trash/retention.md
+  - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-plugin-host/map.md
 
 ## 依赖
@@ -60,7 +59,7 @@ Blocked by:
 基线 `f649ecd766589c8854cda364664acac8e052a891`。当前旧路径的
 `advance_trash_lifecycle` 和 `recover_interrupted_operations` 只消费自身 journal，
 不识别插件认领；`with_handoff_failure` 覆盖同一项的错误记录，日志没有独立 attempt
-序号。[运行时目标规格](../../../plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md)
+序号。[运行时目标规格](../../../plugins/draft/docs/spec/trash/retention.md)
 要求外部交接期间持根锁，而[插件技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#运行隔离)
 要求等待期间不持 Wiki 写锁。
 现有代码不能证明释放锁后的跨路径互斥，因此本切片不增加交接入口、不启动辅助进程，
