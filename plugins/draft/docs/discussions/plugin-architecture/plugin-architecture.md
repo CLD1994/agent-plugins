@@ -320,7 +320,7 @@
 
 ## 首版正式插件只支持已登记的 YAML Wiki
 
-2026 年 12 月 19 日，蓝度确认首版正式入口只支持已登记、采用 YAML 页头的 Wiki。旧格式继续维护正文、链接和已有核心能力，不要求迁移，不由正式插件参与。若维护者要让旧库运行插件，另在副本核对并按独立流程迁移。公共命令和 Wasm 导入还要评审；本决定不等于冻结或批准发布。[提案](../../proposals/plugin-host-interface/proposal.md#首版交付范围) · [接口评审清单](../../proposals/plugin-host-interface/specs/stable-interface-review.md)
+2026 年 12 月 19 日，蓝度确认首版正式入口只支持已登记、采用 YAML 页头的 Wiki。旧格式继续维护正文、链接和已有核心能力，不要求迁移，不由正式插件参与。若维护者要让旧库运行插件，另在副本核对并按独立流程迁移。公共命令和 Wasm 导入还要评审；本决定不等于冻结或批准发布。[12 月 19 日的提案记录](https://github.com/CLD1994/agent-plugins/blob/d65d6f15eaea5df7f94062a5b93c659acba27503/plugins/draft/docs/proposals/plugin-host-interface/proposal.md#首版交付范围) · [接口评审清单](../../proposals/plugin-host-interface/specs/stable-interface-review.md)
 
 ## 首版支持三个安装来源
 
