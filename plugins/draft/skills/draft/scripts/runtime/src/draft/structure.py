@@ -280,13 +280,20 @@ def _render_pages(
                 if destination != link.destination:
                     edits.setdefault(link.destination_span, destination)
         for link in nav_removals.get(path, []):
-            edits.update(navigation_removal_edits(page.text, link))
+            if graph.page_protocol is WikiPageProtocol.YAML:
+                from draft.yaml_page_io import yaml_navigation_entry_span
+
+                edits[yaml_navigation_entry_span(page.text, link)] = ""
+            else:
+                edits.update(navigation_removal_edits(page.text, link))
         text = rewrite_link_destinations(page.text, edits)
         pending_navigation = nav_appends.get(path, [])
         if graph.page_protocol is WikiPageProtocol.YAML:
-            from draft.yaml_page_io import add_yaml_parent_navigation
+            from draft.yaml_page_io import add_yaml_parent_navigation, remove_empty_yaml_subtopics
 
             text = _remap_yaml_header(graph, path, final_path, text, expanded, parent)
+            if _is_hub(path) and not _is_hub(final_path):
+                text = remove_empty_yaml_subtopics(final_path, text)
             for title, destination in pending_navigation:
                 text = add_yaml_parent_navigation(final_path, text, title, destination)
         else:

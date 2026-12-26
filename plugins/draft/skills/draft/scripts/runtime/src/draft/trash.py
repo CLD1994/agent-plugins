@@ -234,9 +234,14 @@ def trash_plan(
     parent_page = graph.pages[parent]
     canonical = canonical_parent_navigation(graph, page)
     parent_edits: dict[SourceSpan, str] = {}
-    if canonical is not None:
-        parent_edits = navigation_removal_edits(parent_page.text, canonical)
-    parent_after = rewrite_link_destinations(parent_page.text, parent_edits)
+    if canonical is not None and graph.page_protocol is WikiPageProtocol.YAML:
+        from draft.yaml_page_io import remove_yaml_navigation_entry
+
+        parent_after = remove_yaml_navigation_entry(parent_page.text, canonical)
+    else:
+        if canonical is not None:
+            parent_edits = navigation_removal_edits(parent_page.text, canonical)
+        parent_after = rewrite_link_destinations(parent_page.text, parent_edits)
 
     operation_id = uuid.uuid4().hex
     package_relative = OUTGOING_RELATIVE / operation_id
@@ -255,6 +260,10 @@ def trash_plan(
         collapsed_hub = parent
         leaf = parent.parent.parent / f"{parent.parent.name}.md"
         parent_final = leaf
+        if graph.page_protocol is WikiPageProtocol.YAML:
+            from draft.yaml_page_io import remove_empty_yaml_subtopics
+
+            parent_after = remove_empty_yaml_subtopics(parent, parent_after)
         parent_final_text = _rebase_links(
             parent_after, parent, leaf, graph.root, protocol=graph.page_protocol
         )
@@ -1049,12 +1058,18 @@ def _drop_blank_own_subtopic_section(text: str, canonical: MarkdownLink) -> str 
     return "\n".join(without_section)
 
 
-def _parent_restore_candidates(text: str, canonical: MarkdownLink) -> tuple[str, ...]:
+def _parent_restore_candidates(
+    path: Path, text: str, canonical: MarkdownLink, protocol: WikiPageProtocol
+) -> tuple[str, ...]:
     """逆变换的确定性候选：append 复用已有小节（只去导航）或新建小节（连小节去掉）。
 
     append_parent_navigation 有 ``## 子主题`` 小节就复用、没有才新建，两种原貌都合法，
     因此逆变换必须按这两个（且仅这两个）确定性构造分别复核 T 耐久的 parent_sha256。
     """
+    if protocol is WikiPageProtocol.YAML:
+        from draft.yaml_page_io import yaml_navigation_restore_candidates
+
+        return yaml_navigation_restore_candidates(path, text, canonical)
     without_nav = _without_navigation(text, canonical)
     stripped = _drop_blank_own_subtopic_section(text, canonical)
     if stripped is None:
@@ -1093,7 +1108,7 @@ def _prove_parent_restore(
                 ).encode("utf-8")
             )
             == package.parent_sha256
-            for candidate in _parent_restore_candidates(hub_text, canonical)
+            for candidate in _parent_restore_candidates(hub_path, hub_text, canonical, protocol)
         ):
             raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, hub_path)
         # 折叠时被重定向的其他页面：对每页应用 T 的 hub->leaf 逆重定向到 live 页，
@@ -1120,7 +1135,9 @@ def _prove_parent_restore(
         parent_text = _read_managed_text(root, package.parent_path)
         if not any(
             sha256_bytes(candidate.encode("utf-8")) == package.parent_sha256
-            for candidate in _parent_restore_candidates(parent_text, canonical)
+            for candidate in _parent_restore_candidates(
+                package.parent_path, parent_text, canonical, protocol
+            )
         ):
             raise DraftError(CheckCode.OPERATION_INCONSISTENT_STATE.value, package.parent_path)
 

@@ -182,3 +182,65 @@ def add_yaml_parent_navigation(path: Path, text: str, title: str, destination: s
     if not text[:insertion].endswith(("\n", "\r")):
         entry = ending + entry
     return text[:insertion] + entry + text[insertion:]
+
+
+def yaml_navigation_entry_span(text: str, link: MarkdownLink) -> SourceSpan:
+    """定位已认证导航项的原始整行，包含原换行。"""
+    boundaries = tuple(_LINE_BREAK.finditer(text))
+    line_start = boundaries[link.line - 2].end() if link.line > 1 else 0
+    line_end = boundaries[link.line - 1].end() if link.line <= len(boundaries) else len(text)
+    return SourceSpan(line_start, line_end)
+
+
+def remove_yaml_navigation_entry(text: str, link: MarkdownLink) -> str:
+    span = yaml_navigation_entry_span(text, link)
+    return text[: span.start] + text[span.end :]
+
+
+def _empty_yaml_subtopic_span(path: Path, text: str) -> SourceSpan | None:
+    page = read_yaml_page(path, text)
+    if page.body is None:
+        raise DraftError(CheckCode.PAGE_FRONTMATTER_INVALID.value, path)
+    tree = SyntaxTreeNode(COMMONMARK.parse(page.body, {}))
+    headings = _subtopic_headings(tree)
+    if len(headings) != 1:
+        return None
+    (position,) = headings
+    if position + 1 < len(tree.children):
+        following = tree.children[position + 1]
+        if following.type != "heading" or following.tag not in ("h1", "h2"):
+            return None
+    heading = tree.children[position]
+    assert heading.map is not None
+    offset = len(text) - len(page.body)
+    starts = (offset, *(offset + end.end() for end in _LINE_BREAK.finditer(page.body)), len(text))
+    start, end = heading.map
+    return SourceSpan(starts[start], starts[end])
+
+
+def remove_empty_yaml_subtopics(path: Path, text: str) -> str:
+    """折叠为叶页时，只删除已经没有条目的真实导航标题。"""
+    span = _empty_yaml_subtopic_span(path, text)
+    if span is None:
+        return text
+    return text[: span.start] + text[span.end :]
+
+
+def yaml_navigation_restore_candidates(
+    path: Path, text: str, link: MarkdownLink
+) -> tuple[str, ...]:
+    """只生成能由同一追加接口恢复为当前字节的逆变换候选。"""
+    without_entry = remove_yaml_navigation_entry(text, link)
+    candidates = [without_entry]
+    span = _empty_yaml_subtopic_span(path, without_entry)
+    if span is not None:
+        before, after = without_entry[: span.start], without_entry[span.end :]
+        # 新栏目只可能追加在尾部，并且由接口写入一个空白行。
+        if not after.strip():
+            endings = tuple(_LINE_BREAK.finditer(before))
+            candidates.extend(before[: ending.start()] for ending in endings[-2:])
+    return tuple(
+        candidate
+        for candidate in candidates
+        if add_yaml_parent_navigation(path, candidate, link.label, link.destination) == text
+    )
