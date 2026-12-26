@@ -1,10 +1,21 @@
+"""安装验收共用一个构建制品；普通测试不触发构建或下载。"""
+
+from __future__ import annotations
+
+import json
 from pathlib import Path
 
 import pytest
 
 from draft.lifecycle import initialize
 from draft.models import RootState
+from tests.integration.distribution_support import (
+    InstalledRuntime,
+    build_runtime,
+    inspect_installation,
+)
 from tests.integration.support import DraftFactory, managed_marker_text
+from tests.support.paths import RUNTIME_ROOT
 
 
 @pytest.fixture
@@ -63,3 +74,12 @@ def unresolvable_home(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError("Could not determine home directory")
 
     monkeypatch.setattr(Path, "expanduser", raise_runtime_error)
+
+
+@pytest.fixture(scope="session")
+def candidate_runtime(tmp_path_factory: pytest.TempPathFactory) -> InstalledRuntime:
+    runtime = build_runtime(RUNTIME_ROOT, tmp_path_factory.mktemp("candidate-install"))
+    information = inspect_installation(runtime)
+    assert "wasmtime" in information["versions"]
+    print("CANDIDATE_INSTALL " + json.dumps(information, ensure_ascii=False))
+    return runtime
