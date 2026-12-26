@@ -14,13 +14,13 @@ Draft 根据根登记和页面协议决定能否使用正式插件，而不是�
 | 已登记，使用旧格式 | 显式插件命令拒绝；核心操作不启动正式插件或推进插件待办，不因插件支持范围而更改文件格式。 | 继续按原有规则维护正文、链接及已有核心能力。 |
 | 未登记、候选根或登记无法核实 | 不装载正式插件，不建立插件授权或执行记录。不能用手改页头绕过登记。 | 按原有根检查、登记或拒绝规则处理，不自动迁移。 |
 
-无根提示的帮助不是针对某个 Wiki 的操作，不访问插件数据。显式拒绝采用何种错误码和命令格式，由[接口评审](stable-interface-review.md)确定。[支持范围的决定](../../../discussions/plugin-event-architecture.md#首版正式插件只支持已登记的-yaml-wiki)
+无根提示的帮助不是针对某个 Wiki 的操作，不访问插件数据。显式拒绝采用何种错误码和命令格式，由[接口评审](stable-interface-review.md)确定。[支持范围的决定](../../../discussions/plugin-architecture/plugin-architecture.md#首版正式插件只支持已登记的-yaml-wiki)
 
 ## 使用者与能力边界
 
 Draft 的直接使用者是 Agent。需要维护者决定时，Draft 向 Agent 说明涉及哪些对象、哪里有冲突、哪些动作已经有结果。维护者不需要直接操作命令行。第三方和 Draft 随附插件使用同一套公共接口。插件只能调用获准的接口，不能调 Draft 私有模块、取得内部写锁、任意读写本机文件、联网或启动程序。
 
-Draft 按 Wiki 和已核验的插件身份记录授权。授权保存在本机按 Wiki 管理的配置文件中。Draft 启动命令时记录此次使用的授权；插件接口逐次核对请求是否在该范围内。配置保存后，新启动的命令使用新配置；已启动的命令不热加载授权。命令名和触发方式不改变权限。插件清单只声明需求，不授予权限；把命令命名为「预览」不会使它变成只读命令。[授权决定](../../../discussions/plugin-event-architecture.md#1953-修正按库与插件授予全部有效能力事件按现状补办)
+Draft 按 Wiki 和已核验的插件身份记录授权。授权保存在本机按 Wiki 管理的配置文件中。Draft 启动命令时记录此次使用的授权；插件接口逐次核对请求是否在该范围内。配置保存后，新启动的命令使用新配置；已启动的命令不热加载授权。命令名和触发方式不改变权限。插件清单只声明需求，不授予权限；把命令命名为「预览」不会使它变成只读命令。[授权决定](../../../discussions/plugin-architecture/plugin-architecture.md#1953-修正按库与插件授予全部有效能力事件按现状补办)
 
 在某个 Wiki 停用插件后，Draft 不响应通知或主动命令来启动它，但保留该 Wiki 对该插件的授权记录。维护者明确重新启用同一插件时，Draft 继续使用仍有效且没有扩大的权限。重新启用不会恢复已撤销的权限。
 
@@ -28,11 +28,11 @@ Draft 按 Wiki 和已核验的插件身份记录授权。授权保存在本机�
 
 卸载只清理 Draft 能确认只归该插件、可以重建且不用于恢复未完成操作的缓存。Draft 保留插件设置、已发布的派生页和操作回执；不能确认归属或能否重建的文件也保留。
 
-[卸载数据决定](../../../discussions/plugin-event-architecture.md#卸载只清可重建缓存) · [卸载授权决定](../../../discussions/plugin-event-architecture.md#卸载撤销授权) · [停用决定](../../../discussions/plugin-event-architecture.md#停用保留原授权)
+[卸载数据决定](../../../discussions/plugin-architecture/plugin-architecture.md#卸载只清可重建缓存) · [卸载授权决定](../../../discussions/plugin-architecture/plugin-architecture.md#卸载撤销授权) · [停用决定](../../../discussions/plugin-architecture/plugin-architecture.md#停用保留原授权)
 
 描述 Wiki 内容的普通插件设置可随 Wiki 同步，例如汇总主题和生成页面的位置。插件安装包、启用状态、授权、本机路径和密钥不随 Wiki 同步。另一台电脑读到设置，不代表插件已安装、已启用或已经获准运行。
 
-[设置同步决定](../../../discussions/plugin-event-architecture.md#普通设置随-wiki-同步授权留本机)
+[设置同步决定](../../../discussions/plugin-architecture/plugin-architecture.md#普通设置随-wiki-同步授权留本机)
 
 ## 命令发现、身份与兼容
 
@@ -43,11 +43,11 @@ Draft 支持本地、Git 和 npm 三种插件包来源，按同一套发布者�
 - 公共接口独立于 Draft 和插件发行版版本化。同一接口主版本内，只做不破坏已有契约的扩展。接口不兼容或要求未知必需能力时拒绝运行插件，核心命令仍可用。
 - 仅在维护者明确同意升级且发布身份仍可验证时，保留含义不变、未扩张且仍有效的授权。新增授权独立确认；回滚不恢复已撤销的权限。
 
-[命令入口决定](../../../discussions/plugin-event-architecture.md#下一项插件主动命令及-agent-的发现入口) · [版本决定](../../../discussions/plugin-event-architecture.md#已确认独立接口版本同主版本兼容)
+[命令入口决定](../../../discussions/plugin-architecture/plugin-architecture.md#下一项插件主动命令及-agent-的发现入口) · [版本决定](../../../discussions/plugin-architecture/plugin-architecture.md#已确认独立接口版本同主版本兼容)
 
-插件可在静态清单声明自己提供的公开能力、接口版本和入口。调用方按能力发起请求，不指定某个固定插件。Draft 按当前 Wiki 的登记、启用、版本兼容与双方权限分发；多方可提供而没有选定时，报告歧义，不自动选择。这个入口不支持按插件名称任意调用其他插件。[能力分发决定](../../../discussions/plugin-event-architecture.md#按公开能力分发不绑定具体插件)
+插件可在静态清单声明自己提供的公开能力、接口版本和入口。调用方按能力发起请求，不指定某个固定插件。Draft 按当前 Wiki 的登记、启用、版本兼容与双方权限分发；多方可提供而没有选定时，报告歧义，不自动选择。这个入口不支持按插件名称任意调用其他插件。[能力分发决定](../../../discussions/plugin-architecture/plugin-architecture.md#按公开能力分发不绑定具体插件)
 
-插件间查询只允许一层。Draft 可以替一个插件调用已登记的能力提供方；提供方处理该请求期间可以调用 Draft 自己提供的获准接口，但不得再发起插件间查询。Draft 拒绝嵌套请求，不启动第三个插件。[调用层数决定](../../../discussions/plugin-event-architecture.md#首版只允许一层插件间查询)
+插件间查询只允许一层。Draft 可以替一个插件调用已登记的能力提供方；提供方处理该请求期间可以调用 Draft 自己提供的获准接口，但不得再发起插件间查询。Draft 拒绝嵌套请求，不启动第三个插件。[调用层数决定](../../../discussions/plugin-architecture/plugin-architecture.md#首版只允许一层插件间查询)
 
 ## 首版插件可调用的接口
 
@@ -58,7 +58,7 @@ Draft 支持本地、Git 和 npm 三种插件包来源，按同一套发布者�
 | 发通知或使用其他插件提供的能力 | 订阅核心变更通知，发布获准的关系变更通知；按公开能力和版本发现及调用提供者。 |
 | 交接回收记录 | 在授权范围内查回收记录，并通过 Draft 对单个获准条目发起系统回收，取得独立动作结果。 |
 
-安装、启停、授权、卸载、发现与运行命令、查证与恢复，是 Draft 给 Agent 的管理入口，不是插件权限。[范围决定](../../../discussions/plugin-event-architecture.md#已确认首版宿主接口清单)
+安装、启停、授权、卸载、发现与运行命令、查证与恢复，是 Draft 给 Agent 的管理入口，不是插件权限。[范围决定](../../../discussions/plugin-architecture/plugin-architecture.md#已确认首版宿主接口清单)
 
 一次插件调用最多提交一批页头字段写入。该批可以包含多页，Draft 将它作为一笔可恢复的写入处理，只报告一个批量写入结果，不为每页报告独立成功。第二批请求不产生写入，也不撤销已确认的第一批。
 
@@ -70,25 +70,25 @@ Draft 支持本地、Git 和 npm 三种插件包来源，按同一套发布者�
 
 - Draft 核心确认保存等操作完成后，发出相应通知。通知只带定位所需的信息，不带正文。核心不识别也不直接调用任何具体插件。插件收到通知后，只能在获准范围内查找和读取。
 - 同一次核心写入包含不同类型的变更时，Draft 在确认整次写入成功后按变更类型分别发通知。插件可以只订阅关心的类型。
-- 首版核心通知有六类：页面新增、页面更新、页面移动、页面回收、页面恢复、链接变更。插件可以分别订阅；普通查询、预演和没有实际改动的操作不发页面变更通知。维护机会和插件发出的关系变更通知不属于这六类。[通知清单决定](../../../discussions/plugin-event-architecture.md#六类核心通知)
+- 首版核心通知有六类：页面新增、页面更新、页面移动、页面回收、页面恢复、链接变更。插件可以分别订阅；普通查询、预演和没有实际改动的操作不发页面变更通知。维护机会和插件发出的关系变更通知不属于这六类。[通知清单决定](../../../discussions/plugin-architecture/plugin-architecture.md#六类核心通知)
 - 为投递同一次核心写入产生的变更通知，Draft 最多调用同一个插件一次。Draft 把该插件订阅且获准收到的各类通知一并交给它，保留每条通知的类型。没有匹配通知时不因此启动插件。
 - 关系插件收到已确认的页面变更通知后，核实正式关系确有变化时，可通过 Draft 发布关系变更通知。Draft 将两类通知关联到同一次写入，再按订阅和权限投递。汇总仍可订阅页面变更；没有关系插件时，基础汇总可以运行。
 - 某些查询可以触发维护，但不发出「页面已保存」的通知。同一个插件在同一个 Wiki 里一次只运行一份。插件计算期间，其他 Draft 命令可以照常保存页面；如果当次没有启动插件，Draft 不把这次触发标为已处理。
 - 错过通知后，下一次满足维护条件的调用按当时的 Wiki 内容和已有动作记录补办。Draft 不把每条通知都存下来供逐条重放。已有确认结果的外部动作不会因此再做一次；未确认的动作另外查证和恢复。
 
-[新增与更新决定](../../../discussions/plugin-event-architecture.md#页面新增和页面更新分别通知) · [关系通知决定](../../../discussions/plugin-event-architecture.md#关系插件发布关系变更通知) · [一次调用决定](../../../discussions/plugin-event-architecture.md#同一次写入对同一插件调用一次) · [通知分类决定](../../../discussions/plugin-event-architecture.md#按变更类型分别通知) · [事件补办决定](../../../discussions/plugin-event-architecture.md#1953-修正按库与插件授予全部有效能力事件按现状补办)
+[新增与更新决定](../../../discussions/plugin-architecture/plugin-architecture.md#页面新增和页面更新分别通知) · [关系通知决定](../../../discussions/plugin-architecture/plugin-architecture.md#关系插件发布关系变更通知) · [一次调用决定](../../../discussions/plugin-architecture/plugin-architecture.md#同一次写入对同一插件调用一次) · [通知分类决定](../../../discussions/plugin-architecture/plugin-architecture.md#按变更类型分别通知) · [事件补办决定](../../../discussions/plugin-architecture/plugin-architecture.md#1953-修正按库与插件授予全部有效能力事件按现状补办)
 
 ## 派生输出与冲突
 
-首版插件可以通过通用接口更新普通页面的页头，但只能写入自己负责且在当前 Wiki 中获准写入的字段。Draft 核对权限、字段归属和页面版本。此接口不改正文、核心字段或其他插件的字段。[页头字段写入决定](../../../discussions/plugin-event-architecture.md#插件只写自己负责的页头字段)
+首版插件可以通过通用接口更新普通页面的页头，但只能写入自己负责且在当前 Wiki 中获准写入的字段。Draft 核对权限、字段归属和页面版本。此接口不改正文、核心字段或其他插件的字段。[页头字段写入决定](../../../discussions/plugin-architecture/plugin-architecture.md#插件只写自己负责的页头字段)
 
-通用页头更新接口支持把插件获准修改的多页字段作为一次操作提交。Draft 在确认整组更新完成后才报告成功，发生中断时不把部分写入当成成功。如果页面版本变化，但 Draft 能核实并发编辑没有改变本次更新实际依据的事实，就保留页面的当前内容，只更新获准字段。依赖已经变化或无法核实时，在写任何一页之前返回冲突。不能只用「目标字段未改」证明本次更新仍然有效。[并发编辑决定](../../../discussions/plugin-event-architecture.md#能核实为无关的编辑不阻止页头更新) · [多页关系写入讨论](../../../discussions/plugin-event-architecture.md#正反关系作为一次操作写入)
+通用页头更新接口支持把插件获准修改的多页字段作为一次操作提交。Draft 在确认整组更新完成后才报告成功，发生中断时不把部分写入当成成功。如果页面版本变化，但 Draft 能核实并发编辑没有改变本次更新实际依据的事实，就保留页面的当前内容，只更新获准字段。依赖已经变化或无法核实时，在写任何一页之前返回冲突。不能只用「目标字段未改」证明本次更新仍然有效。[并发编辑决定](../../../discussions/plugin-architecture/plugin-architecture.md#能核实为无关的编辑不阻止页头更新) · [多页关系写入讨论](../../../discussions/plugin-architecture/plugin-architecture.md#正反关系作为一次操作写入)
 
 - 插件通过发布接口写入自己生成的页面（派生页）。插件正常退出或只返回生成的文本，并不表示页面已写入。发布前，Draft 核对插件权限、目标页的归属和本次计算使用的来源；如果查询返回的页面变了，且会改变结果，就拒绝发布旧结果。无关改动不使结果作废。Draft 的写锁无法约束直接改文件的外部编辑器，因此不保证多文件操作对这类编辑器是一个不可分割的读写动作。
 - 正文冲突保留版本证据，由 Agent 决定怎样解决，必要时询问维护者。派生候选过期则丢弃重算，不合并正文。已经归插件的派生页可在成功重建时覆盖手改；未知归属的同名页必须由维护者明确授权接管，由 Agent 执行。失败时不提前删旧产物。
 - Agent 用 shell 读取已保存的 Markdown。需要更新汇总时，Agent 显式执行该插件的命令；Draft 核对发布依据，报告实际写入结果，不把正文作为调用结果返回。Agent 在确认目标页发布后，再读取文件。失败或结果未确认时，Agent 先通过调用 ID 和写入回执查证，不把磁盘上的内容视为本次已确认的结果。自动汇总继续在正文保存确认并释放写锁后限时尝试；失败单独报告，不撤销已确认的正文保存，超时后的补办按当前状态执行。
 
-[发布决定](../../../discussions/plugin-event-architecture.md#已确认汇总插件直接调用通用接口发布产物) · [汇总业务提案](../../reactive-conclusions/proposal.md)
+[发布决定](../../../discussions/plugin-architecture/plugin-architecture.md#已确认汇总插件直接调用通用接口发布产物) · [汇总业务提案](../../reactive-conclusions/proposal.md)
 
 [关系和汇总参考插件](relations-and-summary.md)用于验收页头关系保存、移页和可选查询。格式与恢复记录不一致时，Draft 在写入前停止。
 
@@ -104,4 +104,4 @@ Draft 支持本地、Git 和 npm 三种插件包来源，按同一套发布者�
 - 普通插件只在需要时运行，使用当前 Draft 进程。无法可靠限时的外部操作由 Draft 控制的辅助进程执行；插件不能借此执行任意本机命令。如果某个平台不能隔离这项操作并准确报告结果，Draft 就不在该平台提供该能力。
 - 核心操作、插件运行、单项发布或外部动作分别报告结果。一次操作可以是核心成功、插件超时、外部效果未确认。停止等待不证明外部动作没有发生。只读查证与重试、恢复分开，不要求 Agent 必须拿到可能丢失的最终响应才能定位对应证据。
 
-[隔离决定](../../../discussions/plugin-event-architecture.md#2034-决定普通插件内嵌只隔离阻塞动作) · [回执决定](../../../discussions/plugin-event-architecture.md#已确认只读查证与重试分开) · [回收业务提案](../../event-driven-trash/proposal.md)
+[隔离决定](../../../discussions/plugin-architecture/plugin-architecture.md#2034-决定普通插件内嵌只隔离阻塞动作) · [回执决定](../../../discussions/plugin-architecture/plugin-architecture.md#已确认只读查证与重试分开) · [回收业务提案](../../event-driven-trash/proposal.md)

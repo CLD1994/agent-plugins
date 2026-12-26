@@ -1,6 +1,6 @@
 # CLI 插件命令注册对照
 
-2026-12-17 · [Draft 公共接口草案](https://github.com/CLD1994/agent-plugins/blob/891cd22c78a83b66fd22e47d0fd26fe8854e4d5a/plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [命令设计](https://github.com/CLD1994/agent-plugins/blob/891cd22c78a83b66fd22e47d0fd26fe8854e4d5a/plugins/draft/docs/proposals/plugin-host-interface/design.md)
+2026-12-17 · [Draft 公共接口草案](../../proposals/plugin-host-interface/proposal.md) · [命令设计](../../proposals/plugin-host-interface/design.md)
 
 | 对照项目 | 如何注册、发现和调用 | Draft 借什么 |
 | --- | --- | --- |
