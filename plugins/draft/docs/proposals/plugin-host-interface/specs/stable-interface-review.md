@@ -17,7 +17,7 @@
 | 写入和撤销授权 | `grant ID` 配 `--read`、`--publish`、`--write-metadata`、`--settings`、`--handoff`、`--use` 或 `--provide`；`revoke ID` | 授权是本机状态，变更只对下一条命令生效；`revoke` 当前清除该插件对该 Wiki 的授权，不是撤掉某个参数指定的一条。 |
 | 查找和选择能力 | `capabilities ID NAME@MAJOR --scope PATH`；`select-capability ID NAME@MAJOR --scope PATH` 加 `--provider ID` 或 `--clear` | 查找不运行 Wasm；区分可用、无提供方、歧义和不可用。只在请求与双方授权的交集内转交，不按安装顺序选。 |
 | 主动调用插件 | `invoke ID ENTRY --arguments JSON --invocation-id ID32` | 调用 ID 由 Agent 预先保存。接管仍须同时给出 `--take-over PAGE` 与 `--expect-sha256 HASH`。显式刷新走插件命令；通过回执确认目标写入后，Agent 用 shell 读取。 |
-| 查询上限、查证和恢复 | `metadata-limit [--pages N]`；`install-receipt ID32`；`uninstall-receipt ID32`；`recover-uninstall ID32`；`receipt ID32`；`recover-publication ID32 OP`；`metadata-receipt ID32 OP`；`recover-metadata ID32 OP`；`handoff-receipt TRASH`；`recover-handoff TRASH` | 不传 `--pages` 只读。交接查证可按 `--attempt` 或已有 `--expect` 定位；恢复保留原操作身份。需要在回复丢失后查找卸载时，Agent 发起前保存卸载 ID；查证只读，恢复只补办无效配置和拥有的缓存清理。只读查证不重新执行、重试或推进维护。核对哪些操作需要单独 ID，不能用重新调用插件代替。 |
+| 查询上限、查证和恢复 | `metadata-limit [--pages N]`；`install-receipt ID32`；`uninstall-receipt ID32`；`recover-uninstall ID32`；`receipt ID32`；`recover-publication ID32 OP`；`metadata-receipt ID32 OP`；`recover-metadata ID32 OP`；`handoff-receipt TRASH`；`recover-handoff TRASH` | 不传 `--pages` 只读。正式交接查证可用 `--attempt` 指定尝试编号；`--expect` 只用于带 `--experimental` 的旧内置回收查证。恢复保留原操作身份。需要在回复丢失后查找卸载时，Agent 发起前保存卸载 ID；查证只读，恢复只补办无效配置和拥有的缓存清理。只读查证不重新执行、重试或推进维护。核对哪些操作需要单独 ID，不能用重新调用插件代替。 |
 
 ## 机器可读结果和错误
 
