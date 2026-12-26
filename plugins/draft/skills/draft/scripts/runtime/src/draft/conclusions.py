@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from draft.graph import (
     DraftGraph,
     MarkerSnapshot,
     MarkerState,
+    marker_bytes,
 )
 from draft.models import (
     FileMutation,
@@ -33,7 +33,6 @@ from draft.models import (
     PageDocument,
     RelationCode,
     ResultWarning,
-    RootState,
     StatusCode,
 )
 from draft.operations import sha256_bytes
@@ -354,15 +353,6 @@ def _ensure_conclusions_nav(index_text: str, root: Path) -> str:
     return append_parent_navigation(index_text, CONCLUSIONS_TITLE, CONCLUSIONS_PAGE.as_posix())
 
 
-def _marker_bytes(root_state: RootState, state: ConclusionsState) -> bytes:
-    payload = {
-        "format_version": 1,
-        "root_state": root_state.value,
-        "conclusions_state": state.value,
-    }
-    return (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-
-
 @dataclass(frozen=True)
 class GenerationPlan:
     generated: bool
@@ -468,14 +458,14 @@ def plan_generation(
                 index_text.encode("utf-8"),
             )
         )
-    marker_bytes = _marker_bytes(root_state, ConclusionsState.GENERATED)
+    next_marker = marker_bytes(root_state, ConclusionsState.GENERATED)
     mutations.append(
         FileMutation(
             MARKER_PATH,
             MutationKind.WRITE,
             marker.sha256,
-            sha256_bytes(marker_bytes),
-            marker_bytes,
+            sha256_bytes(next_marker),
+            next_marker,
         )
     )
     from draft.plan_effects import PlanAction, PlanEffect

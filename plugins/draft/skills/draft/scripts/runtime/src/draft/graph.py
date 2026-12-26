@@ -116,6 +116,19 @@ class MarkerSnapshot:
         return _sha256_hex(self.raw_bytes)
 
 
+def marker_bytes(
+    root_state: RootState,
+    conclusions_state: ConclusionsState = ConclusionsState.NOT_GENERATED,
+) -> bytes:
+    """编码 Wiki 登记信息；初始化、登记和结论发布使用同一份字段定义。"""
+    payload = {
+        "format_version": FORMAT_VERSION,
+        "root_state": root_state.value,
+        "conclusions_state": conclusions_state.value,
+    }
+    return (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def _parse_conclusions_state(value: object, marker: Path) -> ConclusionsState:
     if not isinstance(value, str):
         raise DraftError(CheckCode.FORMAT_INVALID.value, marker)
