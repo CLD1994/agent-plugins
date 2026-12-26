@@ -1,0 +1,146 @@
+"""用于真实 CLI 与签名 Wasm 场景的两页写入样本。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from tests.integration.plugin_support import FIXTURE, manage, result
+
+METADATA_TARGETS = ["pages/a.md", "pages/b.md"]
+_FIELDS = [
+    {"page": METADATA_TARGETS[0], "fields": {"challenges": {"$page": METADATA_TARGETS[1]}}},
+    {"page": METADATA_TARGETS[1], "fields": {"challenged-by": {"$page": METADATA_TARGETS[0]}}},
+]
+METADATA_INVOCATION_ID = "a" * 32
+
+
+def build_module(tmp_path: Path, *, read_b: bool = True, mode: int = 0, exit_code: int = 0) -> Path:
+    manifest = json.loads((FIXTURE / "manifest.json").read_text())
+    manifest["name"] = "metadata-fixture"
+    manifest["commands"][0]["arguments"] = []
+    manifest["runtime"].update(
+        required_capabilities=["pages.read", "pages.metadata.write"],
+        subscriptions=[],
+        notification=None,
+    )
+    settings = tmp_path / "manifest.json"
+    settings.write_text(json.dumps(manifest))
+    body = json.dumps(_FIELDS, separators=(",", ":")).encode()
+    literal = "".join(f"\\{byte:02x}" for byte in body)
+    wat = tmp_path / "metadata.wat"
+    extra = (
+        f"(drop (call $read (i32.const 16) (i32.const 10) (i32.const {mode})"
+        " (i32.const 2048) (i32.const 4096)))"
+        if read_b
+        else ""
+    )
+    wat.write_text(f"""
+(module
+  (import "draft_experimental_1" "metadata_read"
+    (func $read (param i32 i32 i32 i32 i32) (result i32)))
+  (import "draft_experimental_1" "metadata_update"
+    (func $update (param i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "pages/a.md")
+  (data (i32.const 16) "pages/b.md")
+  (data (i32.const 32) "{literal}")
+  (func (export "run") (result i32)
+    (drop (call $read (i32.const 0) (i32.const 10) (i32.const {mode})
+      (i32.const 2048) (i32.const 4096)))
+    {extra}
+    (drop (call $update (i32.const 32) (i32.const {len(body)})))
+    (i32.const {exit_code})
+  )
+)
+""")
+    package = tmp_path / "package"
+    subprocess.run(
+        [
+            sys.executable,
+            str(FIXTURE / "build.py"),
+            str(package),
+            "--manifest",
+            str(settings),
+            "--wat",
+            str(wat),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return package
+
+
+def install_metadata_writer(
+    tmp_path: Path, *, read_b: bool = True, allow_b: bool = True, mode: int = 0, exit_code: int = 0
+) -> tuple[Path, str]:
+    root = tmp_path / "wiki"
+    result(tmp_path, "init", str(root), "--experimental-yaml")
+    for name in METADATA_TARGETS:
+        result(
+            tmp_path, "create", name, "--title", name, "--status", "proposed", "--root", str(root)
+        )
+    package = build_module(tmp_path, read_b=read_b, mode=mode, exit_code=exit_code)
+    plugin = manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )["plugin_id"]
+    manage(tmp_path, root, "enable", plugin)
+    scope = "pages" if allow_b else METADATA_TARGETS[0]
+    manage(tmp_path, root, "grant", plugin, "--read", "pages", "--write-metadata", scope)
+    return root, plugin
+
+
+def metadata_invocation(
+    root: Path, plugin: str, identifier: str = METADATA_INVOCATION_ID
+) -> tuple[str, ...]:
+    return (
+        "plugin",
+        "invoke",
+        plugin,
+        "refresh",
+        "--arguments",
+        "{}",
+        "--invocation-id",
+        identifier,
+        "--root",
+        str(root),
+        "--experimental",
+    )
+
+
+def metadata_receipt(tmp_path: Path, root: Path) -> dict[str, Any]:
+    return result(
+        tmp_path,
+        "plugin",
+        "receipt",
+        METADATA_INVOCATION_ID,
+        "--root",
+        str(root),
+        "--experimental",
+        no_wasm=True,
+    )
+
+
+def metadata_pages(root: Path) -> tuple[bytes, ...]:
+    return tuple((root / name).read_bytes() for name in METADATA_TARGETS)
+
+
+INTERRUPT_AFTER_ONE_PAGE = """
+import os, sys
+from pathlib import Path
+from contextlib import ExitStack
+from draft.operations import DurabilityStep, durability_observer_scope
+root = Path(sys.argv[sys.argv.index("--root") + 1])
+class Stop:
+    def checkpoint(self, step):
+        if step is DurabilityStep.JOURNAL_WRITE:
+            a = b'"$page": "pages/b.md"' in (root / "pages/a.md").read_bytes()
+            b = b'"$page": "pages/a.md"' in (root / "pages/b.md").read_bytes()
+            if a != b:
+                os._exit(87)
+scope = ExitStack()
+scope.enter_context(durability_observer_scope(Stop()))
+"""

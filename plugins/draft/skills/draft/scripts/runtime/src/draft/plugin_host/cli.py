@@ -137,16 +137,27 @@ def run(
         resolution = discover_capability(root, args.plugin_id, interface, args.scope)
         return {"result_type": "plugin_capabilities", **asdict(resolution)}, 0
     if action == "invoke":
+        from draft.confirmed_changes import collect_confirmed_changes
+        from draft.graph import WikiPageProtocol, read_marker
         from draft.plugin_host.service import invoke
 
         try:
             arguments = parse_arguments(json.loads(args.arguments))
         except (ValueError, RecursionError) as error:
             raise DraftError("plugin.arguments_invalid") from error
-        outcome = invoke(
-            root, InvocationRequest(args.plugin_id, args.entry, arguments, args.invocation_id)
-        )
-        return asdict(outcome), 0 if outcome.status is RunStatus.COMPLETED else 3
+        request = InvocationRequest(args.plugin_id, args.entry, arguments, args.invocation_id)
+        yaml_wiki = read_marker(root).page_protocol is WikiPageProtocol.YAML
+        with collect_confirmed_changes(
+            persist_for_maintenance=yaml_wiki and needs_durable_maintenance(root)
+        ) as confirmed:
+            outcome = invoke(root, request)
+        # 即使插件在写入后报错，已确认的核心写入仍应通知。不可把调用失败混同写入失败。
+        payload = asdict(outcome)
+        if yaml_wiki and confirmed:
+            runs = after_changes(root, tuple(confirmed), maintenance=True)
+            if runs:
+                payload["plugin_runs"] = runs
+        return payload, 0 if outcome.status is RunStatus.COMPLETED else 3
     registry.change_registration(
         root,
         args.plugin_id,
