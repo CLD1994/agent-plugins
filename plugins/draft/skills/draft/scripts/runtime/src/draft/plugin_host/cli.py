@@ -96,7 +96,14 @@ def run(
             "commands": [asdict(item) for item in registry.list_commands(root)],
         }, 0
     if action == "receipt":
-        return asdict(registry.read_receipt(root, args.invocation_id)), 0
+        from draft.plugin_host.publication_receipts import inspect_publications
+
+        receipt = registry.read_receipt(root, args.invocation_id)
+        payload = asdict(receipt)
+        evidence = inspect_publications(root, receipt)
+        if evidence:
+            payload["publication_evidence"] = evidence
+        return payload, 0
     if action == "handoff-receipt":
         from draft.plugin_host.handoff_receipts import inspect_builtin_handoff, parse_handoff_lookup
 
@@ -137,9 +144,9 @@ def run(
 
 
 def needs_durable_maintenance(root: Path) -> bool:
-    """只有已登记插件的库才为新事务保留额外的补办依据。"""
+    """只有启用了插件的库才为新事务保留额外的补办依据。"""
     try:
-        return registry.has_installations(root)
+        return registry.has_enabled_installations(root)
     except (DraftError, OSError, sqlite3.Error, UnicodeError):
         # 本机插件状态不可读时仍允许核心写入；尽量保留可用于下次补办的依据。
         return True

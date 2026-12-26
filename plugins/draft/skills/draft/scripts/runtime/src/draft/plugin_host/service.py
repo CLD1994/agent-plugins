@@ -118,7 +118,7 @@ def _notice_subscribers(
 def dispatch_notices(
     wiki: Path, notices: tuple[dict[str, str], ...]
 ) -> tuple[InvocationOutcome, ...]:
-    if not notices:
+    if not notices or not registry.has_enabled_installations(wiki):
         return ()
     subscribers = _notice_subscribers(wiki, notices)
     queued = registry.queue_confirmed_write(wiki, notices[0]["operation_id"], tuple(subscribers))
@@ -161,7 +161,7 @@ def reconcile_confirmed_writes(wiki: Path) -> None:
 
     from draft.confirmed_changes import recoverable_maintenance_changes
 
-    if not registry.has_installations(wiki):
+    if not registry.has_enabled_installations(wiki):
         return
     for changes in recoverable_maintenance_changes(wiki, registry.noticed_writes(wiki)):
         subscribers = _notice_subscribers(wiki, tuple(asdict(change) for change in changes))
