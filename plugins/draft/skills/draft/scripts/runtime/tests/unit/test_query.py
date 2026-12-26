@@ -347,7 +347,9 @@ def test_query_backlinks_calls_opportunistic_maintenance(
         return_value=OpportunisticIndexResult(None, ()),
     )
     exit_code, payload = _run_query(capsys, "backlinks", "pages/a.md")
-    maintain.assert_called_once_with(Path("/draft"), view.graph, RootState.REGISTERED)
+    maintain.assert_called_once_with(
+        Path("/draft"), view.graph, RootState.REGISTERED, marker_state=view.marker_state
+    )
     assert exit_code == 0
     assert payload["result_type"] == "query.backlinks"
     assert "warnings" not in payload
@@ -384,7 +386,9 @@ def test_query_backlinks_uses_index_when_available(
     exit_code, payload = _run_query(capsys, "backlinks", A.as_posix())
 
     resolve_target.assert_called_once_with(ROOT, A.as_posix())
-    maintain.assert_called_once_with(ROOT, view.graph, RootState.REGISTERED)
+    maintain.assert_called_once_with(
+        ROOT, view.graph, RootState.REGISTERED, marker_state=view.marker_state
+    )
     from_root.assert_not_called()
     assert payload["items"] == [{"page": "pages/b.md"}]
     assert "warnings" not in payload
@@ -414,7 +418,7 @@ def test_query_backlinks_uses_full_closure_when_degraded(
     )
     exit_code, payload = _run_query(capsys, "backlinks", "pages/a.md")
     from_index.assert_not_called()
-    from_root.assert_called_once_with(ROOT, target)
+    from_root.assert_called_once_with(ROOT, target, marker_state=view.marker_state)
     assert payload["items"] == [{"page": "notes.md"}]
     assert payload["warnings"] == [{"code": "link_index.rebuild_required", "severity": "warning"}]
     assert exit_code == 0
@@ -430,17 +434,19 @@ def test_query_page_calls_opportunistic_maintenance(
     )
     view = _tolerant_view()
     mocker.patch("draft.query.load_tolerant_view", autospec=True, return_value=view)
-    from_root = mocker.patch(
-        "draft.query.backlinks_from_root", autospec=True, return_value=(B,)
-    )
+    from_root = mocker.patch("draft.query.backlinks_from_root", autospec=True, return_value=(B,))
     maintain = mocker.patch(
         "draft.query.maintain_link_index_for_query",
         autospec=True,
         return_value=OpportunisticIndexResult(None, ()),
     )
     exit_code, payload = _run_query(capsys, "page", "pages/a.md")
-    maintain.assert_called_once_with(Path("/draft"), view.graph, RootState.REGISTERED)
-    from_root.assert_called_once_with(ROOT, ResourceIdentity(ResourceKind.PAGE, A.as_posix()))
+    maintain.assert_called_once_with(
+        Path("/draft"), view.graph, RootState.REGISTERED, marker_state=view.marker_state
+    )
+    from_root.assert_called_once_with(
+        ROOT, ResourceIdentity(ResourceKind.PAGE, A.as_posix()), marker_state=view.marker_state
+    )
     assert exit_code == 0
     assert payload["result_type"] == "query.page"
     assert payload["path"] == A.as_posix()
@@ -516,7 +522,9 @@ def test_maintain_link_index_for_query_fresh_reuses_published_baseline(
     )
     commit = mocker.patch("draft.link_index_maintenance.commit_link_index_update", autospec=True)
     result = maintain_link_index_for_query(ROOT, graph, RootState.REGISTERED)
-    prepare.assert_called_once_with(ROOT, known_documents=known_documents_from_graph(ROOT, graph))
+    prepare.assert_called_once_with(
+        ROOT, known_documents=known_documents_from_graph(ROOT, graph), marker_state=None
+    )
     load.assert_called_once_with(ROOT)
     assert result.index is baseline.index
     assert result.warnings == ()

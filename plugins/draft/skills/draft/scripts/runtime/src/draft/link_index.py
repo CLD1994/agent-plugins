@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, cast
 
 from draft.diagnostic_codes import OPERATION_INDEX_UPDATE_FAILED
 from draft.errors import DraftError
+from draft.graph import MarkerState, WikiPageProtocol, is_managed_markdown_path
 from draft.markdown import extract_body_links
 from draft.operations import sha256_bytes, validate_link_index_revision
 from draft.resources import (
@@ -34,7 +35,7 @@ from draft.resources import (
 if TYPE_CHECKING:
     from typing import Protocol
 
-    from draft.models import FileMutation
+    from draft.models import FileMutation, MarkdownLink
 
     class _IndexedFileLike(Protocol):
         @property
@@ -601,9 +602,33 @@ def _probe_no_filesystem(path: Path) -> ProbeState:
     return ProbeState.MISSING
 
 
-def _index_v2_file(root: Path, relative: Path, raw: bytes, digest: str) -> IndexedFile:
+def _uses_yaml_header(relative: Path, marker_state: MarkerState | None) -> bool:
+    return (
+        marker_state is not None
+        and marker_state.page_protocol is WikiPageProtocol.YAML
+        and is_managed_markdown_path(relative, marker_state.conclusions_state)
+    )
+
+
+def extract_index_links(
+    relative: Path, text: str, marker_state: MarkerState | None
+) -> tuple[MarkdownLink, ...]:
+    """冷扫描和反链回退使用相同的正文范围，不把受管理页头当作正文。"""
+    if not _uses_yaml_header(relative, marker_state):
+        return extract_body_links(text)
+    from draft.yaml_page_io import read_yaml_page
+
+    page = read_yaml_page(relative, text)
+    if page.metadata is None:
+        raise DraftError("page.frontmatter_invalid", relative)
+    return page.links
+
+
+def _index_v2_file(
+    root: Path, relative: Path, raw: bytes, digest: str, marker_state: MarkerState | None
+) -> IndexedFile:
     outbound: list[OutboundEdge] = []
-    for link in extract_body_links(raw.decode("utf-8")):
+    for link in extract_index_links(relative, raw.decode("utf-8"), marker_state):
         resource = resolve_body_resource(
             root, relative, link.destination, target_probe=_probe_no_filesystem
         )
@@ -635,6 +660,7 @@ def build_index_content(
     *,
     root: Path = Path("."),
     known_documents: tuple[IndexedFile, ...] = (),
+    marker_state: MarkerState | None = None,
 ) -> LinkIndexScan:
     """纯增量事实计算：比较 path + sha256，未变化文件复用既有解析结果。
 
@@ -661,7 +687,13 @@ def build_index_content(
         read_bytes += len(raw)
         digest = sha256_bytes(raw)
         prior = baseline_files.get(path)
-        if prior is not None and prior.sha256 == digest:
+        # 旧实验索引只记录内容摘要，不能证明曾按 YAML 页头范围提取。
+        # 已按当前页格式解析的图节点摘要匹配时可复用，否则重读该受管理页。
+        if (
+            prior is not None
+            and prior.sha256 == digest
+            and not _uses_yaml_header(path, marker_state)
+        ):
             files[path] = prior
         else:
             known = known_by_path.get(path)
@@ -669,7 +701,7 @@ def build_index_content(
                 files[path] = known
             else:
                 parsed_files += 1
-                files[path] = _index_v2_file(root, path, raw, digest)
+                files[path] = _index_v2_file(root, path, raw, digest, marker_state)
     backlinks = _derive_backlinks(files)
     content = LinkIndexContent(
         files=files,

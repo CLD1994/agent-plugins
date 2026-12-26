@@ -1382,7 +1382,13 @@ def test_trash_projects_operation_index_warnings_to_index_warnings(
 
     root = _lazy_root(draft_factory)
 
-    def fail_scan(_root: Path, baseline: object = None, known_documents: object = ()) -> object:
+    def fail_scan(
+        _root: Path,
+        baseline: object = None,
+        known_documents: object = (),
+        *,
+        marker_state: object = None,
+    ) -> object:
         raise DraftError("operation.index_update_failed", _root)
 
     monkeypatch.setattr(maintenance, "scan_link_index", fail_scan)

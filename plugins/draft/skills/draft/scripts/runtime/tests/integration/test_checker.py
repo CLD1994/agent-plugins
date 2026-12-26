@@ -3021,7 +3021,9 @@ def test_check_rebuild_required_state_publishes_and_clears(
     """rebuild_required 且维护成功：发布并清理 flag，无索引 issue（spec §16）。"""
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     root = draft_factory(healthy())
@@ -3048,7 +3050,9 @@ def test_check_flag_failure_reports_flag_warning(
     """flag 普通 I/O 降级：完整检查并报告 flag warning（spec §16）。"""
     import draft.link_index_maintenance as maintenance
 
-    def fail_scan(root: Path, baseline: object, *, known_documents: object = ()) -> object:
+    def fail_scan(
+        root: Path, baseline: object, *, known_documents: object = (), marker_state: object = None
+    ) -> object:
         raise DraftError("operation.index_update_failed", root)
 
     def flag_failed(root: Path) -> ResultWarning:
