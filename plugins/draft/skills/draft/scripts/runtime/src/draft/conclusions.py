@@ -814,7 +814,10 @@ def plan_generation(
             )
         )
     next_marker = marker_bytes(
-        root_state, ConclusionsState.GENERATED, protocol=marker.state.page_protocol
+        root_state,
+        ConclusionsState.GENERATED,
+        protocol=marker.state.page_protocol,
+        yaml_cli_enabled=marker.state.yaml_cli_enabled,
     )
     mutations.append(
         FileMutation(

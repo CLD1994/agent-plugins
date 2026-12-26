@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import cast
 
 from draft.errors import DraftError
-from draft.graph import read_marker
+from draft.graph import WikiPageProtocol, read_marker
 from draft.models import RootState
 from draft.plugin_host.contracts import (
     Capability,
@@ -69,7 +69,10 @@ CREATE TABLE IF NOT EXISTS capability_selections (
 
 def wiki_identity(wiki: Path) -> str:
     root = wiki.resolve(strict=True)
-    if read_marker(root).root_state is not RootState.REGISTERED:
+    state = read_marker(root)
+    if state.page_protocol is WikiPageProtocol.YAML:
+        raise DraftError("plugin.page_protocol_unsupported", root)
+    if state.root_state is not RootState.REGISTERED:
         raise DraftError("plugin.root_scope_unverified")
     info = root.stat()
     return hashlib.sha256(f"{root}\0{info.st_dev}\0{info.st_ino}".encode()).hexdigest()
