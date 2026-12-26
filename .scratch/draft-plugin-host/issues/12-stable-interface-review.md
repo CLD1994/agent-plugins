@@ -24,7 +24,7 @@ Design-Refs:
 Parent: .scratch/draft-plugin-host/map.md
 
 - [ ] 评审命令及参数、结果外壳、错误码、Wasm 导入与版本、包和回执的过渡规则；把确认结果收进接口契约。计划作者亲自对照提案、目标规格、技术设计和参考插件行为。对照[插件命令退出码](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#命令结果与退出码)与[核心命令退出码](../../../plugins/draft/docs/spec/operations/results.md#错误结果与退出码)，核实领域拒绝、参数非法及 I/O 故障的现有分类，确认是否统一；在接口约定确认前不改变数值及回执结构。
-- [ ] 确认[正式入口与旧回执的分工](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#查证与恢复)。将已确认的旧回执读取方式、哪些操作需要显式恢复、以及不再启动旧插件写成行为契约。验收用旧安装包生成的真实记录，对照已确认、未确认及没有回执三类结果。
+- [ ] 确认[回执查证](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#回执查证)与[插件操作恢复](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/operations/recovery.md#插件操作恢复)的分工。将已确认的旧回执读取方式、哪些操作需要显式恢复、以及不再启动旧插件写成行为契约。验收用旧安装包生成的真实记录，对照已确认、未确认及没有回执三类结果。
 - [ ] 按[批量写入查证 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#批量字段更新回执)分别验收：已写入返回批次与目标；证据不足返回未确认及原因；未找到回执返回查询错误，不推断写入状态。新旧磁盘记录通过同一输出契约查证，查询不修改原记录，不启动插件。
 - [ ] 收口普通 Markdown Wiki 准入、字段协议检查和核心调度；用不依赖 YAML 的插件与字段写入插件作对照。具体未登记根的支持条件、Hook 点位与失败处理确定后再完善任务。帮助、查证及预演保持自身约定。
 - [ ] 对照现有两页字段、来源核查、查询有结果、已核实为空、无提供方、歧义、不可用或执行失败、超时及恢复用例。使用计划发布的同一份安装包在 Linux、WSL2 和 Dev Container 核对，记录新旧入口及候选摘要。另确认正式发布范围、合并及迁移各自是否获准。

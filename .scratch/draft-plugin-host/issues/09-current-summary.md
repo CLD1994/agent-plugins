@@ -6,7 +6,7 @@
 
 **架构：** 复用现有 `invoke` 和 `receipt`。宿主负责运行、来源核验和提交；Agent 负责用 shell 读本文档引用的输出路径。
 
-**参考：** [插件规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/pages/editing.md) · [汇总规格](../../../plugins/draft/docs/proposals/reactive-conclusions/specs/conclusions-refresh.md)
+**参考：** [派生页发布](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/pages/publication.md) · [汇总规格](../../../plugins/draft/docs/proposals/reactive-conclusions/specs/conclusions-refresh.md)
 
 ## 全局约束
 

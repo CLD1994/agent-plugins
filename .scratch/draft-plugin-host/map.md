@@ -81,7 +81,7 @@ Tracker-State: open
 
 [任务 14：安装来源预算与卸载中断](issues/14-install-lifetime-boundaries.md)在正式冻结之前关闭已确认的生命周期问题。
 
-- 按[Wiki 与插件能力的适用范围](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/execution.md#适用范围)及[命令接口](../../plugins/draft/docs/proposals/plugin-host-interface/design.md#插件命令接口)复核公开行为。对照旧候选的持久回执，确认各项兼容查询不启动原插件。
+- 按[Wiki 与插件能力的适用范围](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/execution.md#适用范围)、[数据格式与操作条件](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/data-access.md#数据格式与操作条件)及[命令接口](../../plugins/draft/docs/proposals/plugin-host-interface/design.md#插件命令接口)复核公开行为。对照旧候选的持久回执，确认各项兼容查询不启动原插件。
 - 配置字段的具体编码、能力选择的承载格式、回执字段名和运行时预算数字由任务设计并在接口冻结前评审。若改变可观察行为，先回到目标规格讨论，不由测试夹具或执行者自行选择。
 - 在同一个 Wiki 禁用插件只停用该插件后续运行，Draft 核心操作仍可用。
 

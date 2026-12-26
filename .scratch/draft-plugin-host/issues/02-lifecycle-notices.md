@@ -5,7 +5,7 @@
 **目标：** 让管理动作和每种核心通知经真实入口正确工作。
 
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
-**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [使用管理规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/management.md) · [安装与卸载规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [插件事件](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/events.md) · [自动维护](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/maintenance.md) · [使用管理规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/management.md) · [安装与卸载规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
 
 ## 全局约束
 
