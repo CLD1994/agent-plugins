@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import json
 import os
 import stat
 from pathlib import Path
@@ -14,6 +15,7 @@ from draft.graph import (
     FORMAT_VERSION,
     MarkerState,
     is_external_destination,
+    marker_bytes,
     parse_marker_value,
     read_marker,
     read_marker_snapshot,
@@ -46,6 +48,46 @@ def test_parse_marker_value_accepts_exact_managed_root_state(
     assert state == MarkerState(
         version=FORMAT_VERSION, root_state=root_state, conclusions_state=conclusions_state
     )
+
+
+def test_new_yaml_registration_roundtrips_and_old_runtime_rejects_it() -> None:
+    from draft.graph import WikiPageProtocol
+
+    encoded = marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    decoded = json.loads(encoded)
+    state = parse_marker_value(decoded, MARKER, allow_yaml=True)
+    assert state.root_state is RootState.REGISTERED
+    assert state.page_protocol is WikiPageProtocol.YAML
+    assert marker_bytes(
+        state.root_state, state.conclusions_state, protocol=state.page_protocol
+    ) == encoded
+
+    with pytest.raises(DraftError) as caught:
+        parse_marker_value(decoded, MARKER)
+    assert caught.value.code == CheckCode.FORMAT_UNSUPPORTED.value
+
+
+def test_enabling_yaml_never_changes_the_protocol_of_an_existing_registration() -> None:
+    from draft.graph import WikiPageProtocol
+
+    encoded = marker_bytes(RootState.CANDIDATE)
+    original = parse_marker_value(json.loads(encoded), MARKER, allow_yaml=True)
+    assert original.page_protocol is WikiPageProtocol.BLOCKQUOTE
+    assert marker_bytes(original.root_state, original.conclusions_state) == encoded
+
+
+def test_yaml_registration_is_only_valid_for_an_explicitly_registered_root() -> None:
+    from draft.graph import WikiPageProtocol
+
+    with pytest.raises(DraftError) as write_error:
+        marker_bytes(RootState.CANDIDATE, protocol=WikiPageProtocol.YAML)
+    assert write_error.value.code == CheckCode.FORMAT_INVALID.value
+
+    decoded = json.loads(marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML))
+    decoded["root_state"] = "candidate"
+    with pytest.raises(DraftError) as read_error:
+        parse_marker_value(decoded, MARKER, allow_yaml=True)
+    assert read_error.value.code == CheckCode.FORMAT_INVALID.value
 
 
 def test_parse_marker_value_rejects_old_two_key_marker() -> None:

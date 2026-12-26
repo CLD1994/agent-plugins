@@ -743,3 +743,44 @@ def test_adopt_crash_after_marker_never_rolls_back(
 
     assert (root / ".draft/draft.json").read_bytes() == FINAL_MARKER_BYTES
     assert check_draft(root).errors == ()
+
+
+def test_yaml_registration_requires_opt_in_after_reopening(tmp_path: Path) -> None:
+    from draft.graph import WikiPageProtocol, marker_bytes, read_marker_snapshot
+
+    root = tmp_path / "yaml"
+    internal = root / ".draft"
+    internal.mkdir(parents=True)
+    encoded = marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    path = internal / "draft.json"
+    path.write_bytes(encoded)
+
+    opted_in = read_marker_snapshot(root, allow_yaml=True)
+    assert opted_in.state.page_protocol is WikiPageProtocol.YAML
+    assert opted_in.raw_bytes == encoded
+
+    with pytest.raises(DraftError) as error:
+        read_marker_snapshot(root)
+    assert error.value.code == "format.unsupported"
+    assert path.read_bytes() == encoded
+
+
+@pytest.mark.parametrize("command", ["check", "recover"])
+def test_existing_cli_does_not_treat_reserved_yaml_root_as_legacy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    from draft.graph import WikiPageProtocol, marker_bytes
+
+    root = tmp_path / "yaml"
+    internal = root / ".draft"
+    internal.mkdir(parents=True)
+    (internal / "draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    (root / "index.md").write_text("---\nstatus: closed\n---\n# 标题\n", encoding="utf-8")
+    before = snapshot_tree(root)
+
+    assert main([command, "--root", str(root), "--json"]) != 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]["code"] == "format.unsupported"
+    assert snapshot_tree(root) == before
