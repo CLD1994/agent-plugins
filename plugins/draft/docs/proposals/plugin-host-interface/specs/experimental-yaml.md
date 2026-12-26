@@ -19,11 +19,13 @@
 
 ## 安装、读取、写入和通知
 
-实验子命令挂在 `draft plugin` 下，调用时使用 `--experimental`。本实验接受声明 `pages.read` 的签名包，也接受同时声明 `pages.read` 和 `pages.metadata.write` 的签名包。维护者分别用 `grant --read` 和 `grant --write-metadata` 绑定页面范围；声明不等于授权。同时获得字段写入授权的插件，也可在获准的通知处理入口中提交字段批次。这一入口允许经授权查询能力与发布派生页。普通设置读取暂不开放给这个隔离 YAML 入口。
+实验子命令挂在 `draft plugin` 下，调用时使用 `--experimental`。本实验接受声明 `pages.read` 的签名包，也接受同时声明 `pages.read` 和 `pages.metadata.write` 的签名包。维护者分别用 `grant --read` 和 `grant --write-metadata` 绑定页面范围；声明不等于授权。同时获得字段写入授权的插件，也可在获准的通知处理入口中提交字段批次。这一入口允许经授权查询能力与发布派生页。读取页面、正文链接和普通 Wiki 设置也通过获准的公共接口提供。
 
 - `metadata_read(path_ptr, path_len, mode, out_ptr, capacity)`：`mode=0` 读取该插件在指定页面的自有字段，输出 UTF-8 JSON；`mode=1` 读取获准页面的完整字节。返回已写入输出缓冲区的字节数。读取事实由宿主记录，不能由插件填一份凭据替代；后来只读页头不会缩窄先前读过整页所形成的依据。
 - `metadata_update(ptr, len)`：提交 UTF-8 JSON 数组。每项恰含 `page` 和非空 `fields` 对象；页面不能重复，请求里没有所有者字段。每次调用最多提交一批。缺省上限为 16 页；维护者可用 `draft plugin metadata-limit --pages N --experimental --root <Wiki>` 将本机对此 Wiki 的限额设为 1–128 页。省略 `--pages` 时仅查当前上限。新命令读取新配置，超限整批不写，诊断返回请求页数与有效上限。Draft 根据已核验的调用身份确定所有者，并在同一次核心写入中重验各页写权和读取依据。代码返回的效果位置不是整次插件调用的结果；Agent 通过命令结果和回执查证。
 - 普通页面命令与字段批量写入只在核心确认后产生对应通知；一次操作合并交给同一个订阅者。Draft 按获准路径过滤通知，不把页头的引用当作正文改链。插件发起的字段写入不回送给该插件，其他获准订阅者照常收到。错过即时通知时，下次成功查询按现状补办，不重放原通知，也不回送给写入方。
+
+普通读取的 Wasm 函数、参数和受限链接投影见[任务 08](../../../../../../.scratch/draft-plugin-host/issues/08-yaml-read-surface.md#接口)。`draft plugin read-derived PLUGIN ENTRY PAGE --arguments JSON --invocation-id ID --root WIKI --experimental` 用于主动读取已核实的派生正文。来源没有变化就直接读；需要更新时仅在指定目标已确认写回后返回正文，核实失败不返回旧正文。自动回收和单条效果证据见[任务 10](../../../../../../.scratch/draft-plugin-host/issues/10-trash-discovery-and-effects.md#维护启用与入口)。
 
 ## 怎样查证一次批量写入
 
