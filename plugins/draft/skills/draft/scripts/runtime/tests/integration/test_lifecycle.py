@@ -1365,3 +1365,63 @@ def test_yaml_first_conclusion_generation_does_not_claim_existing_content(
     if product.exists():
         assert product.read_text() == "这是别人的页面。\n"
     assert marker_path.read_bytes() == marker.raw_bytes
+
+
+def test_yaml_move_does_not_mistake_a_prose_reference_for_parent_navigation(
+    tmp_path: Path,
+) -> None:
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.observations import graph_observations
+    from draft.operations import execute_plan
+    from draft.structure import plan_move
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    docs = {
+        "index.md": (
+            "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n"
+            "先看 [正文提到甲](pages/a.md)，再读其他说明。\n\n## 子主题\n"
+            "- [乙](pages/b.md)\n- [**甲**](pages/a.md)\n- [分区](pages/section/index.md)\n"
+        ),
+        "pages/a.md": "---\nstatus: confirmed\nparent: index.md\n---\n# 甲\n",
+        "pages/b.md": "---\nstatus: proposed\nparent: index.md\n---\n# 乙\n",
+        "pages/section/index.md": (
+            "---\nstatus: closed\nparent: index.md\nnote: 导航\n---\n# 分区\n\n"
+            "见 [正文引用甲](../a.md)。\n\n## 子主题\n- [丙](child.md)\n"
+        ),
+        "pages/section/child.md": (
+            "---\nstatus: proposed\nparent: pages/section/index.md\n---\n# 丙\n"
+        ),
+    }
+    for path, text in docs.items():
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+    marker = read_marker_snapshot(root, allow_yaml=True)
+    graph = load_graph(root, marker_state=marker.state)
+    assert graph.children[Path("index.md")] == (
+        Path("pages/b.md"),
+        Path("pages/a.md"),
+        Path("pages/section/index.md"),
+    )
+    old, new = Path("pages/a.md"), Path("pages/section/a.md")
+    plan = plan_move(
+        graph, old, new, marker=marker, observations=graph_observations(graph, marker=marker)
+    )
+    assert execute_plan(plan).phase is OperationPhase.COMPLETED
+    index = (root / "index.md").read_text()
+    assert "先看 [正文提到甲](pages/section/a.md)，再读其他说明。" in index
+    assert "- [**甲**]" not in index
+    section = (root / "pages/section/index.md").read_text()
+    assert "见 [正文引用甲](a.md)。" in section
+    assert "- [甲](a.md)" in section
+
+    from draft.checker import check_draft
+
+    (root / "pages/section/index.md").write_text(section.replace("- [甲](a.md)\n", ""))
+    assert "parent.navigation_missing" in {
+        issue.code for issue in check_draft(root, marker_state=marker.state).errors
+    }

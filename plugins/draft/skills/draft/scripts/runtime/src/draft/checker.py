@@ -222,7 +222,7 @@ def _body_links_to(graph: DraftGraph, source: Path) -> set[Path]:
         return set()
     relation_spans = {relation.link.whole_span for relation in page.relations}
     targets: set[Path] = set()
-    for link in page.links:
+    for link in graph.parent_navigation_links(source):
         if link.is_image or link.whole_span in relation_spans:
             continue
         try:

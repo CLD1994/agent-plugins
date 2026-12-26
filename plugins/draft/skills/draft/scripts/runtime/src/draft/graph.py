@@ -76,6 +76,15 @@ class DraftGraph:
         default_factory=lambda: dict[Path, "FrontmatterMetadata"]()
     )
 
+    yaml_navigation: Mapping[Path, tuple[MarkdownLink, ...]] = field(
+        default_factory=dict[Path, tuple[MarkdownLink, ...]]
+    )
+
+    def parent_navigation_links(self, path: Path) -> tuple[MarkdownLink, ...]:
+        if self.page_protocol is WikiPageProtocol.YAML:
+            return self.yaml_navigation.get(path, ())
+        return self.pages[path].links
+
     def page_digest(self, path: Path) -> str:
         """页面内容摘要：加载文本保留原始字节（含 \\r\\n），编码后即磁盘字节。"""
         return _sha256_hex(self.pages[path].text.encode("utf-8"))
@@ -391,6 +400,7 @@ class ManagedPageRead:
     document: PageDocument | None
     metadata: FrontmatterMetadata | None = None
     issues: tuple[CheckIssue, ...] = ()
+    navigation: tuple[MarkdownLink, ...] = ()
 
 
 def read_managed_page(protocol: WikiPageProtocol, relative: Path, text: str) -> ManagedPageRead:
@@ -406,7 +416,7 @@ def read_managed_page(protocol: WikiPageProtocol, relative: Path, text: str) -> 
     document = PageDocument(
         relative, contents.title, contents.metadata.status, (), contents.links, text
     )
-    return ManagedPageRead(document, contents.metadata)
+    return ManagedPageRead(document, contents.metadata, navigation=contents.navigation)
 
 
 def yaml_declared_relations(
@@ -434,6 +444,7 @@ def _load(
 
     pages: dict[Path, PageDocument] = {}
     yaml_metadata: dict[Path, FrontmatterMetadata] = {}
+    yaml_navigation: dict[Path, tuple[MarkdownLink, ...]] = {}
     for relative in managed_paths:
         try:
             # 解析与重写基于原始解码文本保留 \r\n：编码回 UTF-8 即磁盘原始字节，
@@ -449,6 +460,7 @@ def _load(
                 pages[relative] = parsed.document
             if parsed.metadata is not None:
                 yaml_metadata[relative] = parsed.metadata
+                yaml_navigation[relative] = parsed.navigation
         except (UnicodeDecodeError, OSError) as exc:
             issues.append(
                 CheckIssue(
@@ -592,7 +604,12 @@ def _load(
         positions: dict[Path, int] = {}
         document = pages.get(parent)
         if document is not None:
-            for link in document.links:
+            links = (
+                yaml_navigation.get(parent, ())
+                if protocol is WikiPageProtocol.YAML
+                else document.links
+            )
+            for link in links:
                 try:
                     target, _anchor = resolve_local_destination(parent, link.destination, root)
                 except DraftError:
@@ -611,6 +628,7 @@ def _load(
         root=root,
         page_protocol=protocol,
         yaml_metadata=yaml_metadata,
+        yaml_navigation=yaml_navigation,
         pages={path: pages[path] for path in sorted(pages)},
         parents={path: parents[path] for path in sorted(parents)},
         # children 已按父导航声明顺序排序；外层保持父键排序，条目顺序不变。
