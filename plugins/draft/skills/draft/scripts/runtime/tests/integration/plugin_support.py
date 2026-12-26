@@ -13,7 +13,9 @@ from typing import Any
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "plugin_host" / "counter"
 
 
-def cli(tmp_path: Path, *args: str, no_wasm: bool = False) -> subprocess.CompletedProcess[str]:
+def cli(
+    tmp_path: Path, *args: str, no_wasm: bool = False, guard: str = ""
+) -> subprocess.CompletedProcess[str]:
     script = (
         (
             "import sys\nclass NoWasm:\n"
@@ -28,7 +30,7 @@ def cli(tmp_path: Path, *args: str, no_wasm: bool = False) -> subprocess.Complet
         [
             sys.executable,
             "-c",
-            script + "from draft.cli import main; raise SystemExit(main())",
+            script + guard + "\nfrom draft.cli import main; raise SystemExit(main())",
             *args,
             "--json",
         ],

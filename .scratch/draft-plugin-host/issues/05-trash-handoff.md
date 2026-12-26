@@ -53,6 +53,46 @@ Blocked by:
 
 插件授权、单项受控辅助进程、三种断点的插件回执和旧路径互斥仍由下面的整项验收负责。
 
+## 当前独立实施：旧路径的只读交接查证
+
+基线 `f649ecd766589c8854cda364664acac8e052a891`。当前旧路径的
+`advance_trash_lifecycle` 和 `recover_interrupted_operations` 只消费自身 journal，
+不识别插件认领；`with_handoff_failure` 覆盖同一项的错误记录，日志没有独立 attempt
+序号。[运行时目标规格](../../../plugins/draft/docs/spec/runtime/lifecycle-and-handoff.md)
+要求外部交接期间持根锁，而[插件技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#运行隔离)
+要求等待期间不持 Wiki 写锁。
+现有代码不能证明释放锁后的跨路径互斥，因此本切片不增加交接入口、不启动辅助进程，
+也不改变旧库的期限、恢复、重试或清理策略。后续须先确定共同的单项认领与结果提交 owner，
+并覆盖旧自动入口、旧恢复和插件入口，才能启用新路径。
+
+先让 Agent 用**触发旧维护前已知的回收条目 ID** 查证现有记录：
+
+- 新建 `plugin_host/handoff_receipts.py`：
+  `inspect_builtin_handoff(wiki: Path, trash_id: str, expected: HandoffLookup | None) -> HandoffReceipt`。
+  复用现有 journal 解析、合法转换、包授权和只读包验证，不发布或恢复 journal。
+- `plugin_host/cli.py` 增加实验管理入口
+  `draft plugin handoff-receipt TRASH_ID --root WIKI --experimental [--expect JSON]`。
+  初次查证返回含 Wiki 身份、条目 ID、清单摘要和 payload 摘要的 `lookup`；调用方可在触发
+  旧维护前保存它。后续传回 `--expect` 时核对全部绑定，不依赖可能丢失的维护命令回复。
+- 结果明确标记为 `builtin_item`，只陈述该条目当前可核验的内置交接状态，不伪装成某次插件
+  调用或某个 attempt 的回执。旧日志不能恢复完整尝试历史，也不能证明“实际已发出”。
+- 新建 `tests/integration/test_plugin_handoff_receipts.py`；把现有适配器场景的隔离准备、
+  CLI 和独立读回提取到 `handoff_support.py`，供两组测试共用。断点只在测试子进程注入。
+
+| 当前可核验依据 | 查证结果 |
+| --- | --- |
+| 保留阶段，包有效，无待发布日志或交接错误记录 | `not_started`：截至该快照尚未进入内置交接；不是以后不交接的承诺。 |
+| 意图已记录、适配器报错、成功阶段尚未完整收尾，或存在合法待发布日志 | `unconfirmed`；不根据进程退出、文件移走或错误类型推断外部结果。 |
+| 完整 `completed` / `system_trash` 记录，无该项锁或待发布日志 | `confirmed`：既有核心协议已完成交接确认及收尾。 |
+| 过期清理记录 | `unconfirmed`：清理不证明系统回收成功。 |
+| 合法的创建中、回滚或已恢复阶段，本切片尚无对应交接结论 | `plugin.handoff_receipt_unavailable`，不当作损坏或成功。 |
+| 记录缺失、损坏、不是 Trash、查找依据不匹配或读取期间改变 | 明确错误，保留全部现场，不把缺失当作未发生。 |
+
+查询只读取指定条目的证据与根身份。即使需要恢复，也不获取写锁、不启动 Wasm、外部
+适配器、子进程、维护或重试。新提供方路径的逐次回执、短时辅助进程与平台能力拒绝仍待
+后续接入；独立只读查证不能替代下面的完整验收，也不声称补齐运行时目标规格的
+`authorized` / `prepared` / `accepted` / `unknown` 和独立 attempt 协议。
+
 ## 步骤与验收
 
 - [ ] 用临时条目确认真实适配器成功交接；无授权、任意路径及平台无法确认能力一律不发起。普通页面移入 Draft 自管回收站仍不需要插件。
@@ -61,6 +101,43 @@ Blocked by:
 - [ ] 运行 `uv run --project plugins/draft/skills/draft/scripts/runtime --locked pytest plugins/draft/skills/draft/scripts/runtime/tests/integration/test_plugin_handoff.py -q`。替身用于控制故障时点；记录实际成功交接的系统、适配器和独立读回。真实用户文件不参与；提交。
 
 ## Comments
+
+2026-12-17（UTC）：从 `f649ecd766589c8854cda364664acac8e052a891` 继续，按“互斥未证明时
+只做查证”的授权交付上述实验入口。Cloud Linux x86_64 / Python 3.12.14 /
+Send2Trash 2.1.0；查证阶段不加载 Wasmtime。样本在登记的临时 Wiki 内，系统回收使用
+独立 `XDG_DATA_HOME`，本机插件状态使用独立 `XDG_STATE_HOME`。
+
+新增 22 项 CLI 集成用例和 27 项纯解析用例。调用方在旧维护命令前保存 `lookup`，分别在
+意图写入前、待发布意图、适配器前后、成功记录后、完成日志可见但尚未耐久，以及回复
+输出时终止进程。新进程用原依据重复查证，返回未进入、未确认或已确认；已接收的包通过
+独立读取 `.trashinfo` 和完整字节核验。即使系统已接收包，适配器随后报错、或旧策略完成
+过期清理，查证也保持未确认。它不把这些结果解释成失败无副作用或成功交接。
+
+另核对复制 Wiki、换条目或摘要不匹配，读取期间推进，损坏和符号链接证据，以及合法的
+未完成创建和已恢复状态。所有查询均保留现场；测试在查询进程禁止 Wasm、子进程、写锁、
+日志发布、维护、恢复和外部适配器。合法待发布记录不能掩盖当前记录自身的语义错误。
+
+在运行时项目目录使用 `UV_CACHE_DIR=/workspace/.cache/uv uv run --locked` 执行：
+
+- `pytest tests/unit -q`：1,109 项及 2 个子测试通过。
+- `pytest tests/integration/test_plugin_handoff_receipts.py tests/unit/test_plugin_handoff_receipts.py -q`：
+  49 项通过；上面的单元总数已含其中 27 项，不重复计数。
+- 共用隔离准备后的 `test_plugin_handoff_adapter.py` 原 3 项通过，没有跳过。
+- 插件计数、清单、启停、通知、维护、设置、多页边界、能力发现，以及
+  `test_trash_lifecycle.py`、`test_trash_package.py`：266 项通过。复核命令如下。
+- `pytest tests/integration/test_plugin_distribution.py -q`：1 项通过。重新构建的 wheel
+  经独立冷 uv 缓存安装，在无源码工作树的目录完成真实 Wasm 计数链路，并查证和重复查证
+  新回收条目。Wasmtime 51.0.0 用于既有计数验收，不代表 Wasm 回收交接已接通。
+
+```bash
+uv run --locked pytest \
+  tests/integration/test_plugin_{counter,manifest,lifecycle,notices,maintenance,settings,metadata_boundary,capabilities}.py \
+  tests/integration/test_trash_{lifecycle,package}.py -q
+```
+
+本次修改的 8 个 Python 文件均通过 Ruff、格式检查和 Pyright（0 errors / 0 warnings）。
+未重复整个核心集成树、适配层、其他平台或任务 06 发布门禁；完整插件交接仍受正文中的
+互斥与锁契约缺口阻断，辅助进程、逐次回执、平台拒绝和 Wasm 授权交接未交付。
 
 2026-12-17（UTC）：以 `d1a0903f41eaa991f50ed4c6369f7a81259a9d58` 为基线，按后续授权
 独立验证回收适配器，未改变整项依赖和生产路径。Cloud Linux x86_64 / Python 3.12.14 /

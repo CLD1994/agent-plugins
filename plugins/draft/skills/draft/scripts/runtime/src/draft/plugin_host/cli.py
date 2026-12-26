@@ -35,6 +35,7 @@ def add_commands(
         "receipt",
         "capabilities",
         "select-capability",
+        "handoff-receipt",
     ):
         parser = subparsers.add_parser(name, parents=[shared], help=f"实验插件入口：{name}")
         parser.add_argument("--root", help="隔离的已登记 Wiki")
@@ -44,6 +45,9 @@ def add_commands(
             parser.add_argument("--publisher-key", type=Path, required=True)
         elif name == "receipt":
             parser.add_argument("invocation_id")
+        elif name == "handoff-receipt":
+            parser.add_argument("trash_id", help="触发旧维护前已知的回收条目 ID")
+            parser.add_argument("--expect", help="操作前保存的 lookup JSON，用于核对条目与 Wiki")
         elif name != "commands":
             parser.add_argument("plugin_id")
         if name == "grant":
@@ -93,6 +97,12 @@ def run(
         }, 0
     if action == "receipt":
         return asdict(registry.read_receipt(root, args.invocation_id)), 0
+    if action == "handoff-receipt":
+        from draft.plugin_host.handoff_receipts import inspect_builtin_handoff, parse_handoff_lookup
+
+        expected = None if args.expect is None else parse_handoff_lookup(args.expect)
+        receipt = inspect_builtin_handoff(root, args.trash_id, expected)
+        return {"result_type": "plugin_handoff_receipt", **asdict(receipt)}, 0
     if action in ("capabilities", "select-capability"):
         from draft.plugin_host.capabilities import discover_capability, select_capability
 

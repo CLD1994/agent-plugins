@@ -138,6 +138,28 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
     assert len(moved["plugin_runs"]) == 1
     removed = command("trash", "pages/d.md", "--root", str(wiki))
     assert (wiki / "pages/count.md").read_text().endswith("2\n")
+    retained = command(
+        "plugin",
+        "handoff-receipt",
+        removed["operation_id"],
+        "--root",
+        str(wiki),
+        "--experimental",
+    )
+    assert retained["status"] == "not_started" and retained["scope"] == "builtin_item"
+    assert (
+        command(
+            "plugin",
+            "handoff-receipt",
+            removed["operation_id"],
+            "--expect",
+            json.dumps(retained["lookup"]),
+            "--root",
+            str(wiki),
+            "--experimental",
+        )
+        == retained
+    )
     restored = command("restore", removed["operation_id"], "--root", str(wiki))
     assert len(restored["plugin_runs"]) == 1
     assert (wiki / "pages/count.md").read_text().endswith("3\n")
