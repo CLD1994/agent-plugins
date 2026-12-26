@@ -82,6 +82,18 @@ Agent 用回执决定能否继续依赖这批写入，或是否需要等待和�
 
 正式交接查证只读插件尝试，不能在没查到时改查旧内置条目，否则会把不同证据回答成同一操作。旧内置查证继续使用原实验兼容入口，支持 `--expect`；它不生成尝试编号。实验形式继续返回原字段。本节只收口查证，不改变安装、卸载、恢复或交接动作。
 
+### 调用总回执与单次发布恢复
+
+`receipt INVOCATION` 查原调用，返回 `invocation_id`、`plugin_id`、`status` 和 `effects`。若记录了运行错误，加 `error.code`；运行失败不改变任何已经核实的效果。只读查询不返回正文，不重新运行插件，不恢复操作。找不到调用时返回查询错误 `plugin.receipt_missing`，不返回效果。
+
+| 效果 | 返回及判断 |
+| --- | --- |
+| 派生页发布 `kind: publication` | `operation_id`、`target`、`status`。有文件提交证据但归属未确认时仍返回 `unconfirmed`，附 `reason: file_write_confirmed`；有回滚证据时为 `rolled_back`；其他未确认效果附 `insufficient_evidence`。只有 `published` 表示该次发布已确认。 |
+| 批量页头写入 `kind: metadata` | 同单批查证的字段：`operation_id`、`targets`、`status`，需要时加 `reason`。已核实的完成、回滚和未改可以直接报告，不另返回一份证据列表。 |
+| 插件回收交接 `kind: trash_handoff` | `trash_id`、`attempt`、`status`，与该次交接的只读证据一致。 |
+
+`recover-publication INVOCATION OPERATION` 仅恢复该次发布的归属记录，沿用当前的安装、授权和文件身份检查，不改页面正文。成功只返回这次发布的 `operation_id`、`target`、`status`。重复恢复已确认的操作不会重写。目标被替换、权限不够或证据不足时，返回 `error.code`，不返回猜测的结果。带 `--experimental` 的入口保留原输出。
+
 ## 评审之后
 
 先关闭[对抗评审](adversarial-interface-review.md)的阻断项，确认三来源的安装契约、正式命令、导入模块与过渡规则。再按[任务 12](../../../../../../.scratch/draft-plugin-host/issues/12-stable-interface-review.md)把它们变成同包验收：已登记 YAML 正向；旧格式和未登记根反向；旧日用核心行为回归。贴上可重新核验的候选包与命令证据后，才可提出冻结和发布。
