@@ -1201,3 +1201,63 @@ def test_yaml_trash_restore_keeps_document_and_reverses_hub_remap(
         assert not (root / leaf).exists() and (root / hub).exists()
         assert graph.relations[RelationCode.DEPENDS_ON][0][1] == hub
         assert graph.body_resources[ref][0].link.destination == "group/index.md"
+
+
+def test_yaml_conclusions_render_preserves_membership_and_orders_challengers(
+    tmp_path: Path,
+) -> None:
+    from draft.conclusions import render_yaml_conclusions
+    from draft.graph import WikiPageProtocol, load_graph, marker_bytes, read_marker_snapshot
+    from draft.vocabulary import StatusCode
+    from draft.yaml_page_io import read_yaml_page
+
+    root = tmp_path / "yaml"
+    initialize(root)
+    (root / ".draft/draft.json").write_bytes(
+        marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML)
+    )
+    (root / "index.md").write_text(
+        "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n## 子主题\n"
+        "- [先确认](pages/first.md)\n- [结论](pages/result.md)\n"
+        "- [来源甲](pages/a.md)\n- [来源乙](pages/b.md)\n",
+        encoding="utf-8",
+    )
+    docs = {
+        "first": "status: confirmed\nparent: index.md\n---\n# 先确认\n",
+        "result": (
+            "status: confirmed\nparent: index.md\nrelations:\n"
+            "  - type: challenged_by\n    target: pages/b.md\n"
+            "  - type: challenged_by\n    target: pages/a.md\n---\n# 结论\n"
+        ),
+        "a": (
+            "status: proposed\nparent: index.md\nrelations:\n"
+            "  - type: challenges\n    target: pages/result.md\n---\n# 来源甲\n"
+        ),
+        "b": (
+            "status: proposed\nparent: index.md\nrelations:\n"
+            "  - type: challenges\n    target: pages/result.md\n---\n# 来源乙\n"
+        ),
+    }
+    for name, text in docs.items():
+        (root / "pages" / f"{name}.md").write_text("---\n" + text, encoding="utf-8")
+    marker = read_marker_snapshot(root, allow_yaml=True)
+    graph = load_graph(root, marker_state=marker.state)
+    result = read_yaml_page(Path("conclusions.md"), render_yaml_conclusions(graph))
+
+    assert result.metadata is not None and result.metadata.status.code is StatusCode.PROPOSED
+    assert result.metadata.parent == Path("index.md") and not result.metadata.relations
+    assert result.body is not None
+    assert result.body.splitlines() == [
+        "# 结论汇总",
+        "",
+        "## 已确认结论",
+        "",
+        "- [先确认](pages/first.md)",
+        "- [结论](pages/result.md)",
+        "",
+        "## 受质疑结论",
+        "",
+        "- [结论](pages/result.md)",
+        "  - [来源甲](pages/a.md)",
+        "  - [来源乙](pages/b.md)",
+    ]

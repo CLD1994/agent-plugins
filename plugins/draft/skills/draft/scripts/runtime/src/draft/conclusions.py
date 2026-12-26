@@ -327,6 +327,42 @@ def _render_conclusions(graph: ConclusionsView, confirmed: tuple[Path, ...]) -> 
     return "\n".join(lines) + "\n"
 
 
+def render_yaml_conclusions(graph: DraftGraph) -> str:
+    """投影已确认页面和质疑来源，不改变现有关系或成员资格。"""
+    from draft.frontmatter import FrontmatterMetadata
+    from draft.models import StatusValue
+    from draft.paths import relative_markdown_destination
+    from draft.visible_text import escape_visible_text
+    from draft.yaml_page_io import make_yaml_page
+
+    confirmed = _confirmed_pages(graph)
+    members = frozenset(confirmed)
+    challengers: dict[Path, list[Path]] = {}
+    for conclusion, challenger, _line in graph.relations.get(RelationCode.CHALLENGED_BY, ()):
+        if conclusion in members:
+            challengers.setdefault(conclusion, []).append(challenger)
+
+    def entry(path: Path, *, indent: str = "") -> str:
+        title = escape_visible_text(graph.pages[path].title)
+        destination = relative_markdown_destination(CONCLUSIONS_PAGE, path, None)
+        return f"{indent}- [{title}]({destination})"
+
+    def section(heading: str, lines: list[str]) -> str:
+        return f"{heading}\n\n" + ("\n".join(lines) + "\n" if lines else "")
+
+    disputed: list[str] = []
+    for conclusion in confirmed:
+        sources = challengers.get(conclusion)
+        if sources:
+            disputed.append(entry(conclusion))
+            disputed.extend(entry(path, indent="  ") for path in sorted(sources, key=Path.as_posix))
+    confirmed_body = section(CONCLUSIONS_HEADING, [entry(path) for path in confirmed])
+    separator = "\n" if confirmed else ""
+    body = "\n" + confirmed_body + separator + section("## 受质疑结论", disputed)
+    metadata = FrontmatterMetadata(StatusValue(StatusCode.PROPOSED, None), ROOT_PAGE, ())
+    return make_yaml_page(CONCLUSIONS_PAGE, metadata, CONCLUSIONS_TITLE, body)
+
+
 def _render_conclusions_entry(page: Path, title: str) -> str:
     """生成单条结论条目：标题经与导航同一转义边界编码，解析标签必须还原为原始标题。"""
     from draft.errors import DraftError
