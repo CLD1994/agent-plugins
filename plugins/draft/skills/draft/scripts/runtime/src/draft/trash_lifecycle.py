@@ -55,6 +55,7 @@ from draft.operations import (
     resolve_journal_pending,
     sha256_bytes,
     validate_operation_id,
+    verify_operation_page_format,
     with_metadata,
     with_phase,
     write_journal,
@@ -1076,6 +1077,7 @@ def recover_interrupted_operations(
             )
         # Snapshot parsing only establishes the locked operation's raw existence; graph
         # classification still precedes every relation/material decision below.
+        verify_operation_page_format(resolved, journal.metadata)
         read_restore_trash_relation(resolved, locked)
         if journal.kind is OperationKind.RESTORE:
             results.append(_recover_locked_restore(resolved, journal))
