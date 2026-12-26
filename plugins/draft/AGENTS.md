@@ -93,6 +93,11 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 复制后重新安装与授权、设置来源变化、当前权限，以及卸载保留设置和恢复证据。
 当前实验只验收 Wiki 相对路径设置；通用缓存登记与清理仍由任务 02 维护边界。
 
+能力声明、授权和选择的静态验收在 `test_plugin_capabilities.py`，样本位于
+`tests/fixtures/plugin_host/capabilities/`。发现和静态帮助不加载 Wasmtime，也不消费维护待办；
+只有当前启用、授权和主版本均匹配的提供方可以出现在结果中。该组测试不证明插件间查询、
+第二跳拒绝或关系汇总已交付；这些仍由任务 04 维护验收。
+
 `test_plugin_metadata_boundary.py` 用旧关系 CLI 和真实 Wasm 验证现有多页确认、进程中断
 恢复及移页兼容。它不代表插件字段批量更新或新页头格式已接入；任务 03 单独维护这些验收。
 
