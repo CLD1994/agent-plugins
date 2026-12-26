@@ -69,3 +69,65 @@ def invoke(
         "--invocation-id",
         invocation_id or uuid.uuid4().hex,
     )
+
+
+KINDS = (
+    "page.created",
+    "page.updated",
+    "page.moved",
+    "page.trashed",
+    "page.restored",
+    "links.changed",
+)
+
+
+def install_recorder(
+    tmp_path: Path,
+    root: Path,
+    *,
+    subscriptions: tuple[str, ...] = KINDS,
+    reads: tuple[str, ...] = ("pages", "index.md"),
+) -> str:
+    declaration = json.loads((FIXTURE / "manifest.json").read_text())
+    declaration["name"] = "notice-recorder"
+    declaration["runtime"]["subscriptions"] = subscriptions
+    declaration["runtime"]["notification"]["arguments"]["target"] = "pages/notices.md"
+    manifest = tmp_path / "recorder-manifest.json"
+    manifest.write_text(json.dumps(declaration))
+    package = tmp_path / "recorder"
+    subprocess.run(
+        [
+            sys.executable,
+            str(FIXTURE / "build.py"),
+            str(package),
+            "--wat",
+            str(FIXTURE / "notices.wat"),
+            "--manifest",
+            str(manifest),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    plugin_id = manage(
+        tmp_path, root, "install", str(package), "--publisher-key", str(package / "publisher.pub")
+    )["plugin_id"]
+    manage(tmp_path, root, "enable", plugin_id)
+    grant = [argument for scope in reads for argument in ("--read", scope)]
+    manage(tmp_path, root, "grant", plugin_id, *grant, "--publish", "pages/notices.md")
+    return plugin_id
+
+
+def delivered(root: Path, response: dict[str, Any]) -> list[dict[str, str]]:
+    assert len(response["plugin_runs"]) == 1
+    run = response["plugin_runs"][0]
+    assert run["status"] == "completed", run
+    assert len(run["effects"]) == 1 and run["effects"][0]["status"] == "published"
+    guest = json.loads((root / "pages/notices.md").read_text().splitlines()[-1])
+    assert guest["invocation_id"] == run["invocation_id"]
+    assert guest["notices"] == run["notices"]
+    assert len({notice["operation_id"] for notice in guest["notices"]}) == 1
+    assert len({(notice["kind"], notice["path"]) for notice in guest["notices"]}) == len(
+        guest["notices"]
+    )
+    assert all(set(notice) == {"operation_id", "kind", "path"} for notice in guest["notices"])
+    return guest["notices"]
