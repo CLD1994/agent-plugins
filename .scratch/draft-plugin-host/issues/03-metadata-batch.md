@@ -43,7 +43,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ## 接口与调用约定
 
-接口以[目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#派生输出与冲突)和[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/wasm-call-contract.md)为依据。复跑既有隔离候选时，可查[该版本的实验调用说明](https://github.com/CLD1994/agent-plugins/blob/441e4cba99a5a60c995878c10182060c626619f1/plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
+接口以[目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md#派生输出与冲突)和[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#wasm-调用接口)为依据。复跑既有隔离候选时，可查[该版本的实验调用说明](https://github.com/CLD1994/agent-plugins/blob/441e4cba99a5a60c995878c10182060c626619f1/plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)。请求只携带目标及候选字段；读取凭据和插件身份由宿主保存。整批只产生一项效果。
 
 ### 批量写入的执行路径
 

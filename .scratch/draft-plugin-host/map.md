@@ -6,7 +6,7 @@
 
 **架构：** 宿主按扩展点、命令与授权调度 Wasm。核心核验前置拒绝与修改请求，在确认写入后发布通用通知；插件经受限接口操作。对无法可靠限时的获准外部动作采用受控辅助进程，保留可只读查证的回执。
 
-**参考：** [提案](../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [命令接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md) · [Wasm 接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/wasm-call-contract.md)
+**参考：** [提案](../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-host.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [命令接口](../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugin-cli.md)
 
 Status: needs-info
 Tracker-State: open

@@ -103,7 +103,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ### 可独立实施：先核对能力查询的输出区间
 
-- [ ] 按[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/wasm-call-contract.md#调用约定)，在 `runner.py` 的 `capability_query` 中先核对输出范围，再进入只读能力转交。容量为 0 时也拒绝；已知没有空间时不消耗提供方的运行机会。非零且有效但装不下实际结果时，仍报缓冲不足，不返回部分 JSON。
+- [ ] 按[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#调用约定)，在 `runner.py` 的 `capability_query` 中先核对输出范围，再进入只读能力转交。容量为 0 时也拒绝；已知没有空间时不消耗提供方的运行机会。非零且有效但装不下实际结果时，仍报缓冲不足，不返回部分 JSON。
 - [ ] 在隔离 Wiki 的签名插件集成测试用无效输出区间、零容量、有效但过小的容量和足够容量作对照。用宿主转交计数区分是否调用提供方，不改变授权、通知、文件或回执。保留实例化阶段的已有检查。
 - [ ] 从新旧安装包运行对照和相关回归。导入模块名称、包格式、安装及自动调度的正式门禁不在本切片切换。
 

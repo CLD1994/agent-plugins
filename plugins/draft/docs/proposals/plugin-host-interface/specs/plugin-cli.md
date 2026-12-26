@@ -1,6 +1,6 @@
 # Draft 插件命令与结果
 
-[插件行为规格](plugin-host.md) · [Wasm 接口](wasm-call-contract.md)
+[插件行为规格](plugin-host.md)
 
 ## 使用插件
 
