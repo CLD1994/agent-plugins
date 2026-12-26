@@ -239,15 +239,24 @@ def _check_parents(graph: DraftGraph) -> list[CheckIssue]:
     single_edges = {source: targets for source, targets in parent_edges.items()}
 
     for path, page in graph.pages.items():
-        declared = [relation for relation in page.relations if relation.code is RelationCode.PARENT]
+        header = graph.yaml_metadata.get(path)
+        declared = (
+            [
+                relation.link.line
+                for relation in page.relations
+                if relation.code is RelationCode.PARENT
+            ]
+            if header is None
+            else ([header.parent_line] if header.parent is not None else [])
+        )
         if path == ROOT_PAGE:
             if declared:
-                issues.append(_error(CheckCode.PARENT_ROOT_DECLARED, path, declared[0].link.line))
+                issues.append(_error(CheckCode.PARENT_ROOT_DECLARED, path, declared[0]))
             continue
         if not declared:
             issues.append(_error(CheckCode.PARENT_MISSING, path))
         elif len(declared) > 1:
-            issues.append(_error(CheckCode.PARENT_MULTIPLE, path, declared[1].link.line))
+            issues.append(_error(CheckCode.PARENT_MULTIPLE, path, declared[1]))
         elif len(single_edges.get(path, ())) == 1:
             physical = physical_parent(path)
             declared_target = single_edges[path][0]
@@ -256,7 +265,7 @@ def _check_parents(graph: DraftGraph) -> list[CheckIssue]:
                     _error(
                         CheckCode.LAYOUT_PARENT_MISMATCH,
                         path,
-                        declared[0].link.line,
+                        declared[0],
                         declared_target.as_posix(),
                         physical.as_posix(),
                     )
@@ -337,13 +346,24 @@ def _check_replacements(graph: DraftGraph) -> list[CheckIssue]:
                 )
             )
     for path, page in graph.pages.items():
-        superseded_by_relations = [
-            relation for relation in page.relations if relation.code is RelationCode.SUPERSEDED_BY
-        ]
+        header = graph.yaml_metadata.get(path)
+        superseded_by_relations = (
+            [
+                relation.link.line
+                for relation in page.relations
+                if relation.code is RelationCode.SUPERSEDED_BY
+            ]
+            if header is None
+            else [
+                relation.line
+                for relation in header.relations
+                if relation.code is RelationCode.SUPERSEDED_BY
+            ]
+        )
         declares_superseded_by = bool(superseded_by_relations)
         is_superseded = page.status.code is StatusCode.SUPERSEDED
         if declares_superseded_by and not is_superseded:
-            line = min(relation.link.line for relation in superseded_by_relations)
+            line = min(superseded_by_relations)
             issues.append(
                 _error(
                     CheckCode.REPLACEMENT_STATUS_MISMATCH,
