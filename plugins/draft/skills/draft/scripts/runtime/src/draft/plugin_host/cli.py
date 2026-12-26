@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
+from draft.confirmed_changes import ConfirmedWrite, changes_for_write
 from draft.errors import DraftError
 from draft.paths import FilesystemProbe, select_managed_root
 from draft.plugin_host import registry
@@ -96,7 +97,7 @@ def run(
     return {"result_type": "plugin_registration", "action": action, "plugin_id": args.plugin_id}, 0
 
 
-def after_changes(root: Path, changes: tuple[dict[str, str], ...]) -> list[dict[str, object]]:
+def after_changes(root: Path, changes: tuple[ConfirmedWrite, ...]) -> list[dict[str, object]]:
     # Existing commands remain independent of plugin configuration failures.
     if not changes:
         return []
@@ -110,8 +111,14 @@ def after_changes(root: Path, changes: tuple[dict[str, str], ...]) -> list[dict[
             return []
         from draft.plugin_host.service import dispatch_notices
 
-        return [asdict(outcome) for outcome in dispatch_notices(root, changes)]
-    except (DraftError, OSError, sqlite3.Error) as error:
+        return [
+            asdict(outcome)
+            for write in changes
+            for outcome in dispatch_notices(
+                root, tuple(asdict(change) for change in changes_for_write(write))
+            )
+        ]
+    except (DraftError, OSError, sqlite3.Error, UnicodeError) as error:
         return [
             {
                 "status": RunStatus.FAILED,

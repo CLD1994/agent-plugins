@@ -6,7 +6,7 @@
   "runtime": {
     "abi": "draft_experimental_1",
     "required_capabilities": ["pages.read", "derived.publish"],
-    "subscriptions": ["page.created", "page.updated"],
+    "subscriptions": ["page.created", "page.updated", "page.moved", "page.trashed", "page.restored", "links.changed"],
     "notification": {"command": "refresh", "arguments": {"topic":"pages","target":"pages/count.md"}}
   }
 }

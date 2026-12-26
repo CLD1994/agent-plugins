@@ -1674,7 +1674,7 @@ def main(
     if root is not None and changes:
         from draft.plugin_host.cli import after_changes
 
-        runs = after_changes(root, tuple(asdict(change) for change in changes))
+        runs = after_changes(root, tuple(changes))
         if runs:
             payload["plugin_runs"] = runs
             human += "\n插件结果：" + json.dumps(runs, ensure_ascii=False)
