@@ -1301,7 +1301,7 @@ def test_yaml_conclusions_publish_repair_and_move_in_one_protocol(
         )
     )
     index.write_text(navigation)
-    assert {"conclusions.shape_invalid", "conclusions.navigation_invalid"} <= {
+    assert {"conclusions.shape_invalid", "navigation.invalid"} <= {
         issue.code for issue in check_draft(root, marker_state=marker.state).issues
     }
     graph = load_graph(root, marker_state=marker.state)
@@ -1354,9 +1354,9 @@ def test_yaml_first_conclusion_generation_does_not_claim_existing_content(
     marker_path = root / ".draft/draft.json"
     marker_path.write_bytes(marker_bytes(RootState.REGISTERED, protocol=WikiPageProtocol.YAML))
     index_path = root / "index.md"
-    index = "---\nstatus: closed\nnote: 导航\n---\n# 入口\n"
+    index = "---\nstatus: closed\nnote: 导航\n---\n# 入口\n\n## 子主题\n"
     if collision == "navigation":
-        index += "\n## 子主题\n- [已有条目](conclusions.md)\n"
+        index += "- [已有条目](conclusions.md)\n"
     index_path.write_text(index)
     product = root / "conclusions.md"
     if collision == "file":
@@ -1432,8 +1432,8 @@ def test_yaml_move_does_not_mistake_a_prose_reference_for_parent_navigation(
     from draft.checker import check_draft
 
     (root / "pages/section/index.md").write_text(section.replace("- [甲](a.md)\n", ""))
-    assert "parent.navigation_missing" in {
-        issue.code for issue in check_draft(root, marker_state=marker.state).errors
+    assert ("navigation.invalid", ("child_missing",)) in {
+        (issue.code, issue.details) for issue in check_draft(root, marker_state=marker.state).errors
     }
 
 
