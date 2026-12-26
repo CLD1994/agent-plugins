@@ -5,6 +5,7 @@ Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/operations/recovery.md
   - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/maintenance.md
   - plugins/draft/docs/spec/trash/remove.md
   - plugins/draft/docs/spec/trash/restore.md
   - plugins/draft/docs/spec/trash/retention.md

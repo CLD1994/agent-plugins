@@ -10,7 +10,7 @@
 
    目标：为待保留内容准备一个从空现场开始的 candidate 根，保留来源内容作为输入。
 
-   读取：[Draft 根生命周期](../../../docs/spec/wiki.md) 与 [初始化与平台前置](../../../docs/spec/wiki.md#创建受管-wiki)。
+   读取：[Draft 根生命周期](../../../docs/spec/wiki/index.md) 与 [初始化与平台前置](../../../docs/spec/wiki/creation.md#创建条件)。
 
    完成标准：candidate 根的建立动作已由链接 owner 成功确认并完成必要复核；已认证事实若证明无需动作，则已明确记录跳过。
 
@@ -58,7 +58,7 @@
 
    目标：在迁移内容、结构和检查事实都准备好后，按生命周期与准入 owner 处理 candidate 的登记；结果和失败处理以 owner 为准。
 
-   读取：[Draft 根生命周期](../../../docs/spec/wiki.md)、[准入与操作计划](../../../docs/spec/operations/execution.md) 与 [Check 门禁与副作用](../../../docs/spec/check.md#写入前的完整检查)。
+   读取：[登记受管 Wiki](../../../docs/spec/wiki/registration.md)、[准入与操作计划](../../../docs/spec/operations/execution.md) 与 [Check 门禁与副作用](../../../docs/spec/check.md#写入前的完整检查)。
 
    完成标准：candidate→registered 的根状态转换已由生命周期与准入 owner 成功确认并完成必要复核；未成功确认时迁移未完成。
 

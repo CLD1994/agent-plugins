@@ -30,13 +30,13 @@ uvx --isolated --from "<skill_root>/scripts/runtime" draft COMMAND ...
 - `generate-conclusions` 按需生成结论快照；`trash`、`restore` 管理回收与恢复。
 - `notify files-changed` 接收外部批量编辑稳定后的变更通知；`recover` 显式收敛 pending 现场。
 
-命令的封闭 request、mode、根选择和结果 ABI 见 [运行时公共接口](../../docs/spec/delivery.md)。命令帮助只用于确认当前安装的入口拼写，不替代 owner 规则。
+命令的请求字段、执行模式和根选择见 [公开命令与请求](../../docs/spec/operations/requests.md)，结果格式见 [操作结果与错误](../../docs/spec/operations/results.md)。命令帮助只用于确认当前安装的入口拼写，不替代 owner 规则。
 
 ## 根与入口边界
 
 - 新讨论使用 `draft init ROOT`；需要整理内容时，使用独立的空目录 `draft init --candidate CANDIDATE_ROOT`。初始化目标必须满足当前 owner 的空现场规则；来源内容不会原地接管为 candidate。
-- 除 `init` 外，使用 `--root ROOT` 选择根；缺省选择由 runtime 完成。根选择、candidate/registered 转换和初始化边界见 [Draft 根生命周期](../../docs/spec/wiki.md) 与 [初始化与平台前置](../../docs/spec/wiki.md#创建受管-wiki)。
-- `adopt` 用于将 candidate 根登记为 registered；登记资格、提交结果和失败处理读取 [准入与操作计划](../../docs/spec/operations/execution.md) 与 [Draft 根生命周期](../../docs/spec/wiki.md)。
+- 除 `init` 外，使用 `--root ROOT` 选择根；缺省选择由 runtime 完成。根选择、candidate/registered 转换和初始化边界见 [Draft 根生命周期](../../docs/spec/wiki/index.md) 与 [初始化与平台前置](../../docs/spec/wiki/creation.md#创建条件)。
+- `adopt` 用于将 candidate 根登记为 registered；登记资格、提交结果和失败处理读取 [准入与操作计划](../../docs/spec/operations/execution.md) 与 [登记受管 Wiki](../../docs/spec/wiki/registration.md)。
 - 写入前读取相应领域 owner，确认所需事实已经认证；根处于待恢复现场或事实无法认证时保留现场，并转到 [显式恢复](../../docs/spec/operations/recovery.md) 或对应的错误 owner。
 
 ## 日常维护
@@ -62,7 +62,7 @@ uvx --isolated --from "<skill_root>/scripts/runtime" draft COMMAND ...
 
 ## 查询与结论
 
-用 `draft query page --root ROOT PAGE` 做路由；需要 links/backlinks、relations、status、recoverable 或 check 时按 [交付与公开入口](../../docs/spec/delivery.md)选择入口。查询的来源范围、结果集合、分页和不完整事实处理统一由该 owner 拥有。
+用 `draft query page --root ROOT PAGE` 做路由；需要 links/backlinks、relations、status、recoverable 或 check 时按 [公开命令与请求](../../docs/spec/operations/requests.md)选择入口。集合、分页和不完整事实处理遵循[公共查询约定](../../docs/spec/operations/queries.md)，来源范围按各查询能力定义。
 
 结果投影、JSON 编码、错误 envelope 和 notification 统一由 [公共结果、错误与可观测性](../../docs/spec/operations/results.md) 拥有。
 

@@ -26,7 +26,7 @@ Draft 可以检查受管 Wiki 的页面格式、层级与导航、状态、关�
 | `page.frontmatter_invalid` | `error` | `invalid_value_type` | `note` 是非 null 的非字符串值、`parent` 不是字符串，或 `relations` 外层不是列表；不用于 `status`、空 `note`、合法外层列表中的关系成员或其他已有专门分区；[YAML 页面头部结构](pages/format.md#页面头部信息)。 |
 | `page.status_invalid` | `error` | `missing` | 受管理页面缺少必需 `status` 键；[YAML 页面头部结构](pages/format.md#页面头部信息)。 |
 | `page.status_invalid` | `error` | `invalid_type` | `status` 值不是字符串；[YAML 页面头部结构](pages/format.md#页面头部信息)。 |
-| `page.status_invalid` | `error` | `invalid_value` | `status` 字符串不属于 `pending`、`proposed`、`confirmed`、`superseded`、`closed`；[状态、关系与不变量](pages/relations.md#关系类型)。 |
+| `page.status_invalid` | `error` | `invalid_value` | `status` 字符串不属于 `pending`、`proposed`、`confirmed`、`superseded`、`closed`；[页面状态](pages/status.md#状态与说明)。 |
 | `page.note_invalid` | `error` | `empty` | 存在 `note`，但值为 YAML null 或空字符串；[YAML 页面头部结构](pages/format.md#页面头部信息)。 |
 | `page.note_invalid` | `error` | `multiline` | `note` 值含换行；[YAML 页面头部结构](pages/format.md#页面头部信息)。 |
 | `page.note_invalid` | `error` | `control_character` | `note` 值含控制字符；[YAML 页面头部结构](pages/format.md#页面头部信息)。 |

@@ -8,7 +8,7 @@
 
 对受管根执行 Check 时，CLI 负责按原有的根选择规则找到并确认规范绝对路径；运行时绑定该根并负责取得检查报告。根选择失败时不构造运行时、不另选根；构造不触发写入或回收推进。普通 `draft wiki check` 直接按[普通 Wiki 链接检查](../spec/links/check.md#普通-wiki)工作，不绑定受管运行时。
 
-检查的输入、诊断、筛选和公共结果仍分别遵循[运行时公共接口](../spec/delivery.md)和[查询与检查规格](../spec/operations/queries.md)。仅改变检查报告的取得位置，不重新定义公共输出协议。
+检查的输入、诊断、筛选和公共结果仍分别遵循[运行时公共接口](../spec/operations/requests.md)和[查询与检查规格](../spec/operations/queries.md)。仅改变检查报告的取得位置，不重新定义公共输出协议。
 
 ## 放弃的方向
 

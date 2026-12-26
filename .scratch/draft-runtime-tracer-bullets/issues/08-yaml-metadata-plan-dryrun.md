@@ -7,8 +7,11 @@ Design-Refs:
   - plugins/draft/docs/spec/pages/status.md
   - plugins/draft/docs/spec/pages/relations.md
   - plugins/draft/docs/spec/pages/editing.md
+  - plugins/draft/docs/spec/pages/creation.md
+  - plugins/draft/docs/spec/operations/requests.md
   - plugins/draft/docs/spec/delivery.md
   - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/maintenance.md
   - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md
 

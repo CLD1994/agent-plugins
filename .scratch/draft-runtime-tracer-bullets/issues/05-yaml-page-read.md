@@ -5,9 +5,11 @@ Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/pages/format.md
   - plugins/draft/docs/spec/pages/hierarchy.md
+  - plugins/draft/docs/spec/pages/restructure.md
   - plugins/draft/docs/spec/pages/status.md
   - plugins/draft/docs/spec/pages/relations.md
   - plugins/draft/docs/spec/links/references.md
+  - plugins/draft/docs/spec/links/rewrite.md
   - plugins/draft/docs/spec/links/resources.md
   - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md

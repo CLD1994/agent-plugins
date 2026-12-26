@@ -14,8 +14,8 @@
 
 | 主题 | 唯一 owner |
 | --- | --- |
-| 公开入口、request、mode 和 root 选择 | [运行时公共接口](../docs/spec/delivery.md) |
-| 初始化与平台能力 | [初始化与平台前置](../docs/spec/wiki.md#创建受管-wiki) |
+| 公开入口、request、mode 和 root 选择 | [运行时公共接口](../docs/spec/operations/requests.md) |
+| 初始化与平台能力 | [初始化与平台前置](../docs/spec/wiki/creation.md#创建条件) |
 | 准入、DryRun 与零写 | [准入与操作计划](../docs/spec/operations/execution.md) |
 | authority 提交与派生资料 | [Authority 提交与派生投影](../docs/spec/operations/execution.md#提交操作身份与重试) |
 | 自动生命周期与 handoff | [自动生命周期与交接](../docs/spec/trash/retention.md) |

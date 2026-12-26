@@ -4,9 +4,13 @@ Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/maintenance.md
   - plugins/draft/docs/spec/operations/recovery.md
   - plugins/draft/docs/spec/pages/access.md
+  - plugins/draft/docs/spec/pages/summary.md
+  - plugins/draft/docs/spec/pages/status.md
   - plugins/draft/docs/spec/links/queries.md
+  - plugins/draft/docs/spec/links/reachability.md
   - plugins/draft/docs/spec/check.md
   - plugins/draft/docs/spec/operations/queries.md
 Parent: .scratch/draft-runtime-tracer-bullets/spec.md

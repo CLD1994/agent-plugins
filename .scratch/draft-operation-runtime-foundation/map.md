@@ -3,9 +3,13 @@
 Status: ready-for-human
 Tracker-State: open
 Design-Refs:
+  - plugins/draft/docs/spec/operations/requests.md
   - plugins/draft/docs/spec/delivery.md
   - plugins/draft/docs/spec/operations/execution.md
-  - plugins/draft/docs/spec/wiki.md
+  - plugins/draft/docs/spec/operations/maintenance.md
+  - plugins/draft/docs/spec/wiki/management.md
+  - plugins/draft/docs/spec/wiki/creation.md
+  - plugins/draft/docs/spec/wiki/registration.md
   - plugins/draft/docs/spec/operations/recovery.md
   - plugins/draft/docs/spec/trash/retention.md
   - plugins/draft/docs/spec/operations/results.md
