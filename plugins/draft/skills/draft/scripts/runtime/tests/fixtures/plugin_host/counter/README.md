@@ -53,6 +53,7 @@ uv run --locked draft plugin invoke ID refresh \
 | 导入 | 参数及结果 |
 | --- | --- |
 | `argument` | `(name_ptr, name_len, out_ptr, capacity)`；取得声明的字符串参数，返回字节数。 |
+| `setting` | `(name_ptr, name_len, out_ptr, capacity)`；取得当前插件获准读取的普通 Wiki 设置值，返回 UTF-8 字节数。 |
 | `context` | `(out_ptr, capacity)`；返回含 `command`、`invocation_id` 和定位通知 `notices` 的 JSON 字节数。 |
 | `pages` | `(prefix_ptr, prefix_len, exclude_ptr, exclude_len)`；查找授权目录内的 Markdown，排除明确指定的单个输出路径，返回当次调用的查询句柄。 |
 | `page_count` | `(handle)`；返回该查询的成员数。 |
@@ -85,7 +86,7 @@ uv run --locked draft plugin invoke ID refresh \
 
 `notices.wat` 是同一实验 ABI 的独立记录器，将收到的上下文写成派生页，供六类通知
 测试回读核对。可通过 `build.py OUTPUT --wat FILE --manifest FILE` 构建不同清单的样本。
-它不读取 Draft 内部模块。普通设置同步及其他平台验收仍在计划内。
+它不读取 Draft 内部模块。其他平台验收仍在计划内。
 
 忙碌、失败或超时会保留本机待办。成功的 `query page/links/backlinks/relations/status/recoverable`
 及已确认业务写入可提供维护机会；内置 `generate-conclusions` 确认写入也可提供机会，
@@ -97,7 +98,54 @@ Check、预演、失败、无变化、发现、帮助、回执查询、recover �
 单项效果未确认时，维护报告 `plugin.recovery_required` 并保留证据。已确认发布与当前候选
 内容相同，且归属、完成日志、回执和当前来源都可核验时，报告 `unchanged`，引用原操作标识
 而不重写页面。调用总回执丢失不抹掉单项效果的确认；补办也不补写或改写旧调用回执。
-普通设置的编码和可重建缓存的登记接口仍待设计，卸载不会猜测并删除磁盘文件。
+可重建缓存的生产和登记接口仍待设计，卸载不枚举删除 Wiki 文件。
+
+## 普通内容设置样本
+
+`settings-counter.wat` 和 `settings-manifest.json` 提供独立的 `configured-counter`。
+它从宿主读取主题范围和输出页位置，调用命令时不传这两个参数。其静态声明
+`runtime.wiki_settings` 使用 `wiki-path` / `page-path`，并要求 `settings.read`。
+`plugin commands` 会列出这些声明，发现过程不读设置文件、不运行 Wasm。
+
+```bash
+uv run --locked python tests/fixtures/plugin_host/counter/build.py /绝对路径/configured-package \
+  --wat tests/fixtures/plugin_host/counter/settings-counter.wat \
+  --manifest tests/fixtures/plugin_host/counter/settings-manifest.json
+```
+
+安装方法与上例相同。Agent 在隔离 Wiki 中准备普通 JSON 文件，例如
+`settings/counter.json`；将下面的 `ID` 替换为安装结果的完整插件身份：
+
+```json
+{"version":1,"plugin_id":"ID","values":{"topic":"pages","target":"pages/count.md"}}
+```
+
+宿主只读 Agent 指定的文件，不接管这个目录，也不写入配置。该位置只是样本选择。
+所有字段须与清单完全一致，当前实验只接受 Wiki 内的规范相对路径，`page-path`
+还要求 `.md`。本机安装、启用、授权、密钥和机器绝对路径不进入这份设置。
+其他普通设置类型、默认发现位置和编辑管理入口仍由任务 02 后续设计。
+
+```bash
+uv run --locked draft plugin enable ID --root /绝对路径/隔离Wiki --experimental
+uv run --locked draft plugin grant ID --read pages --publish pages/count.md \
+  --settings settings/counter.json --root /绝对路径/隔离Wiki --experimental
+uv run --locked draft plugin invoke ID refresh --arguments '{}' \
+  --invocation-id 00000000000000000000000000000002 \
+  --root /绝对路径/隔离Wiki --experimental --json
+```
+
+设置文件可以随 Wiki 复制；安装、启用和文件读取授权必须在目的机器重新办理。
+文件里的输出位置不授予页面发布或接管权限。复制已有派生页也不复制本机归属记录；
+目的根的同名页仍按未知归属处理。双根样本先复制输入和设置，再分别发布新目标页。
+
+每次宿主调用重验权限；插件只能按字段名读自己的绑定，不能选择文件或别的插件。
+整份已读取设置进入发布前的来源核验。文件变化、停用、撤销或重绑不能使旧计算继续
+发布；失败不改写核心已确认结果。设置改变不创建页面通知，下一次实际调用读新设置。
+停用保留绑定，重新启用沿用仍有效授权；卸载撤销绑定，保留设置、派生页和回执。
+
+这仍是 `--experimental` 接口，不确定普通 Markdown 或候选根的公开支持范围。
+当前宿主没有可登记的插件持久缓存，不能据目录名判定归属和可重建性；卸载继续
+保留未知文件与恢复证据。缓存正向清理和中断后的恢复行为仍未验收。
 
 ## 可重复验证
 
@@ -106,9 +154,10 @@ uv run --locked pytest tests/integration/test_plugin_counter.py -q
 uv run --locked pytest tests/integration/test_plugin_manifest.py -q
 uv run --locked pytest tests/integration/test_plugin_notices.py tests/integration/test_plugin_lifecycle.py -q
 uv run --locked pytest tests/integration/test_plugin_maintenance.py -q
+uv run --locked pytest tests/integration/test_plugin_settings.py -q
 uv run --locked pytest tests/integration/test_plugin_distribution.py -q -m network
 ```
 
 最后一条从实际 wheel 和冷 uv 缓存安装，工作目录没有源码树。它同时验证未授权拒绝、
-主动发布、保存/移动/回收/恢复后的通知、查询补办以及用户同名文件保留。固定 WAT、清单和构建脚本随测试维护，
+主动发布、保存/移动/回收/恢复后的通知、查询补办、设置复制后的独立授权及用户同名文件保留。固定 WAT、清单和构建脚本随测试维护，
 不进入 Draft wheel。

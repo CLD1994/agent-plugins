@@ -49,6 +49,7 @@ class HostSession:
         self.queries: list[tuple[Path, ...]] = []
         self.effects: list[EffectOutcome] = []
         self.query_items = 0
+        self.settings_path: Path | None = None
 
     def check_budget(self) -> None:
         if time.monotonic() >= self.deadline:
@@ -69,6 +70,23 @@ class HostSession:
         if previous is None and len(self.observations) >= MAX_PAGES:
             raise DraftError("plugin.resource_limit")
         self.observations[entry.path] = entry
+
+    def read_setting(self, name: str) -> bytes:
+        from draft.plugin_host.settings import read_values
+
+        current = self.authorize(Capability.SETTINGS)
+        assert current.settings_file is not None
+        relative = Path(current.settings_file)
+        if self.settings_path is not None and self.settings_path != relative:
+            raise DraftError("plugin.permission_denied")
+        if name not in current.runtime.wiki_settings:
+            raise DraftError("plugin.setting_unknown")
+        values, observation = read_values(
+            self.wiki, current.plugin_id, current.runtime.wiki_settings, current.settings_file
+        )
+        self.remember(observation)
+        self.settings_path = relative
+        return values[name].encode("utf-8")
 
     def query_pages(self, prefix: str, exclude: str) -> int:
         current = self.authorize(Capability.READ)
@@ -222,8 +240,13 @@ class HostSession:
                 registry.require_authorized(current)
                 if current.digest != self.plugin.digest or target not in current.publishes:
                     raise DraftError("plugin.permission_denied")
+                if self.settings_path is not None and (
+                    current.settings_file is None
+                    or self.settings_path != Path(current.settings_file)
+                ):
+                    raise DraftError("plugin.permission_denied")
                 if any(
-                    not permits_read(current.reads, entry.path)
+                    entry.path != self.settings_path and not permits_read(current.reads, entry.path)
                     for entry in self.observations.values()
                 ):
                     raise DraftError("plugin.permission_denied")

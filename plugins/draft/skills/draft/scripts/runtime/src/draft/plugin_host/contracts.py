@@ -19,6 +19,12 @@ TIMEOUT_SECONDS = 5.0
 class Capability(StrEnum):
     READ = "pages.read"
     PUBLISH = "derived.publish"
+    SETTINGS = "settings.read"
+
+
+class SettingKind(StrEnum):
+    WIKI_PATH = "wiki-path"
+    PAGE_PATH = "page-path"
 
 
 class RunStatus(StrEnum):
@@ -41,6 +47,7 @@ class RuntimeDeclaration:
     subscriptions: tuple[str, ...]
     notification_command: str | None
     notification_arguments: dict[str, str]
+    wiki_settings: dict[str, SettingKind] = field(default_factory=dict[str, SettingKind])
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,7 @@ class InstalledPlugin:
     enabled: bool
     reads: tuple[str, ...]
     publishes: tuple[str, ...]
+    settings_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,7 @@ class CommandInfo:
     plugin_id: str
     enabled: bool
     command: CommandDeclaration
+    wiki_settings: dict[str, SettingKind] = field(default_factory=dict[str, SettingKind])
 
 
 @dataclass(frozen=True)

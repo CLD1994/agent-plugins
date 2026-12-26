@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -196,6 +197,100 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
     )
     assert failure["error"] == "plugin.target_unowned"
     assert (wiki / "pages/user.md").read_bytes() == original
+    # 普通内容设置从 Wiki 文件读取；复制文件不复制本机安装或读取权限。
+    configured_package = tmp_path / "configured-counter"
+    subprocess.run(
+        [
+            sys.executable,
+            str(fixture / "build.py"),
+            str(configured_package),
+            "--wat",
+            str(fixture / "settings-counter.wat"),
+            "--manifest",
+            str(fixture / "settings-manifest.json"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    configured_root = tmp_path / "configured-wiki"
+    command("init", str(configured_root))
+    command(
+        "create",
+        "pages/a.md",
+        "--title",
+        "A",
+        "--status",
+        "pending",
+        "--root",
+        str(configured_root),
+    )
+
+    def plugin(root: Path, action: str, *args: str, success: bool = True) -> dict[str, Any]:
+        return command(
+            "plugin", action, *args, "--root", str(root), "--experimental", success=success
+        )
+
+    configured_id = plugin(
+        configured_root,
+        "install",
+        str(configured_package),
+        "--publisher-key",
+        str(configured_package / "publisher.pub"),
+    )["plugin_id"]
+    settings = configured_root / "settings/counter.json"
+    settings.parent.mkdir()
+    settings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "plugin_id": configured_id,
+                "values": {"topic": "pages", "target": "pages/count.md"},
+            }
+        )
+    )
+    copied_root = tmp_path / "copied-configured-wiki"
+    shutil.copytree(configured_root, copied_root)
+    assert plugin(copied_root, "commands")["commands"] == []
+    plugin(
+        copied_root,
+        "install",
+        str(configured_package),
+        "--publisher-key",
+        str(configured_package / "publisher.pub"),
+    )
+    for candidate in (configured_root, copied_root):
+        plugin(candidate, "enable", configured_id)
+        plugin(candidate, "grant", configured_id, "--read", "pages", "--publish", "pages/count.md")
+        denied = plugin(
+            candidate,
+            "invoke",
+            configured_id,
+            "refresh",
+            "--arguments",
+            "{}",
+            "--invocation-id",
+            uuid.uuid4().hex,
+            success=False,
+        )
+        assert denied["error"]["code"] == "plugin.permission_denied"
+        plugin(candidate, "grant", configured_id, "--settings", "settings/counter.json")
+        configured_result = plugin(
+            candidate,
+            "invoke",
+            configured_id,
+            "refresh",
+            "--arguments",
+            "{}",
+            "--invocation-id",
+            uuid.uuid4().hex,
+        )
+        assert configured_result["effects"][0]["status"] == "published"
+        assert (candidate / "pages/count.md").read_text().endswith("1\n")
+        before = settings.read_bytes()
+        plugin(candidate, "uninstall", configured_id)
+        assert (candidate / "settings/counter.json").read_bytes() == before
+        assert plugin(candidate, "receipt", configured_result["invocation_id"]) == configured_result
     # The loaded library is the installed wheel, not the checkout's editable package.
     imported = subprocess.run(
         [
