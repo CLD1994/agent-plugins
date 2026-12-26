@@ -1,6 +1,6 @@
 # 首版插件接口评审清单
 
-[提案](../proposal.md) · [首版行为规格](plugin-host.md#首版支持的-wiki) · [开发分支实验接口](experimental-yaml.md)
+[提案](../proposal.md) · [首版行为规格](plugin-host.md#首版支持的-wiki) · [开发分支实验接口](experimental-yaml.md) · [对抗评审](adversarial-interface-review.md) · [安装设计评审](package-sources-review.md)
 
 **已确定的范围：** 正式插件只支持已登记、使用 YAML 页头的 Wiki。旧格式 Wiki 不需要迁移来维持原有核心能力。本文整理需要冻结的接口，不是正式接口文档，也不表示版本已经发布。
 
@@ -12,7 +12,7 @@
 
 | 用途 | 候选命令与关键参数 | 要核对的可观察行为 |
 | --- | --- | --- |
-| 安装、显式升级 | `install PACKAGE --publisher-key KEY`，升级显式加 `--upgrade` | 返回核验过的完整插件身份；升级不能扩大原授权，回滚不能恢复已撤销的授权。 |
+| 安装、显式升级 | `install PACKAGE --publisher-key KEY`；拟增加互斥的 `--git URL --ref REV`、`--npm NAME@VERSION`，升级仍显式加 `--upgrade` | 三种来源用同一套签名、身份与授权校验。结果应包含固定来源及已核验身份；升级不能扩大原授权。语法及信任边界见[安装设计评审](package-sources-review.md)。 |
 | 命令发现、生命周期 | `commands`；`enable`、`disable`、`uninstall` 加插件 ID | 发现返回清单、参数与效果说明，不加载 Wasm；停用不撤权，卸载撤权但保留设置、派生页与查证证据。 |
 | 写入和撤销授权 | `grant ID` 配 `--read`、`--publish`、`--write-metadata`、`--settings`、`--handoff`、`--use` 或 `--provide`；`revoke ID` | 授权是本机状态，变更只对下一条命令生效；`revoke` 当前清除该插件对该 Wiki 的授权，不是撤掉某个参数指定的一条。 |
 | 查找和选择能力 | `capabilities ID NAME@MAJOR --scope PATH`；`select-capability ID NAME@MAJOR --scope PATH` 加 `--provider ID` 或 `--clear` | 查找不运行 Wasm；区分可用、无提供方、歧义和不可用。只在请求与双方授权的交集内转交，不按安装顺序选。 |
@@ -37,4 +37,4 @@
 
 ## 评审之后
 
-先确定正式命令、导入模块与过渡规则。再按[任务 12](../../../../../../.scratch/draft-plugin-host/issues/12-stable-interface-review.md)把它们变成同包验收：已登记 YAML 正向；旧格式和未登记根反向；旧日用核心行为回归。贴上可重新核验的候选包与命令证据后，才可提出冻结和发布。
+先关闭[对抗评审](adversarial-interface-review.md)的阻断项，确认三来源的安装契约、正式命令、导入模块与过渡规则。再按[任务 12](../../../../../../.scratch/draft-plugin-host/issues/12-stable-interface-review.md)把它们变成同包验收：已登记 YAML 正向；旧格式和未登记根反向；旧日用核心行为回归。贴上可重新核验的候选包与命令证据后，才可提出冻结和发布。
