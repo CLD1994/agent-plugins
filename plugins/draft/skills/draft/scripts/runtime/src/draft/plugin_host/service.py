@@ -97,10 +97,10 @@ def _invoke(
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def dispatch_notices(
+def _notice_subscribers(
     wiki: Path, notices: tuple[dict[str, str], ...]
-) -> tuple[InvocationOutcome, ...]:
-    outcomes: list[InvocationOutcome] = []
+) -> dict[str, tuple[dict[str, str], ...]]:
+    subscribers: dict[str, tuple[dict[str, str], ...]] = {}
     for plugin in registry.installed_plugins(wiki):
         if not plugin.enabled or plugin.runtime.notification_command is None:
             continue
@@ -110,16 +110,32 @@ def dispatch_notices(
             if notice["kind"] in plugin.runtime.subscriptions
             and any(Path(notice["path"]).is_relative_to(Path(scope)) for scope in plugin.reads)
         )
-        if not matches:
+        if matches:
+            subscribers[plugin.plugin_id] = matches
+    return subscribers
+
+
+def dispatch_notices(
+    wiki: Path, notices: tuple[dict[str, str], ...]
+) -> tuple[InvocationOutcome, ...]:
+    if not notices:
+        return ()
+    subscribers = _notice_subscribers(wiki, notices)
+    queued = registry.queue_confirmed_write(wiki, notices[0]["operation_id"], tuple(subscribers))
+    outcomes: list[InvocationOutcome] = []
+    for plugin in registry.installed_plugins(wiki):
+        generation = queued.get(plugin.plugin_id)
+        entry = plugin.runtime.notification_command
+        if generation is None or entry is None:
             continue
+        matches = subscribers[plugin.plugin_id]
         call_id = uuid.uuid4().hex
         try:
-            generation = registry.queue_maintenance(wiki, plugin.plugin_id)
             outcome = _invoke(
                 wiki,
                 InvocationRequest(
                     plugin.plugin_id,
-                    plugin.runtime.notification_command,
+                    entry,
                     plugin.runtime.notification_arguments,
                     call_id,
                     matches,
@@ -137,6 +153,19 @@ def dispatch_notices(
         if outcome is not None:
             outcomes.append(outcome)
     return tuple(outcomes)
+
+
+def reconcile_confirmed_writes(wiki: Path) -> None:
+    """登记错过的写入，后续只按现状执行，不交付过去的通知。"""
+    from dataclasses import asdict
+
+    from draft.confirmed_changes import recoverable_maintenance_changes
+
+    if not registry.has_installations(wiki):
+        return
+    for changes in recoverable_maintenance_changes(wiki, registry.noticed_writes(wiki)):
+        subscribers = _notice_subscribers(wiki, tuple(asdict(change) for change in changes))
+        registry.queue_confirmed_write(wiki, changes[0].operation_id, tuple(subscribers))
 
 
 def dispatch_maintenance(

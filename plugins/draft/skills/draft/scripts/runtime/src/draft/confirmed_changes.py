@@ -1,5 +1,6 @@
 """已确认事务的进程内变更依据；通知只向插件提供定位信息。"""
 
+import json
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -39,11 +40,13 @@ class ConfirmedWrite:
 
 @dataclass
 class _Collection:
+    persist_for_maintenance: bool = False
     pending: dict[str, ConfirmedWrite] = field(default_factory=lambda: dict[str, ConfirmedWrite]())
     confirmed: list[ConfirmedWrite] = field(default_factory=lambda: list[ConfirmedWrite]())
 
 
 _sink: ContextVar[_Collection | None] = ContextVar("confirmed_changes", default=None)
+MAINTENANCE_CHANGES_KEY = "maintenance_changes"
 _KINDS = frozenset(
     (
         OperationKind.CREATE,
@@ -60,8 +63,10 @@ _KINDS = frozenset(
 
 
 @contextmanager
-def collect_confirmed_changes() -> Generator[list[ConfirmedWrite], None, None]:
-    collection = _Collection()
+def collect_confirmed_changes(
+    *, persist_for_maintenance: bool = False
+) -> Generator[list[ConfirmedWrite], None, None]:
+    collection = _Collection(persist_for_maintenance=persist_for_maintenance)
     token = _sink.set(collection)
     try:
         yield collection.confirmed
@@ -75,17 +80,29 @@ def _page(path: Path) -> bool:
 
 def stage_operation_changes(
     plan: OperationPlan, operation_id: str, originals: Mapping[int, bytes]
-) -> None:
+) -> str | None:
     """保存执行器已校验摘要的字节；此时尚不能发通知。"""
     sink = _sink.get()
     if sink is None or plan.kind not in _KINDS | {OperationKind.GENERATE_CONCLUSIONS}:
-        return
+        return None
     before = {
         plan.mutations[index].path: body
         for index, body in originals.items()
         if _page(plan.mutations[index].path)
     }
-    sink.pending[operation_id] = ConfirmedWrite(operation_id, plan, before)
+    write = ConfirmedWrite(operation_id, plan, before)
+    sink.pending[operation_id] = write
+    if not sink.persist_for_maintenance:
+        return None
+    # 只留匹配订阅所需的类型和路径。prepared 记录不是通知，须等核心确认后才可用。
+    try:
+        changes = changes_for_write(write)
+    except (DraftError, UnicodeError):
+        # 扩展通知解析失败不能改变核心保存结果；即时通知入口仍单独报告错误。
+        return None
+    if not changes:
+        return None
+    return json.dumps([(change.kind, change.path) for change in changes], ensure_ascii=False)
 
 
 def record_confirmed_changes(plan: OperationPlan, result: OperationResult) -> None:
@@ -168,3 +185,53 @@ def changes_for_write(write: ConfirmedWrite) -> tuple[ConfirmedChange, ...]:
     return tuple(
         ConfirmedChange(write.operation_id, kind, path.as_posix()) for kind, path in sorted(changes)
     )
+
+
+def recoverable_maintenance_changes(
+    root: Path, noticed: frozenset[str]
+) -> tuple[tuple[ConfirmedChange, ...], ...]:
+    """只读找出已确认却未交给宿主的写入；不重放通知或恢复文件。"""
+    from typing import cast
+
+    from draft.operations import read_unnoticed_journals
+
+    outstanding: list[tuple[ConfirmedChange, ...]] = []
+    for journal in read_unnoticed_journals(root, noticed):
+        if journal.kind not in _KINDS:
+            continue
+        raw = journal.metadata.get(MAINTENANCE_CHANGES_KEY)
+        terminal = journal.phase is OperationPhase.COMPLETED or (
+            journal.kind is OperationKind.TRASH
+            and journal.phase
+            in (
+                OperationPhase.TRASH_RETAINED,
+                OperationPhase.TRASH_HANDOFF_PENDING,
+                OperationPhase.TRASH_HANDOFF_SUCCEEDED,
+                OperationPhase.TRASH_PURGE_COMMITTED,
+            )
+        )
+        if raw is None or not terminal:
+            continue
+        paths = {m.path.as_posix() for m in journal.mutations if _page(m.path)}
+        try:
+            data: object = json.loads(raw)
+            if not isinstance(data, list):
+                raise ValueError("expected changes")
+            entries_with_scopes: list[ConfirmedChange] = []
+            for pair in cast(list[object], data):
+                if (
+                    not isinstance(pair, list)
+                    or len(cast(list[object], pair)) != 2
+                    or not isinstance(pair[0], str)
+                    or not isinstance(pair[1], str)
+                    or pair[1] not in paths
+                ):
+                    raise ValueError("invalid change")
+                entries_with_scopes.append(
+                    ConfirmedChange(journal.operation_id, ChangeKind(pair[0]), pair[1])
+                )
+        except (ValueError, RecursionError) as error:
+            raise DraftError("operation.journal_corrupt", journal.directory) from error
+        if entries_with_scopes:
+            outstanding.append(tuple(entries_with_scopes))
+    return tuple(outstanding)

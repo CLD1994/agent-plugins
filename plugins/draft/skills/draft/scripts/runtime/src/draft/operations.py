@@ -4629,11 +4629,13 @@ def _execute_allocated_plan(
                 applied=False,
             )
         )
-    from draft.confirmed_changes import stage_operation_changes
+    from draft.confirmed_changes import MAINTENANCE_CHANGES_KEY, stage_operation_changes
 
-    stage_operation_changes(plan, operation_id, original_contents)
+    extension_changes = stage_operation_changes(plan, operation_id, original_contents)
     changed_paths = public_changed_paths(plan.effects) if plan.effects else None
     metadata = dict(journal.metadata)
+    if extension_changes is not None:
+        metadata[MAINTENANCE_CHANGES_KEY] = extension_changes
     if changed_paths is not None:
         metadata[PUBLIC_CHANGED_PATHS_KEY] = _encode_public_paths(changed_paths)
     prepared = Journal(
@@ -7195,6 +7197,23 @@ def _read_effective_recovery_journals(
                 # operation can change ownership, so it must never be treated as absent.
                 raise
         return _effective_recovery_journals(tuple(discoveries))
+
+
+def read_unnoticed_journals(root: Path, noticed: frozenset[str]) -> tuple[Journal, ...]:
+    """只读返回未登记过的 current 日志；有 pending 的目录保留给核心恢复。"""
+    if read_lock(root) is not None:
+        return ()
+    with open_recovery_operation_directories(root) as entries:
+        journals: list[Journal] = []
+        for entry in entries:
+            if entry.name in noticed:
+                continue
+            journal = _read_optional_journal_fd(entry)
+            if journal is not None and _read_optional_journal_fd(
+                entry, name="journal.json.pending"
+            ) is None:
+                journals.append(journal)
+    return tuple(journals) if read_lock(root) is None else ()
 
 
 def _restore_trash_relation_facts(
