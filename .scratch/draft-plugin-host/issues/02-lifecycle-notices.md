@@ -17,6 +17,7 @@ Status: ready-for-human
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/operations/execution.md
+  - plugins/draft/docs/spec/operations/maintenance.md
   - plugins/draft/docs/spec/trash/retention.md
   - plugins/draft/docs/spec/operations/results.md
 Parent: .scratch/draft-plugin-host/map.md

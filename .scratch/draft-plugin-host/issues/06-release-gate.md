@@ -17,6 +17,7 @@ Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/spec/delivery.md
+  - plugins/draft/docs/spec/operations/requests.md
   - plugins/draft/docs/spec/operations/execution.md
   - plugins/draft/docs/spec/trash/retention.md
   - plugins/draft/docs/spec/operations/recovery.md
