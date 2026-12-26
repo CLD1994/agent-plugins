@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import stat
 import time
 import uuid
@@ -19,6 +20,7 @@ from draft.observations import (
     directory_observation,
     file_observation,
     marker_observation,
+    verify_observations,
 )
 from draft.operations import execute_plan, sha256_bytes
 from draft.plugin_host import registry
@@ -143,6 +145,49 @@ class HostSession:
         self.remember(file_observation(relative, body))
         return body
 
+    def reuse_publication(
+        self,
+        db: sqlite3.Connection,
+        path: Path,
+        operation_id: str,
+        observations: ObservationManifest,
+        content_hash: str,
+    ) -> EffectOutcome | None:
+        """只读核对既有完成记录和现状；不把相同字节当成新写入的确认。"""
+        from draft.operations import (
+            operation_journal_path,
+            read_journal,
+            require_settled_operation_state,
+        )
+
+        require_settled_operation_state(self.wiki)
+        confirmed = db.execute(
+            "SELECT 1 FROM effects WHERE wiki=? AND operation=? AND target=? AND status=?",
+            (
+                registry.wiki_identity(self.wiki),
+                operation_id,
+                path.as_posix(),
+                EffectStatus.PUBLISHED,
+            ),
+        ).fetchone()
+        journal = read_journal(operation_journal_path(self.wiki, operation_id))
+        if (
+            confirmed is None
+            or journal.kind is not OperationKind.PLUGIN_PUBLISH
+            or journal.phase is not OperationPhase.COMPLETED
+            or journal.metadata.get("plugin_id") != self.plugin.plugin_id
+        ):
+            raise DraftError("plugin.publish_unconfirmed")
+        if not any(m.path == path and m.after_sha256 == content_hash for m in journal.mutations):
+            # 直接编辑可能碰巧写出本次候选；仍需走新发布的完整确认。
+            return None
+        changed = verify_observations(FilesystemObservationProbe(self.wiki), observations)
+        if changed:
+            raise DraftError("operation.external_change", self.wiki / changed[0])
+        require_settled_operation_state(self.wiki)
+        self.check_budget()
+        return EffectOutcome(path.as_posix(), operation_id, EffectStatus.UNCHANGED)
+
     def publish(self, target: str, content: bytes) -> int:
         self.authorize(Capability.PUBLISH)
         if len(self.effects) >= 16:
@@ -184,7 +229,8 @@ class HostSession:
                     raise DraftError("plugin.permission_denied")
                 self.check_budget()
                 owner = db.execute(
-                    "SELECT plugin FROM ownership WHERE wiki=? AND target=?", (identity, target)
+                    "SELECT plugin, operation FROM ownership WHERE wiki=? AND target=?",
+                    (identity, target),
                 ).fetchone()
                 probe = FilesystemObservationProbe(self.wiki)
                 before = probe.observe(path)
@@ -202,6 +248,28 @@ class HostSession:
                     raise DraftError("plugin.target_is_source")
                 observations[path] = before
                 observations[marker_observation(marker).path] = marker_observation(marker)
+                if owner is not None and before.sha256 == sha256_bytes(content):
+                    previous = self.reuse_publication(
+                        db,
+                        path,
+                        str(owner["operation"]),
+                        ObservationManifest(tuple(observations.values())),
+                        sha256_bytes(content),
+                    )
+                    if previous is not None:
+                        outcome = previous
+                        db.execute(
+                            "UPDATE effects SET operation=?, status=? "
+                            "WHERE wiki=? AND invocation=? AND position=?",
+                            (
+                                outcome.operation_id,
+                                outcome.status,
+                                identity,
+                                self.request.invocation_id,
+                                position,
+                            ),
+                        )
+                        return position
                 mutations = (
                     FileMutation(
                         path, MutationKind.WRITE, before.sha256, sha256_bytes(content), content

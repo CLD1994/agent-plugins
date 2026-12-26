@@ -78,7 +78,7 @@ def stage_operation_changes(
 ) -> None:
     """保存执行器已校验摘要的字节；此时尚不能发通知。"""
     sink = _sink.get()
-    if sink is None or plan.kind not in _KINDS:
+    if sink is None or plan.kind not in _KINDS | {OperationKind.GENERATE_CONCLUSIONS}:
         return
     before = {
         plan.mutations[index].path: body
@@ -122,6 +122,9 @@ def _links(path: Path, body: bytes | None) -> tuple[tuple[bool, str, str], ...]:
 def changes_for_write(write: ConfirmedWrite) -> tuple[ConfirmedChange, ...]:
     """锁外从同一笔事务的已核验字节分类，既不查现状也不把现状作为确认。"""
     plan = write.plan
+    if plan.kind not in _KINDS:
+        # 内置派生生成仅提供维护机会，不递归制造页面通知。
+        return ()
     mutations = {mutation.path: mutation for mutation in plan.mutations if _page(mutation.path)}
     moves = {
         effect.from_path: effect.to_path

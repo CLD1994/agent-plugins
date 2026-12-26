@@ -139,6 +139,30 @@ def test_installed_wheel_runs_counter_without_source_tree(tmp_path: Path) -> Non
     restored = command("restore", removed["operation_id"], "--root", str(wiki))
     assert len(restored["plugin_runs"]) == 1
     assert (wiki / "pages/count.md").read_text().endswith("3\n")
+    # 先缺少发布授权，再补齐授权；已安装的 CLI 从查询入口按现状补办。
+    command("plugin", "revoke", plugin_id, "--root", str(wiki), "--experimental")
+    command("plugin", "grant", plugin_id, "--read", "pages", "--root", str(wiki), "--experimental")
+    deferred = command(
+        "create", "pages/e.md", "--title", "E", "--status", "pending", "--root", str(wiki)
+    )
+    assert deferred["plugin_runs"][0]["error"] == "plugin.permission_denied"
+    command("plugin", "commands", "--root", str(wiki), "--experimental")
+    assert (wiki / "pages/count.md").read_text().endswith("3\n")
+    command(
+        "plugin",
+        "grant",
+        plugin_id,
+        "--publish",
+        "pages/count.md",
+        "--root",
+        str(wiki),
+        "--experimental",
+    )
+    maintained = command("query", "page", "pages/a.md", "--root", str(wiki))
+    assert maintained["plugin_runs"][0]["status"] == "completed"
+    assert maintained["plugin_runs"][0]["notices"] == []
+    assert (wiki / "pages/count.md").read_text().endswith("4\n")
+    assert "plugin_runs" not in command("query", "page", "pages/a.md", "--root", str(wiki))
     # An existing independently owned destination remains byte-for-byte unchanged.
     command("plugin", "disable", plugin_id, "--root", str(wiki), "--experimental")
     command(

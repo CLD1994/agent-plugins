@@ -83,3 +83,7 @@ RUNTIME="$REPO_ROOT/plugins/draft/skills/draft/scripts/runtime"
 锁已释放、无变化或未确认写入不通知，以及插件失败不改写核心写入的结果。
 移动、回收和恢复通知使用同一事务的已核验字节与领域移动事实。恢复的页面落盘
 不代表关联清理完成；应通过 `test_plugin_notices.py` 的真实 CLI / Wasm 场景验证。
+
+维护补办使用本机待办代次，不重放旧通知。改动调度或回执时，运行
+`test_plugin_maintenance.py`，核对同 Wiki 并发、不同 Wiki 隔离、权限变化、超时前后
+的单项效果，以及只读查证不消费待办。设置、派生页和恢复凭据不能作为卸载缓存清理。

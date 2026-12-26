@@ -207,8 +207,16 @@ def test_new_derived_page_does_not_bypass_existing_restore_conflict(
     before = (wiki / "pages/notices.md").read_bytes()
     refused = cli(tmp_path, "restore", removed["operation_id"], "--root", str(wiki), no_wasm=True)
     assert refused.returncode != 0
-    assert "plugin_runs" not in json.loads(refused.stdout)
+    response = json.loads(refused.stdout)
+    assert response["error"]["code"] == "trash.restore_conflict"
+    assert "plugin_runs" not in response
     assert (wiki / "pages/notices.md").read_bytes() == before
+    recoverable = result(tmp_path, "query", "recoverable", "--root", str(wiki), no_wasm=True)
+    assert "plugin_runs" not in recoverable
+    assert [(item["operation_id"], item["page"]) for item in recoverable["items"]] == [
+        (removed["operation_id"], "pages/a.md")
+    ]
+    assert not (wiki / "pages/a.md").exists()
 
 
 @pytest.mark.parametrize("action", ["move", "trash", "restore"])
