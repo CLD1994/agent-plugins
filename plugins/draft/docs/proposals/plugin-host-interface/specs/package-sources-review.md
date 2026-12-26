@@ -12,13 +12,13 @@
 
 ## 建议的入口与可重复安装
 
-三种来源互斥；本地用法可继续简写。Git 支持 HTTPS 和显式本机 Git 目录，npm 默认使用 npmjs registry，可显式指定另一 HTTPS registry。本机测试 registry 可以使用显式环回 HTTP 地址。首版不接收 URL 中的用户名、密码、查询参数或跨地址重定向。
+三种来源互斥；本地用法可继续简写。Git 支持 HTTPS 和显式本机 Git 目录，npm 默认使用 npmjs registry，可显式指定另一 HTTPS registry。本机测试 registry 可以使用显式环回 HTTP 地址。首版不接收 URL 中的用户名、密码、查询参数或重定向。Git 来源依赖本机 Git；npm 来源不依赖 Node.js 或 npm。开发候选包的插件命令须附 `--experimental`。
 
 | 来源 | 建议写法 | 取到的事实 |
 | --- | --- | --- |
 | 本地 | `draft plugin install ./my-plugin --publisher-key ./publisher.pub` | 读取目录里固定入口的清单、Wasm、签名；记录签名内容摘要；安装后不继续从原目录加载。 |
-| Git | `draft plugin install --git https://example.org/org/plugins.git --ref <提交或标签> --subdir plugins/example --publisher-key ./publisher.pub` | 只读取固定提交下的预构建包，不构建、不执行仓库内容、不递归取子模块。`--subdir` 只定位仓库内路径。维护者可用标签定位，安装结果记下解析的完整提交；重试复用已解析提交，标签移动不视为隐式升级。 |
-| npm | `draft plugin install --npm @org/example@1.2.3 --publisher-key ./publisher.pub` | 从配置好的 registry 读取已发布的归档，校验归档完整性后取包；记录 registry、精确版本、归档校验值与签名正文摘要。不使用 npm 依赖树或包的生命周期脚本。首版建议要求精确版本，不用浮动范围。 |
+| Git | `draft plugin install --git https://example.org/org/plugins.git --ref <提交或标签> --subdir plugins/example --install-id ID32 --publisher-key ./publisher.pub` | 只读取固定提交下的预构建包，不构建、不执行仓库内容、不递归取子模块。`--subdir` 只定位仓库内路径。维护者可用标签定位，安装结果记下解析的完整提交；重试复用已解析提交，标签移动不视为隐式升级。 |
+| npm | `draft plugin install --npm @org/example@1.2.3 --install-id ID32 --publisher-key ./publisher.pub` | 从配置好的 registry 读取已发布的归档，校验归档完整性后取包；记录 registry、精确版本、归档校验值与签名正文摘要。不使用 npm 依赖树或包的生命周期脚本。首版建议要求精确版本，不用浮动范围。 |
 
 首次安装，维护者从独立渠道提供公钥，或使用本机已信任的发布者。仓库随包附公钥可以辅助识别，但不能自己授权自己。相同发布者与同名包跨来源应得到同一 Draft 插件身份；外层 npm 包名、仓库地址和版本号不构成这个身份。不同签名者不能继承原授权或发布归属。显式 `--upgrade` 仍必须核对同一签名者、兼容的接口和已有授权，不自动增权。Git 与 npm 的传输必须拒绝越出已授权来源或路径的访问，不把凭据写进输出、收据或同步到 Wiki。
 
