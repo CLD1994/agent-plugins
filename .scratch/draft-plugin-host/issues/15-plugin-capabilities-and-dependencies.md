@@ -25,7 +25,7 @@ Blocked by:
 - [一次写入两页插件字段](03-metadata-batch.md)：具备公用写入及回执验证。
 - [整条命令的授权与时间边界](07-command-boundary.md)：具备共同授权快照和预算。
 
-进入接口实现前确认清单字段和版本范围编码、请求标识及回执查证入口、调用上下文与返回格式、资源预算及各运行阶段可以产生的效果。先收口[扩展点](../../../plugins/draft/docs/discussions/plugin-architecture/plugin-hook-lifecycle.md)的执行限制；不把前置 Hook 内的嵌套调用作为绕过写入限制的入口。旧候选仅作兼容与回归对照，不冻结其查询 ABI。
+进入接口实现前确认[清单的依赖与公开能力结构](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/manifest.md#插件依赖)、版本范围编码、请求标识及回执查证入口、调用上下文与返回格式、资源预算及各运行阶段可以产生的效果。先收口[扩展点](../../../plugins/draft/docs/discussions/plugin-architecture/plugin-hook-lifecycle.md)的执行限制；不把前置 Hook 内的嵌套调用作为绕过写入限制的入口。旧候选仅作兼容与回归对照，不冻结其查询 ABI。
 
 接口评审须明确可选提供方身份参数是否需要保留及其含义，不能覆盖维护者已确认的选择；补齐调用方发起前已知编号的独立查证入口与结果、错误格式，使原提供方效果仍可定位。
 

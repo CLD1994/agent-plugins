@@ -23,6 +23,7 @@ Design-Refs:
 Parent: .scratch/draft-plugin-host/map.md
 
 - [ ] 评审命令及参数、结果外壳、错误码、Wasm 导入与版本、包和回执的过渡规则；把确认结果收进接口契约。计划作者亲自对照提案、目标规格、技术设计和参考插件行为。对照[插件命令退出码](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/cli.md#命令结果与退出码)与[核心命令退出码](../../../plugins/draft/docs/spec/operations/results.md#错误结果与退出码)，核实领域拒绝、参数非法及 I/O 故障的现有分类，确认是否统一；在接口约定确认前不改变数值及回执结构。
+- [ ] 对照[清单字段定义](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/manifest.md#顶层字段)，校验完整和最小清单、缺失必填字段、错误类型、重复声明、未知能力；对照无公开命令但有事件处理器的签名参考插件，验证静态发现不暴露内部入口、Agent 无法按内部处理名主动调用、匹配事件仍按同一次核心操作合并运行。验证内部 `handler` 与公开 `name` 分离、设置与命令参数分离、旧实验清单保持显式兼容路径。
 - [ ] 对照[操作前的插件扩展点](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/operations/execution.md#操作前的插件扩展点)，明确清单中的 Hook 点位声明、一般前置处理/拒绝/修改三类授权入口、调用上下文的拟操作与当前数据输入及明确的拒绝或修改返回。保持核心最终核验与预演无副作用约束。
 - [ ] 按[任务15](15-plugin-capabilities-and-dependencies.md)收口声明、具体与接口依赖、能力调用、显式授权、调用链校验及独立回执；在冻结公开 ABI 前明确旧候选单层查询与新能力调用的兼容边界，不能把旧只读测试当作通用能力验收。
 - [ ] 确认[回执查证](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#回执查证)与[插件操作恢复](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/operations/recovery.md#插件操作恢复)的分工。将已确认的旧回执读取方式、哪些操作需要显式恢复、以及不再启动旧插件写成行为契约。验收用旧安装包生成的真实记录，对照已确认、未确认及没有回执三类结果。

@@ -26,8 +26,8 @@ Draft 按[清单的宿主接口主版本](manifest.md#接口兼容性)提供对�
 
 | 函数与参数顺序 | 输入、返回和可能发生的事 |
 | --- | --- |
-| `argument(name,n,out,cap)` | 按命令参数名返回 UTF-8 参数值；没有该参数时报错。 |
-| `context(out,cap)` | 返回对象：命令名 `command`、原调用编号 `invocation_id`、`notices`，以及当前运行阶段和预演标志。前置处理器取得本次拟执行操作及获准的相关信息；公开能力提供方另有本次能力请求、调用标识和获准范围，预演标志沿调用链传递。通知只含变更类型、页面路径和操作编号；涉及页面需具备读取权限。预演期间的临时调用标识不登记为持久操作编号。 |
+| `argument(name,n,out,cap)` | 在主动命令入口按公开命令参数名返回 UTF-8 参数值；其他内部入口从自身上下文或 Wiki 设置取得输入。没有该参数或该入口不支持命令参数读取时报错。 |
+| `context(out,cap)` | 返回对象，包含宿主选定的内部入口 `handler`、入口类型 `kind`（`command`、`event`、`hook`、`maintenance` 或 `capability`）、`invocation_id`、通知数组 `notices` 与布尔预演标志 `preview`。只有 `kind=command` 时提供公开命令名 `command`。前置处理器取得本次拟执行操作及获准的相关信息；能力提供方另有本次能力请求、调用标识和获准范围。通知只含获准变更类型、页面路径及操作编号；其他入口无通知时返回空数组。预演标志沿调用链传递，临时调用标识不登记为持久操作编号。 |
 | `setting(name,n,out,cap)` | 返回清单已声明且获准读取的设置值。Wiki 设置文件是计算依据，不改写文件。 |
 | `pages(prefix,n,exclude,m)` | 搜索获准范围内的 Markdown 页面，排除指定页面，返回仅在本次调用内有效的查询句柄。宿主记住这次搜索所依赖的目录内容。 |
 | `page_count(handle)` | 返回查询结果的页面数。 |
@@ -39,6 +39,28 @@ Draft 按[清单的宿主接口主版本](manifest.md#接口兼容性)提供对�
 | `publish(path,n,body,m)` | 提交一个派生页的 UTF-8 内容；Draft 核对授权、页面归属和读过的依据。成功返回该效果在本次调用中的位置（从 0 开始）；是否写出新内容与插件退出状态分别查证。 |
 | `capability_call(json,n,out,cap)` | 输入包含能力名称和接口版本、可选的具体提供方身份、请求范围、参数及发起前取得的请求标识。返回能力调用的结果；可区分缺失、歧义、不可用、不兼容、未授权、循环、执行失败和结果未确认。宿主按能力契约核对请求，子调用沿用当前调用链及预算。 |
 | `capability_result(json,n)` | 能力提供方提交一次 JSON 业务结果，普通命令不能以提供方身份提交。使用 Wiki 数据的结果需要能够核实实际读取依据；单纯计算不要求读取 Wiki。已完成的独立写入由操作回执确认，不以该返回值代替。 |
-| `emit_notice(kind,n,path,m)` | 在处理已确认操作的通知时，插件可暂存它已声明、获准发布且能够关联到本次读取和原操作的域通知。返回 0 只表示宿主受理该通知，不表示订阅者已完成。 |
+| `emit_notice(kind,n,path,m)` | 在处理已确认操作的通知时，插件可按清单声明的自有事件短名 `kind` 暂存获准发布且能够关联到本次读取和原操作的事件；宿主从已核验身份生成完整事件标识。返回 0 只表示宿主受理该通知，不表示订阅者已完成。 |
+
+### 事件处理上下文示例
+
+页面新增时，宿主可以向计数插件交付如下上下文（本例调用编号及页面路径仅作演示）：
+
+```json
+{
+  "handler": "update-count",
+  "kind": "event",
+  "invocation_id": "0123456789abcdef0123456789abcdef",
+  "notices": [
+    {
+      "kind": "page.created",
+      "path": "pages/introduction.md",
+      "operation_id": "op-42"
+    }
+  ],
+  "preview": false
+}
+```
+
+插件通过 `handler` 选择自身处理逻辑，不需要公开名为 `update-count` 的命令；已匹配的事件不是由插件自己填写的命令参数。
 
 [操作前的插件扩展点](../../specs/operations/execution.md#操作前的插件扩展点)、[预演和实际执行](../../specs/operations/execution.md#预演和实际执行)约束前置调用及预演阶段；[调用与授权](../../specs/plugins/capabilities.md#调用与授权)和[多级调用](../../specs/plugins/capabilities.md#多级调用)约束能力请求的范围与调用链。相应宿主上下文和阶段检查由[调度](../dispatch.md)提供。

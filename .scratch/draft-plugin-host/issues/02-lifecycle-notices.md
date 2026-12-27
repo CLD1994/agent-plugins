@@ -85,6 +85,8 @@ Wasm 用 `setting(name_ptr, name_len, out_ptr, capacity)` 读取自身字段；�
 
 ## 步骤与验收
 
+正式清单中的[事件处理器](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/manifest.md#事件)与公开命令独立；旧清单的 `runtime.notification`、`runtime.wiki_settings` 只用于历史候选复验。任务12验证不公开命令的事件处理、内部入口分发及正式清单字段。
+
 - [ ] 隔离样本中暂停一条已获授权的调用，再保存同一 Wiki 的缩权配置。原调用仍按原范围执行，但不能获得新增授权；后续新命令使用新配置。模拟配置保存中断，验证新命令不会拿到半份配置，也不会从 Wiki 内容或插件清单扩大授权。
 
 - [x] 参数化测试页面新增、更新、移动、回收、恢复和链接变更；复合写入给同一插件一次，只交给它订阅且获准的通知。查询、无变化、预演、未确认不发页面变更通知。

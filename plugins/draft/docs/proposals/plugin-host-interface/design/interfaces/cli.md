@@ -7,7 +7,7 @@
 | 用途 | 命令与关键参数 | 行为 |
 | --- | --- | --- |
 | 安装、显式升级 | `install PACKAGE --publisher-key KEY`；互斥来源 `--git URL --ref REV [--subdir DIR]`、`--npm NAME@VERSION [--registry URL]`，远端需 `--install-id ID32`，升级再传 `--upgrade --expect-installed SHA256` | 三种来源共用签名、身份与授权校验。结果包含核验后的包摘要、来源及安装 ID；安装不启用、不授权，升级不能扩大原授权。[安装与升级](../../specs/plugins/installation.md#插件包身份与安装)。 |
-| 命令发现、生命周期 | `commands`；`enable`、`disable` 加插件 ID；`inspect MANIFEST`；`uninstall ID [--uninstall-id ID32]` | 发现返回清单、参数与效果说明，不加载 Wasm；启用前核对必需依赖，缺失时返回诊断；停用不撤权，卸载撤销执行资格但保留设置、派生页与查证证据。有请求 ID 的卸载可独立查证与恢复清理，旧操作不能影响重装后的授权。 |
+| 命令发现、生命周期 | `commands`；`enable`、`disable` 加插件 ID；`inspect MANIFEST`；`uninstall ID [--uninstall-id ID32]` | 发现只列出 `commands` 中公开的命令、参数与效果说明，不把事件、维护、Hook 或能力的内部处理入口当作公开命令，不加载 Wasm；启用前核对必需依赖，缺失时返回诊断；停用不撤权，卸载撤销执行资格但保留设置、派生页与查证证据。有请求 ID 的卸载可独立查证与恢复清理，旧操作不能影响重装后的授权。 |
 | 写入和撤销授权 | `grant ID` 配 `--read`、`--publish`、`--write-metadata`、`--settings`、`--use` 或 `--provide`；`revoke ID` | 授权是本机状态，变更只对下一条命令生效；`revoke` 当前清除该插件对该 Wiki 的授权，不是撤掉某个参数指定的一条。 |
 | 查找和选择能力 | `capabilities ID NAME@MAJOR --scope PATH`；`select-capability ID NAME@MAJOR --scope PATH` 加 `--provider ID` 或 `--clear` | 查看依赖和接口提供方不运行 Wasm；区分可用、无提供方、歧义和不可用。具体依赖固定指定插件；接口依赖支持显式选择，不按安装顺序选择。实际调用按能力授权、依赖及操作范围核验。 |
 | 主动调用插件 | `invoke ID ENTRY --arguments JSON --invocation-id ID32` | 调用 ID 由 Agent 预先保存。接管仍须同时给出 `--take-over PAGE` 与 `--expect-sha256 HASH`。显式刷新走插件命令；通过回执确认目标写入后，Agent 用 shell 读取。 |

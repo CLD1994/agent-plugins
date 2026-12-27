@@ -43,6 +43,8 @@ Python 接口：`registry.list_commands(wiki: Path) -> tuple[CommandInfo, ...]` 
 
 ## 清单检查
 
+下文保留既有实验候选的清单验证证据。正式清单采用[当前接口设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/manifest.md)，不以旧格式的字段和命令绑定限制正式插件。
+
 `draft plugin inspect MANIFEST --json` 读取 Agent 明确指定的 UTF-8 JSON 文件。它在任何目录中都能运行，不定位 Wiki、不登记插件、不授予权限，也不加载 Wasm。它用于在安装之前查看清单声明的命令，不能证明发布者身份、插件已安装或命令具有其中声称的效果。安装登记和实际调用分别验证这些条件。
 
 清单用 `interface` 声明接口版本，格式为「主版本.次版本」；`name` 是插件自报的短名，`version` 是发行版标签。每一项 `commands` 提供唯一的命令名、说明、参数及效果说明。参数说明包括名称、类型和是否必填。同一对象内出现重复字段、同一清单内出现重复命令，或接口主版本不支持时，Draft 返回结构化错误。此入口只读声明；已安装插件的命令发现和授权核验仍在本任务验收范围内。
