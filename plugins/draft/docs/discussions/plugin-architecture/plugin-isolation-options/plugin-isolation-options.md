@@ -2,6 +2,8 @@
 
 [架构主讨论](../plugin-architecture.md) · 2026-12-17：基于公开证据的方案，未在 Draft 或目标电脑实装。
 
+这是当时的候选对照。2026 年 12 月 28 日确认的前置 Hook 预演边界见[操作生命周期讨论](../plugin-hook-lifecycle.md#已确认的行为边界)。
+
 ## 已选定：按需 Wasmtime，不链接通用 WASI
 
 蓝度认同[声明式优先与版本级治理](steam-workshop-mod-security.md)的方向。先按两条路径验证：数据包由核心解释，未运行 Wasm 插件的命令不加载运行时；真正有编程需求的插件才使用 Wasmtime。先使用小型 Wasm 核心模块与少量明确的宿主接口，不把 WASI 或组件层 SDK 作为第一阶段前提。蓝度于 2026-12-17 确认采用 Wasmtime 作为首版可执行插件运行时。依据是 [Linux 同任务速度对照](plugin-runtime-benchmark.md)、现有 Python 接入路径、独立的 Core Wasm 插件格式和上游维护路径。此决定不锁定具体版本，也不把原型结果视为正式插件安全或发布验收。
