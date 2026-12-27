@@ -322,7 +322,7 @@
 
 ## 首版支持三个安装来源
 
-蓝度要求插件可从本地、Git 或 npm 安装。三个来源只负责获取包，不能为插件建立信任或授予权限。npm 安装过程可能执行生命周期脚本，Git 仓库也可能只有源码；因此采用预构建签名包，固定来源后获取相同内容，不在使用者机器上构建。公钥必须由独立的可信来源提供。[安装与升级行为](../../proposals/plugin-host-interface/specs/plugins/installation.md#插件包身份与安装) · [获取与登记设计](../../proposals/plugin-host-interface/design.md#安装包的获取与登记)
+蓝度要求插件可从本地、Git 或 npm 安装。三个来源只负责获取包，不能为插件建立信任或授予权限。npm 安装过程可能执行生命周期脚本，Git 仓库也可能只有源码；因此采用预构建签名包，固定来源后获取相同内容，不在使用者机器上构建。公钥必须由独立的可信来源提供。统一安装入口参考 [OpenClaw 插件命令](https://docs.openclaw.ai/cli/plugins)，包获取不执行脚本的边界参考 [npm 生命周期](https://docs.npmjs.com/cli/v11/using-npm/scripts/) 和 [Git archive](https://git-scm.com/docs/git-archive)。[安装与升级行为](../../proposals/plugin-host-interface/specs/plugins/installation.md#插件包身份与安装) · [获取与登记设计](../../proposals/plugin-host-interface/design/installation.md#获取包快照与信任边界)
 
 获取预算数字、来源 URL 的允许形式、本机配置的读写方式及命令参数等细节应在接口评审时结合实测验证，不从旧实现反推出新的公共承诺。
 
@@ -333,7 +333,7 @@
 ### 按职责复查的发现
 
 - [回收维护](../../proposals/event-driven-trash/specs/trash-maintenance.md)保留既有查询的触发资格。符合条件的查询仍可触发回收维护；Draft 分别报告查询结果和回收结果。预演、`draft check` 和 Agent 直接通过 shell 读取 Markdown 不触发回收。正式写入成功后的维护触发保持不变。验收分别检查这些入口及查询成功但回收失败或未确认的情况。
-- [公开接口清单](../../proposals/plugin-host-interface/design.md#插件命令接口)中的批量页数上限，用同一命令读取或通过参数写配置。读取分支当前不保存上限，故不是隐藏的文件副作用；但读错写法会把观察变成配置变更。建议正式接口由通用配置入口显式区分读和写，不单设混用命令。验收时检查读取前后配置内容不变，非法设置不改原值，合法设置仅影响对应 Wiki。
+- [公开接口清单](../../proposals/plugin-host-interface/design/interfaces/cli.md#插件命令接口)中的批量页数上限，用同一命令读取或通过参数写配置。读取分支当前不保存上限，故不是隐藏的文件副作用；但读错写法会把观察变成配置变更。建议正式接口由通用配置入口显式区分读和写，不单设混用命令。验收时检查读取前后配置内容不变，非法设置不改原值，合法设置仅影响对应 Wiki。
 - 回执查证、恢复各自独立，保留。三种来源归入同一个安装入口，仍只完成安装；来源读取、身份校验和登记是同一目标的内部步骤，不要求拆成多个公开命令，也不顺带启动插件或授权。
 
 ## 插件与 Wiki 页面格式的关系（2026-12-25）

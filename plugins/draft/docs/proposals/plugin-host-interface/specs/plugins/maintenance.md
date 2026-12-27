@@ -8,6 +8,8 @@ Draft 在完成本次命令之前，给自动触发的插件限定的处理时�
 
 某些查询可以触发维护机会，但不发页面变更通知。已确认的外部动作不能因补办再次执行；未确认的动作须先独立查证和恢复。
 
+相关讨论：[补办与授权范围](../../../../discussions/plugin-architecture/plugin-architecture.md#1953-修正按库与插件授予全部有效能力事件按现状补办) · [限时处理](../../../../discussions/plugin-architecture/plugin-architecture.md#当前命令限时尝试自动汇总) · [维护机会](../../../../discussions/event-driven-trash.md#普通查询可以顺带推进回收)
+
 ### 验收场景
 
 - 验证自动触发超时、当次未能运行及未确认处理时，原核心操作结果保持不变，待后续符合条件的调用处理。

@@ -4,7 +4,7 @@
 
 **目标：** 通过参考关系插件和参考汇总插件验证可选依赖、查询结果的来源核验以及相关事件处理。关系查询是通用能力的一个只读使用场景，不交付关系或汇总业务插件成品。
 
-**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [通用插件能力](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/capabilities.md) · [插件依赖](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/dependencies.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [通用插件能力](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/capabilities.md) · [插件依赖](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/dependencies.md) · [能力分发](../../../plugins/draft/docs/proposals/plugin-host-interface/design/dispatch.md#插件依赖与能力的分发) · [派生页发布](../../../plugins/draft/docs/proposals/plugin-host-interface/design/data-operations.md#派生页发布)
 
 Status: needs-info
 Tracker-State: open

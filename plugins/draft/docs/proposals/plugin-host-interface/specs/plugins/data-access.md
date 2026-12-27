@@ -6,9 +6,13 @@
 
 只使用 Markdown 正文、文件路径或链接的插件操作，不需要页面具备 YAML 头部。插件请求读取或写入插件头部字段时，Draft 才检查目标页面是否支持相应格式。如果格式不符合要求，Draft 拒绝这项操作，不修改页面或其他插件状态。安装和管理插件不会自动转换页面格式。
 
+相关讨论：[页面格式适用范围](../../../../discussions/plugin-architecture/plugin-architecture.md#插件与-wiki-页面格式的关系2026-12-25)
+
 ### 数据读取与使用依据
 
 Draft 允许插件在授权范围内查找和读取页面、链接、页面头部及已声明的插件设置。为了判断插件计算出的结果能否保存，Draft 记录足以核对插件实际读取数据的依据。读取当前插件自己的页头字段与读取获准的完整页面时，分别记录能够核对各自读取结果的依据。插件不得访问其他 Wiki 或利用上次调用的对象标识绕过当次权限。
+
+相关讨论：[查找范围](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认可在获授权范围内查找) · [计算依据](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认来源只因本次依赖变化而使候选过期)
 
 ### 验收场景
 

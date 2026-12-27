@@ -2,7 +2,7 @@
 
 **目标：** 从三个来源获取同一类签名 Wasm 包，并保留可查证、可重复的安装结果。
 
-**参考：** [安装行为](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md#插件包身份与安装) · [获取与登记设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#安装包的获取与登记) · [接口评审](12-stable-interface-review.md)
+**参考：** [安装行为](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md#插件包身份与安装) · [获取与登记设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/installation.md#获取包快照与信任边界) · [接口评审](12-stable-interface-review.md)
 
 Status: ready-for-agent
 Tracker-State: open

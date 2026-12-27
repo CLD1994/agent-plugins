@@ -31,4 +31,4 @@ Draft 的插件不能只在核心操作完成后响应通知。蓝度要求操�
 
 在提案中只说明支持不同操作阶段的扩展点及其目的；具体点位、可修改的数据、拒绝权限、失败和恢复策略放入规格和设计。未确认前不修改现有实现。
 
-[返回插件架构讨论](plugin-architecture.md)
+[插件宿主提案](../../proposals/plugin-host-interface/proposal.md) · [返回插件架构讨论](plugin-architecture.md)

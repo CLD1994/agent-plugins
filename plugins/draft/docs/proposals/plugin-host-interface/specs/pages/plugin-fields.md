@@ -12,6 +12,8 @@
 
 插件读取页面并计算字段的新值后，其他调用者可能修改了页面。如果 Draft 能证明变化没有影响插件实际读取的数据及查询结果，就在当前页面内容上更新获准字段，保留其他编辑。如果计算所依据的数据发生变化或无法核实，Draft 在写入任何页面之前拒绝整批更新。即使目标字段没有改变，也不能省略对计算依据的检查。写入中断后，可以按原操作编号[查证整批更新的结果](../plugins/receipts.md#批量字段更新回执)。
 
+相关讨论：[字段归属](../../../../discussions/plugin-architecture/plugin-architecture.md#插件只写自己负责的页头字段) · [批量写入上限](../../../../discussions/plugin-architecture/plugin-host-boundary-review.md#第二项通知处理器能否写插件自身字段) · [并发编辑](../../../../discussions/plugin-architecture/plugin-architecture.md#能核实为无关的编辑不阻止页头更新)
+
 ### 验收场景
 
 - 验证字段归属、权限、单批多页、重复目标、第二批请求和超过有效上限的拒绝；核对不覆盖无关正文及其他字段。

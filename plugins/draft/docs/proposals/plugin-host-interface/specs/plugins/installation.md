@@ -19,17 +19,23 @@ Git 来源记录解析后的完整提交和仓库内的包路径；npm 来源记
 
 安装登记与确认回执一致；查证不重新获取包，不启用插件或授予权限。
 
+相关讨论：[安装来源](../../../../discussions/plugin-architecture/plugin-architecture.md#首版支持三个安装来源) · [依赖安装](../../../../discussions/plugin-architecture/plugin-capabilities-and-dependencies.md#已确定)
+
 ### 接口兼容与升级
 
 宿主接口版本与 Draft 及插件发行版本独立。同一接口主版本兼容既有字段含义、权限及结果状态，可以增加不破坏已有契约的可选信息。要求未知必需能力或接口不兼容的插件不能运行，核心命令仍可用。
 
 升级仅在维护者同意且发布身份仍可验证时执行；继续沿用未扩张、含义不变且仍有效的原授权。新增权限独立确认，回滚不恢复已撤销的权限。
 
+相关讨论：[升级与授权](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认显式升级可以沿用未扩大的原授权) · [接口版本兼容](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认独立接口版本同主版本兼容)
+
 ### 卸载
 
 卸载时，先可靠确认移除登记和执行资格，再清理旧的本机授权。登记移除与卸载确认回执属于同一次操作；清理中断不恢复权限。无法确认登记移除时，不报告已卸载。重新安装必须重新授权；原卸载的恢复不能触及后来安装的授权。
 
 卸载只清理可确认归该插件独有、能够重建且不用于未完成操作恢复的缓存。保留插件普通设置、已发布的派生页、操作回执以及归属或用途无法确认的数据。
+
+相关讨论：[授权清理](../../../../discussions/plugin-architecture/plugin-architecture.md#卸载撤销授权) · [缓存清理](../../../../discussions/plugin-architecture/plugin-architecture.md#卸载只清可重建缓存)
 
 ### 验收场景
 

@@ -34,3 +34,7 @@ Draft 是供 Agent 维护 Markdown Wiki 的命令行工具。编辑页面、移�
 插件开发者可以通过公开接口扩展 Draft，无需修改核心源码。
 
 Agent 可以主动调用插件功能；执行 Draft 核心命令时，仍只需关注本次操作的结果。
+
+## 设计
+
+[插件宿主设计](design/index.md)

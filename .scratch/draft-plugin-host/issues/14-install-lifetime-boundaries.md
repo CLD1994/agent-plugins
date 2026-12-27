@@ -6,6 +6,8 @@
 
 **架构：** 选定 Wiki 身份贯穿安装与登记，SQLite 事务用于已有登记及操作回执，本机授权仍为按 Wiki 的配置。暂存获取不操作登记，正式冻结单独沿任务 12 验收。
 
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [安装设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/installation.md) · [Wiki 上下文](../../../plugins/draft/docs/proposals/plugin-host-interface/design/wiki-context.md) · [恢复设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/recovery.md)
+
 ## 全局约束
 
 沿用[全局约束](../map.md#全局约束)。不接任正式入口或 ABI 的兼容和命名决策；不发布、不迁移、不切换现用版。对照采用普通测试包与可控协作中断，不构造攻击样本。
@@ -16,7 +18,6 @@ Status: ready-for-agent
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/installation.md
-  - plugins/draft/docs/proposals/plugin-host-interface/design.md
 Parent: .scratch/draft-plugin-host/map.md
 
 ### 14A：把安装绑定到原目标与获准旧版本

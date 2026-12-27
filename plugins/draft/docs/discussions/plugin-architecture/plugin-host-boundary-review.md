@@ -2,7 +2,7 @@
 
 [插件事件架构讨论](plugin-architecture.md) · [隔离 YAML 候选接口（历史版本）](https://github.com/CLD1994/agent-plugins/blob/441e4cba99a5a60c995878c10182060c626619f1/plugins/draft/docs/proposals/plugin-host-interface/specs/experimental-yaml.md)
 
-本页逐项区分提案应承诺的行为、已实现的实验行为和实施计划中的验收。讨论中的建议不作为实施授权。
+本页逐项区分提案应承诺的行为、已实现的实验行为和实施计划中的验收。已确认的行为纳入[插件宿主提案](../../proposals/plugin-host-interface/proposal.md)，讨论中的建议不作为实施授权。
 
 ## 第一项：实验 YAML 与既有 Wiki 的页头边界
 

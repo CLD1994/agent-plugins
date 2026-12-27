@@ -9,14 +9,13 @@ Design-Refs:
   - plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/capabilities.md
   - plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/execution.md
   - plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md
-  - plugins/draft/docs/proposals/plugin-host-interface/design.md
 Parent: .scratch/draft-plugin-host/map.md
 
 ## 目标与范围
 
 交付通用能力公开、依赖声明、寻找提供方、受控调用和请求查证。调用方可以依赖具体插件身份或可替换接口，调用链可以跨多个插件，但不得循环运行或扩大授权。以独立签名的参考插件验证公开契约，不将具体业务插件的实现纳入宿主。
 
-[依赖规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/dependencies.md) · [能力规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/capabilities.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+[依赖规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/dependencies.md) · [能力规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/capabilities.md) · [能力分发](../../../plugins/draft/docs/proposals/plugin-host-interface/design/dispatch.md#插件依赖与能力的分发) · [清单](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/manifest.md) · [Wasm ABI](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/wasm-abi.md)
 
 ## 依赖与待决问题
 
@@ -27,6 +26,8 @@ Blocked by:
 - [整条命令的授权与时间边界](07-command-boundary.md)：具备共同授权快照和预算。
 
 进入接口实现前确认清单字段和版本范围编码、请求标识及回执查证入口、调用上下文与返回格式、资源预算及各运行阶段可以产生的效果。先收口[扩展点](../../../plugins/draft/docs/discussions/plugin-architecture/plugin-hook-lifecycle.md)的执行限制；不把前置 Hook 内的嵌套调用作为绕过写入限制的入口。旧候选仅作兼容与回归对照，不冻结其查询 ABI。
+
+接口评审须明确可选提供方身份参数是否需要保留及其含义，不能覆盖维护者已确认的选择；补齐调用方发起前已知编号的独立查证入口与结果、错误格式，使原提供方效果仍可定位。
 
 ## 实施步骤与验收
 
@@ -46,6 +47,7 @@ Blocked by:
 ### 真实效果与独立回执
 
 - [ ] 在 B 获准写入后令 A 失败、提供方回复丢失、返回缓冲区不足、原操作记录不足或恢复未完成；按调用前已知的请求标识查证，不因外层调用失败报告已确认写入未执行；同一原编号不重复产生写入。
+- [ ] 同时安装 B、C 两个兼容提供方，维护者选择 B 时，即使调用参数指 C 也不能改写 C；B 停用不自动替换，清除选择且两家均合格时仍报告歧义。先前 B 已完成的写入仍按原编号查 B 的效果。
 - [ ] 在相同请求标识、不同有效输入、提供方更换、版本变化及权限变化的反例下验证原结果不会被用于另一逻辑请求。独立查证不启动任何插件，不推进维护；仅按已确认的原操作恢复机制恢复未完成的效果。
 - [ ] 对照有来源的查询结果、缓存失效以及多级调用中间来源变化，验证后续派生保存核验全部实际依赖，不以调用成功代替内容新鲜度。
 

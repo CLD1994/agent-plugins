@@ -1,6 +1,6 @@
 # CLI 插件命令注册对照
 
-2026-12-17 · [Draft 公共接口草案](../../proposals/plugin-host-interface/proposal.md) · [命令设计](../../proposals/plugin-host-interface/design.md)
+2026-12-17 · [Draft 公共接口草案](../../proposals/plugin-host-interface/proposal.md) · [命令设计](../../proposals/plugin-host-interface/design/interfaces/cli.md)
 
 | 对照项目 | 如何注册、发现和调用 | Draft 借什么 |
 | --- | --- | --- |

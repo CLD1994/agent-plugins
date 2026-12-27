@@ -8,13 +8,19 @@ Draft 根据当前 Wiki 和已核实的插件身份记录授权，本机配置�
 
 维护者可以显式授权或撤销授权；撤销后新调用不能继续使用已撤销的权限。仅声明某项能力、把命令命名为“预览”或改变触发方式均不能扩大权限。维护者可以为插件授予提供或调用公开能力的权限，能力调用不赋予直接操作其他插件数据的权限。
 
+相关讨论：[本机配置与并发](../../../../discussions/plugin-architecture/plugin-host-boundary-review.md#第四项另一个-wiki-的插件是否需要等待) · [能力调用授权](../../../../discussions/plugin-architecture/plugin-capabilities-and-dependencies.md#已确定)
+
 ### 启用与停用
 
 在当前 Wiki 停用插件后，Draft 不因通知、主动调用或作为能力提供方启动它，保留原授权。维护者明确重新启用同一身份时沿用仍有效且未扩张的授权，不恢复已撤销的权限。
 
+相关讨论：[启停和授权](../../../../discussions/plugin-architecture/plugin-architecture.md#停用保留原授权)
+
 ### 设置与本机状态
 
 与 Wiki 内容有关的普通插件设置可以随 Wiki 同步。例如，使用者在一个 Wiki 中设置插件统计哪些主题、将结果保存到哪个页面，这些设置可以和 Wiki 一起同步到其他电脑。安装包、启用状态、本机授权、密钥和本机路径不随 Wiki 同步。另一台电脑读取设置不等于插件已安装、已启用或取得授权。
+
+相关讨论：[设置与授权分离](../../../../discussions/plugin-architecture/plugin-architecture.md#普通设置随-wiki-同步授权留本机)
 
 ### 验收场景
 

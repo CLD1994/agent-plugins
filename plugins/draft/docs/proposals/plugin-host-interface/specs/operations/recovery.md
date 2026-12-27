@@ -6,9 +6,13 @@
 
 调用方按原操作编号请求恢复插件操作。Draft 依据原操作、当前适用的授权及已可靠保存的证据进行恢复，不重新执行插件。操作由插件调用其他插件产生时，同样按该具体操作恢复，不重新执行调用依赖链。只有能证明原动作没有发生且不会再发生时才能结案为未执行。如果批量字段更新已留下可核验的未完成写入，则显式恢复原操作；无法安全继续时保留现场。调用方可以查阅[批量字段更新回执](../plugins/receipts.md#批量字段更新回执)判断后续需要执行的动作。
 
+相关讨论：[批量恢复](../../../../discussions/plugin-architecture/plugin-host-boundary-review.md#第三项批量回执的中断状态与查证) · [独立查证](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认只读查证与重试分开)
+
 ### 派生页发布恢复
 
 显式恢复归属记录仅处理本次发布，不改正文；沿用当前安装、授权和文件身份检查。目标被替换、权限不足或证据不足时报告错误，不猜测发布结果。重复恢复已确认的操作不会重写页面。
+
+相关讨论：[发布与查证](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认汇总插件直接调用通用接口发布产物) · [恢复边界](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认只读查证与重试分开)
 
 ### 验收场景
 

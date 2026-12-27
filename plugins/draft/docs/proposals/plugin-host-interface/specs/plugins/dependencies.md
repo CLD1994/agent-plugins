@@ -13,6 +13,8 @@
 
 每项依赖可以是必需的，也可以是可选的。插件声明依赖并不会安装其他插件、启用其他插件或授予调用权限。
 
+相关讨论：[依赖类型](../../../../discussions/plugin-architecture/plugin-capabilities-and-dependencies.md#已确定)
+
 ### 检查与选择
 
 Draft 根据当前 Wiki 中已安装的插件、启用状态、版本、公开能力及授权检查依赖是否满足。发现或检查依赖时不执行插件代码。
@@ -31,6 +33,8 @@ Draft 根据当前 Wiki 中已安装的插件、启用状态、版本、公开�
 
 维护者可以明确选择或清除接口提供方。选择不自动安装、启用或授权插件。
 
+相关讨论：[可替换接口](../../../../discussions/plugin-architecture/plugin-capabilities-and-dependencies.md#已确定) · [提供方选择](../../../../discussions/plugin-architecture/plugin-architecture.md#可替换接口的提供方选择)
+
 ### 安装与使用
 
 安装一个插件时，如果它的依赖尚未满足，Draft 可以完成该插件包的安装，并报告缺失或不可用的依赖。维护者或 Agent 按正常的插件安装和授权流程补齐依赖。
@@ -38,6 +42,8 @@ Draft 根据当前 Wiki 中已安装的插件、启用状态、版本、公开�
 必需依赖未满足时，Draft 不允许启用该插件；已经启用的插件因依赖停用、卸载、版本变化或授权改变而无法继续使用时，Draft 不启动它，并报告依赖不满足的具体原因。可选依赖不可用时，插件仍可运行不依赖该项能力的功能。
 
 Draft 不因某项依赖变化而自动安装、卸载或授权其他插件。必需依赖形成循环而无法满足时，Draft 拒绝启用相应插件；调用期间的循环由插件能力调用规则处理。
+
+相关讨论：[依赖安装与运行](../../../../discussions/plugin-architecture/plugin-capabilities-and-dependencies.md#已确定)
 
 ### 验收场景
 

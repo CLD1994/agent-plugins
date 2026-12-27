@@ -14,6 +14,8 @@
 
 确认发布完成后才报告写入结果。插件正常退出或仅返回生成文本不代表发布成功。命令结果不返回页面正文；需要查看内容时，调用方确认写入后可用已有的文件读取工具自行读取。失败或结果未确认时先按原编号查证。
 
+相关讨论：[来源依据](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认来源只因本次依赖变化而使候选过期) · [产物归属](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认插件所有的派生页可覆盖手改) · [显式接管](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认维护者可明确授权接管既有同名页) · [发布方式](../../../../discussions/plugin-architecture/plugin-architecture.md#已确认汇总插件直接调用通用接口发布产物)
+
 ### 验收场景
 
 - 在计算后分别改变实际读取依据和无关内容，验证旧结果拒绝与无关编辑保留。

@@ -7,7 +7,7 @@
 **目标：** 让隔离样本通过真实系统回收并可在丢失响应后查证。
 
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
-**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/recovery.md#外部动作的证据)
 
 ## 全局约束
 
@@ -60,7 +60,7 @@ Blocked by:
 `advance_trash_lifecycle` 和 `recover_interrupted_operations` 只消费自身 journal，
 不识别插件认领；`with_handoff_failure` 覆盖同一项的错误记录，日志没有独立 attempt
 序号。[运行时目标规格](../../../plugins/draft/docs/spec/trash/retention.md)
-要求外部交接期间持根锁，而[插件技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#运行隔离)
+要求外部交接期间持根锁，而[插件技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/runtime.md#无法可靠中断的宿主动作)
 要求等待期间不持 Wiki 写锁。
 现有代码不能证明释放锁后的跨路径互斥，因此本切片不增加交接入口、不启动辅助进程，
 也不改变旧库的期限、恢复、重试或清理策略。后续须先确定共同的单项认领与结果提交 owner，

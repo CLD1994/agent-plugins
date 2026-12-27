@@ -8,7 +8,7 @@
 
 **架构：** 扩充 `plugin_host/handoff.py`、`runner.py`、`contracts.py` 与回执入口。以 Wiki、授权路径、到期证据和现有尝试状态筛选候选。先持久保存可发现的尝试标识，再允许辅助进程开始；插件执行状态、核心写入与交接效果独立报告。
 
-**参考：** [外部动作与回执](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#外部动作的执行与查证) · [实施计划](../map.md)
+**参考：** [外部动作与回执](../../../plugins/draft/docs/proposals/plugin-host-interface/design/recovery.md#外部动作的证据) · [实施计划](../map.md)
 
 ## 维护启用与入口
 

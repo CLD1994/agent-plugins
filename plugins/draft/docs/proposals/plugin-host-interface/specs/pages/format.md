@@ -28,6 +28,8 @@
 
 插件数据可以引用其他页面。例如，插件用仅含 `$page` 键的对象 `{"$page":"pages/background.md"}` 表示对 `pages/background.md` 的引用；`$page` 的值为规范的 Wiki 根相对页面路径。标记引用与包含同一路径的普通字符串具有不同含义。页面位置变化时如何维护这些引用，见[链接改写](../links/rewrite.md)。
 
+相关讨论：[受管 Wiki 页头协议](../../../../discussions/plugin-architecture/plugin-host-boundary-review.md#第一项实验-yaml-与既有-wiki-的页头边界) · [插件字段归属](../../../../discussions/plugin-architecture/plugin-architecture.md#插件只写自己负责的页头字段) · [引用标记](../../../../discussions/plugin-architecture/plugin-architecture.md#页头引用使用统一标记)
+
 #### 验收场景
 
 构造有和没有插件数据的受管页面，核查创建、读取、查询、检查、写入及恢复均解释同一套格式。核查核心字段、其他插件字段、正文、未知顶层键及标记引用与普通文字的区别；停用插件仍保留字段。

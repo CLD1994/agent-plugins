@@ -5,7 +5,7 @@
 **目标：** 交付可安装的 Draft 和可实际调用的独立计数器。
 
 **架构：** 按[路线图](../map.md)实施；业务入口与内部实现保留各自边界。
-**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/index.md)
 
 ## 全局约束
 

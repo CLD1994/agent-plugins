@@ -6,7 +6,7 @@
 
 **架构：** Wiki 准入与各能力的页面协议要求分别检查。前置与后置扩展点独立；查询与恢复分开，默认输出只表达本次请求。
 
-**参考：** [目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/index.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md) · [命令接口](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#插件命令接口) · [任务 11](11-contract-release-gate.md)
+**参考：** [提案](../../../plugins/draft/docs/proposals/plugin-host-interface/proposal.md) · [目标规格](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/index.md) · [技术设计](../../../plugins/draft/docs/proposals/plugin-host-interface/design/index.md) · [命令接口](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/cli.md#插件命令接口) · [其他公开接口](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/index.md) · [任务 11](11-contract-release-gate.md)
 
 ## 全局约束
 
@@ -20,13 +20,13 @@ Status: ready-for-human
 Tracker-State: open
 Design-Refs:
   - plugins/draft/docs/proposals/plugin-host-interface/specs/index.md
-  - plugins/draft/docs/proposals/plugin-host-interface/design.md
 Parent: .scratch/draft-plugin-host/map.md
 
-- [ ] 评审命令及参数、结果外壳、错误码、Wasm 导入与版本、包和回执的过渡规则；把确认结果收进接口契约。计划作者亲自对照提案、目标规格、技术设计和参考插件行为。对照[插件命令退出码](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#命令结果与退出码)与[核心命令退出码](../../../plugins/draft/docs/spec/operations/results.md#错误结果与退出码)，核实领域拒绝、参数非法及 I/O 故障的现有分类，确认是否统一；在接口约定确认前不改变数值及回执结构。
+- [ ] 评审命令及参数、结果外壳、错误码、Wasm 导入与版本、包和回执的过渡规则；把确认结果收进接口契约。计划作者亲自对照提案、目标规格、技术设计和参考插件行为。对照[插件命令退出码](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/cli.md#命令结果与退出码)与[核心命令退出码](../../../plugins/draft/docs/spec/operations/results.md#错误结果与退出码)，核实领域拒绝、参数非法及 I/O 故障的现有分类，确认是否统一；在接口约定确认前不改变数值及回执结构。
+- [ ] 对照[操作前的插件扩展点](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/operations/execution.md#操作前的插件扩展点)，明确清单中的 Hook 点位声明、一般前置处理/拒绝/修改三类授权入口、调用上下文的拟操作与当前数据输入及明确的拒绝或修改返回。保持核心最终核验与预演无副作用约束。
 - [ ] 按[任务15](15-plugin-capabilities-and-dependencies.md)收口声明、具体与接口依赖、能力调用、显式授权、调用链校验及独立回执；在冻结公开 ABI 前明确旧候选单层查询与新能力调用的兼容边界，不能把旧只读测试当作通用能力验收。
 - [ ] 确认[回执查证](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/plugins/receipts.md#回执查证)与[插件操作恢复](../../../plugins/draft/docs/proposals/plugin-host-interface/specs/operations/recovery.md#插件操作恢复)的分工。将已确认的旧回执读取方式、哪些操作需要显式恢复、以及不再启动旧插件写成行为契约。验收用旧安装包生成的真实记录，对照已确认、未确认及没有回执三类结果。
-- [ ] 按[批量写入查证 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#批量字段更新回执)分别验收：已写入返回批次与目标；证据不足返回未确认及原因；未找到回执返回查询错误，不推断写入状态。新旧磁盘记录通过同一输出契约查证，查询不修改原记录，不启动插件。
+- [ ] 按[批量写入查证 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/cli.md#批量字段更新回执)分别验收：已写入返回批次与目标；证据不足返回未确认及原因；未找到回执返回查询错误，不推断写入状态。新旧磁盘记录通过同一输出契约查证，查询不修改原记录，不启动插件。
 - [ ] 收口普通 Markdown Wiki 准入、字段协议检查和核心调度；用不依赖 YAML 的插件与字段写入插件作对照。具体未登记根的支持条件、Hook 点位与失败处理确定后再完善任务。帮助与查证不运行插件，预演按无副作用的前置处理规则执行。
 - [ ] 对照现有两页字段、来源核查、查询有结果、已核实为空、无提供方、歧义、不可用或执行失败、超时及恢复用例。使用计划发布的同一份安装包在 Linux、WSL2 和 Dev Container 核对，记录新旧入口及候选摘要。另确认正式发布范围、合并及迁移各自是否获准。
 
@@ -94,7 +94,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ### 安装、卸载的只读输出
 
-- [ ] 按[安装和卸载回执 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#安装与卸载回执)为 `install-receipt`和 `uninstall-receipt` 接入不带实验参数的 JSON 投影。统一复用根准入和精简错误外壳；只改查证分派及返回，不改恢复、卸载和安装逻辑。已有带实验参数的调用和旧格式内置回执不变。
+- [ ] 按[安装和卸载回执 JSON](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/cli.md#安装与卸载回执)为 `install-receipt`和 `uninstall-receipt` 接入不带实验参数的 JSON 投影。统一复用根准入和精简错误外壳；只改查证分派及返回，不改恢复、卸载和安装逻辑。已有带实验参数的调用和旧格式内置回执不变。
 - [ ] 在 `test_plugin_install_sources.py` 比较已登记、仅固定来源、无记录的结果；验证读取不会下载包、不启用或授予权限。在 `test_plugin_uninstall_receipt.py` 用中断及重装的现场区分已移除、清理未完和过时清理；确认查证不清除新授权。
 - [ ] 构建同一候选包运行相关测试，记录 CLI 可观察结果和覆盖范围。此项不冻结写入命令、Wasmtime 导入或正式发布门禁。
 
@@ -106,7 +106,7 @@ Parent: .scratch/draft-plugin-host/map.md
 
 ### 核对能力调用的输出区间
 
-- [ ] 按[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#调用约定)，在目标能力调用入口先核对输出范围，再转交提供方。容量为 0 时也拒绝；已知没有空间时不消耗提供方的运行机会。非零且有效但装不下实际结果时，报缓冲不足，不返回部分 JSON；如果已发生获准写入，不丢弃其回执，按发起前已知的编号查证。
+- [ ] 按[Wasm 调用约定](../../../plugins/draft/docs/proposals/plugin-host-interface/design/interfaces/wasm-abi.md#调用约定)，在目标能力调用入口先核对输出范围，再转交提供方。容量为 0 时也拒绝；已知没有空间时不消耗提供方的运行机会。非零且有效但装不下实际结果时，报缓冲不足，不返回部分 JSON；如果已发生获准写入，不丢弃其回执，按发起前已知的编号查证。
 - [ ] 在隔离 Wiki 的签名插件集成测试用无效输出区间、零容量、有效但过小的容量和足够容量作对照。用宿主转交计数区分是否调用提供方，并使用独立写入对照确认有效但过小的输出容量不会导致已确认效果被重复执行。保留实例化阶段的已有检查。
 - [ ] 从新旧安装包运行对照和相关回归。导入模块名称、包格式、安装及自动调度的正式门禁不在本切片切换。
 

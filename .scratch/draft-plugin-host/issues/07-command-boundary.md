@@ -6,7 +6,7 @@
 
 **架构：** 从 CLI 已选择的 Wiki 读取一次登记和授权，为本次命令创建快照。核心照常确认保存；调度器启动插件、转交跨插件查询、处理后续通知与补办时使用本次快照和剩余时间。
 
-**参考：** [实施计划](../map.md) · [授权与调用记录](../../../plugins/draft/docs/proposals/plugin-host-interface/design.md#本机授权与调用记录) · [复查证据](https://github.com/CLD1994/agent-plugins/blob/db7ada0c5105f8e45e1b600778c9281b103a136c/.scratch/draft-plugin-host/review-proposal-conformance-2026-12-19.md)
+**参考：** [实施计划](../map.md) · [授权与调用记录](../../../plugins/draft/docs/proposals/plugin-host-interface/design/wiki-context.md#命令快照与配置变更) · [复查证据](https://github.com/CLD1994/agent-plugins/blob/db7ada0c5105f8e45e1b600778c9281b103a136c/.scratch/draft-plugin-host/review-proposal-conformance-2026-12-19.md)
 
 ## 全局约束
 

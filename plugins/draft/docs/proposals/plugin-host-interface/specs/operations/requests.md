@@ -12,6 +12,8 @@ Agent 按完整插件身份与插件内唯一命令名称执行；显示名可�
 
 原安装、卸载、调用及单项效果的查证与恢复通过各自的原编号定位。批量上限和能力选择分别有只读查询和明确修改入口。只有在调用方明确要求相应管理状态改变时才修改。
 
+相关讨论：[命令发现](../../../../discussions/plugin-architecture/plugin-architecture.md#下一项插件主动命令及-agent-的发现入口) · [使用入口与查证](../../../../discussions/plugin-architecture/plugin-architecture.md#agent-的读取查证与维护各有入口) · [依赖与调用授权](../../../../discussions/plugin-architecture/plugin-capabilities-and-dependencies.md#已确定)
+
 ### 验收场景
 
 - 验证从静态清单发现命令、参数和效果无需执行插件；帮助不访问根目录。

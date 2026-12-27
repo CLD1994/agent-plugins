@@ -1,6 +1,6 @@
 # 插件宿主前置任务与验收
 
-[实施计划](map.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design.md)
+[实施计划](map.md) · [技术设计](../../plugins/draft/docs/proposals/plugin-host-interface/design/index.md)
 
 这三项先验证核心与插件交界处的协议，再开启依赖它的功能。全部使用临时 Wiki；不改正式 Wiki、不发布、不以内部测试替代公共 CLI 验收。
 

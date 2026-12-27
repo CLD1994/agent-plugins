@@ -19,6 +19,8 @@ plugins:
     remark: "pages/background.md"
 ---
 
+相关讨论：[标记引用](../../../../discussions/plugin-architecture/plugin-architecture.md#页头引用使用统一标记)
+
 # 资料核对
 
 本页记录资料核对结果。
