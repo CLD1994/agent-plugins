@@ -4,7 +4,7 @@
 
 Draft 使用 Wasmtime 按需加载 WebAssembly (Wasm) 插件，普通插件在当前 CLI 进程内运行。选择内嵌运行时而非为每次调用启动独立进程，避免非常驻 CLI 每次触发扩展都承担一个新进程的启动成本，同时仍能以 Wasm 的受限导入接口、线性内存及资源上限约束插件。理由与技术对照见[隔离方案](../../../discussions/plugin-architecture/plugin-isolation-options/plugin-isolation-options.md)及[普通插件内嵌、阻塞动作隔离的决定](../../../discussions/plugin-architecture/plugin-architecture.md#2034-决定普通插件内嵌只隔离阻塞动作)。
 
-为落实[运行条件与隔离](../specs/plugins/execution.md#运行条件与隔离)，引擎只链接 Draft 提供的宿主模块，不开放通用 WASI。宿主实例化前核对模块入口与清单声明的接口版本，在执行合法 `run` 之前拒绝任何业务宿主调用。每一项实际调用通过同一包装层校验运行资格、阶段、Wiki、当次有效操作范围和线性内存；模块初始化或上次调用的内存句柄不能成为绕过检查的入口。指令数、内存和时间分别受约束，调度器传递整条命令剩余预算。具体参数与结果见[Wasm ABI](interfaces/wasm-abi.md#调用约定)。
+为落实[运行条件与隔离](../specs/plugins/execution.md#运行条件与隔离)，引擎只链接 Draft 提供的宿主模块，不开放通用 WASI。宿主按[清单的接口主版本](interfaces/manifest.md#接口兼容性)确定导入模块，在实例化前核对实际导入、函数类型和模块入口，在执行合法 `run` 之前拒绝任何业务宿主调用。每一项实际调用通过同一包装层校验运行资格、阶段、Wiki、当次有效操作范围和线性内存；模块初始化或上次调用的内存句柄不能成为绕过检查的入口。指令数、内存和时间分别受约束，调度器传递整条命令剩余预算。具体参数与结果见[Wasm ABI](interfaces/wasm-abi.md#调用约定)。
 
 普通插件与 Draft 同进程运行，Wasmtime 或宿主原生组件崩溃可能使整个 CLI 退出。宿主不以进程退出推断已经开始的写入是否发生，而沿用[操作证据](recovery.md#事实来源)核对核心结果。
 
